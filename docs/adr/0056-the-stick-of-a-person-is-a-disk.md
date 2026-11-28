@@ -185,8 +185,9 @@ A blank 1 GiB volume takes 2 ms to format (`microos_mkfs`, against 1 ms for
 24 MB: the file is sparse, and only the metadata is written); `df /` of a stick
 just written says 1,039,139 of 1,048,135 one-KB blocks free with the programs
 of `/bin/ports` installed, and the `fsck` of the second boot finds the volume
-consistent. The walk of the free map grows with the medium but stays small
-enough for the boot; nothing in the kernel had to change.
+consistent (0.64 s of `fsck`, 0.43 s of `df /` on the emulated laptop). The
+walk of the free map grows with the medium but stays small enough for the boot;
+nothing in the kernel had to change.
 
 ## Consequences
 
