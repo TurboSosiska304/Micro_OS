@@ -229,12 +229,19 @@ struct wm_frames {
 
 static struct wm_frames g_frames;
 
-/* Frame markers on COM1 are diagnostics of a hung present, not a part of the
- * log a person or the smoke test reads. They are off unless `wm --trace` asks
- * for them: every printed line competes with the raises, the moves and the
- * answers of the clients for the same serial port, and a diagnostic may not
- * drown the output it was added to explain. */
+/* The events of the input handled since the last frame: a motion of the mouse
+ * is one event and a drag is many, so the number says how much of a frame was
+ * spent on the hand and how much on the picture. */
+static unsigned g_events_since_frame;
+
+/* The frame line of `wm --trace` is a diagnostic of the cost of a drag, not a
+ * part of the log a person or the smoke test reads. It is off unless asked for:
+ * every printed line competes with the raises, the moves and the answers of
+ * the clients for the same serial port, and a diagnostic may not drown the
+ * output it was added to explain. One frame of sixteen is enough to see a
+ * change of the cost without making the port the dominant cost itself. */
 static int g_frame_trace;
+#define WM_TRACE_EVERY 4u
 
 /* The key of the meter of the frames: a person presses it, does a thing and
  * presses it again, and the two lines say what the thing cost. */
@@ -988,6 +995,8 @@ static void flush_pending(void)
     unsigned long elapsed;
     unsigned long long present_started;
     unsigned long long present_elapsed;
+    unsigned long long draw_started;
+    unsigned long long draw_elapsed;
     int index;
 
     if (g_damage_count == 0) {
@@ -995,6 +1004,7 @@ static void flush_pending(void)
     }
 
     started = now_ms();
+    draw_started = tsc_now();
 
     for (index = 0; index < g_damage_count; index++) {
         struct ui_rect *rect = &g_damage[index];
@@ -1024,6 +1034,7 @@ static void flush_pending(void)
      * to see to know where a click will land.
      */
     cursor_paint();
+    draw_elapsed = tsc_to_ns(tsc_now() - draw_started);
 
     /* Present once, after the cursor is in the RAM surface. A device flip
      * shows the whole surface; a software present copies the damage union. */
@@ -1060,15 +1071,6 @@ static void flush_pending(void)
             int present_rc;
             unsigned frame_no = g_frames.frames + 1u;
 
-            if (g_frame_trace && (frame_no <= 32u || (frame_no % 16u) == 0u)) {
-                char trace[80];
-                int trace_len =
-                    snprintf(trace, sizeof(trace), "wm: frame %u present...\n", frame_no);
-                if (trace_len > 0) {
-                    (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
-                }
-            }
-
             present_started = tsc_now();
             present_rc = uiprog_present(&g_screen, present, present_count);
             present_elapsed = tsc_to_ns(tsc_now() - present_started);
@@ -1078,18 +1080,25 @@ static void flush_pending(void)
                 g_frames.slowest_present_tsc_ns = present_elapsed;
             }
 
-            if (present_rc != 0 || (g_frame_trace && (frame_no <= 32u || (frame_no % 16u) == 0u))) {
-                char trace[96];
-                int trace_len =
-                    snprintf(trace, sizeof(trace), "wm: frame %u present rc=%d %llu ns\n", frame_no,
-                             present_rc, (unsigned long long)present_elapsed);
+            if (present_rc != 0 ||
+                (g_frame_trace && (frame_no <= 8u || (frame_no % WM_TRACE_EVERY) == 0u))) {
+                char trace[128];
+                int trace_len = snprintf(
+                    trace, sizeof(trace), "wm: frame %u events=%u draw=%llu us present=%llu us\n",
+                    frame_no, g_events_since_frame, (unsigned long long)(draw_elapsed / 1000ull),
+                    (unsigned long long)(present_elapsed / 1000ull));
+
                 if (trace_len > 0) {
                     (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
+                }
+                if (present_rc != 0) {
+                    say("wm: present failed\n");
                 }
             }
         }
     }
     g_damage_count = 0;
+    g_events_since_frame = 0u;
 
     elapsed = now_ms() - started;
 
@@ -2381,6 +2390,7 @@ int main(int argc, char *const argv[], char *const envp[])
         }
 
         while (uiprog_event(&g_screen, &event) == 1) {
+            g_events_since_frame++;
             event_handle(&event);
         }
 
