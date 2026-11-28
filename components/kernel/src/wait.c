@@ -55,6 +55,7 @@ struct k_waiter {
     bool woken;
     const void *channel;
     const void *second; /* the second channel of the same wait, or NULL */
+    const void *third;  /* the third channel, for a poll of three objects */
     struct task *task;
 };
 
@@ -62,6 +63,7 @@ static struct k_waiter g_waiters[TASK_MAX_TASKS];
 
 const char k_wait_channel_pipes;
 const char k_wait_channel_console;
+const char k_wait_channel_input;
 
 /* The record of a task, NULL when it waits on nothing (callers hold the
  * lock). */
@@ -81,6 +83,11 @@ static struct k_waiter *waiter_of_locked(const struct task *t)
 /* --- arming --- */
 
 bool k_wait_arm(const void *channel, const void *second)
+{
+    return k_wait_arm3(channel, second, NULL);
+}
+
+bool k_wait_arm3(const void *channel, const void *second, const void *third)
 {
     struct task *self = task_self();
     struct k_waiter *w = NULL;
@@ -109,6 +116,7 @@ bool k_wait_arm(const void *channel, const void *second)
         w->task = self;
         w->channel = channel;
         w->second = second;
+        w->third = third;
         /*
          * A wake that arrived before this line belongs to the state the
          * caller has just looked at: it is seen by the look and not by the
@@ -140,6 +148,7 @@ void k_wait_disarm(void)
         w->woken = false;
         w->channel = NULL;
         w->second = NULL;
+        w->third = NULL;
         w->task = NULL;
     }
 
@@ -256,7 +265,7 @@ static k_size_t wake_locked(const void *channel, bool all, struct task **poke, k
             continue;
         }
 
-        if (!all && w->channel != channel && w->second != channel) {
+        if (!all && w->channel != channel && w->second != channel && w->third != channel) {
             continue;
         }
 

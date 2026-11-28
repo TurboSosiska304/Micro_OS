@@ -154,6 +154,13 @@ int uiprog_text_reverse(struct uiprog *program, int x, int y, const char *text, 
 int uiprog_blit(struct uiprog *program, int x, int y, int w, int h, const k_u16_t *pixels);
 
 /*
+ * The descriptor of `/dev/input0` when this program owns the screen, or -1
+ * for a window of the desktop: the compositor watches it in its `poll` so a
+ * motion of the mouse wakes the server at once.
+ */
+int uiprog_input_fd(const struct uiprog *program);
+
+/*
  * One event of the keyboard: 1 when it was read, 0 when the user is silent, a
  * negative number when the device failed. The caller naps on 0; a loop that
  * treats "nothing yet" as an error spins.

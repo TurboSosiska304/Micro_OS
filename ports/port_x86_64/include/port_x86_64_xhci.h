@@ -55,6 +55,10 @@ int port_x86_64_usb_poll(void);
 /* The next event of the USB keyboard, or false when its ring is empty. */
 bool port_x86_64_usb_event(struct input_event *out);
 
+/* Whether an event waits, without taking it out: the answer of the device to
+ * `poll`. The call services the controller first, as the read does. */
+bool port_x86_64_usb_pending(void);
+
 /* The keyboard belongs to an interface while it is open: the characters of
  * the console stop and only the events are pushed, as the PS/2 does. */
 void port_x86_64_usb_capture(bool on);

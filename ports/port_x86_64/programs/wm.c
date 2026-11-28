@@ -229,12 +229,19 @@ struct wm_frames {
 
 static struct wm_frames g_frames;
 
-/* Frame markers on COM1 are diagnostics of a hung present, not a part of the
- * log a person or the smoke test reads. They are off unless `wm --trace` asks
- * for them: every printed line competes with the raises, the moves and the
- * answers of the clients for the same serial port, and a diagnostic may not
- * drown the output it was added to explain. */
+/* The events of the input handled since the last frame: a motion of the mouse
+ * is one event and a drag is many, so the number says how much of a frame was
+ * spent on the hand and how much on the picture. */
+static unsigned g_events_since_frame;
+
+/* The frame line of `wm --trace` is a diagnostic of the cost of a drag, not a
+ * part of the log a person or the smoke test reads. It is off unless asked for:
+ * every printed line competes with the raises, the moves and the answers of
+ * the clients for the same serial port, and a diagnostic may not drown the
+ * output it was added to explain. One frame of sixteen is enough to see a
+ * change of the cost without making the port the dominant cost itself. */
 static int g_frame_trace;
+#define WM_TRACE_EVERY 16u
 
 /* The key of the meter of the frames: a person presses it, does a thing and
  * presses it again, and the two lines say what the thing cost. */
@@ -385,38 +392,47 @@ static void clock_tick(void)
 
 /* --- the damage ----------------------------------------------------------- */
 
+/* Clip a rectangle to the picture. The answer says whether anything of it is
+ * left: the panel of the desktop is a part of the picture and not an exception
+ * to the clipping. */
+static bool rect_clipped(const struct ui_rect *in, struct ui_rect *out)
+{
+    int right = in->x + in->w;
+    int bottom = in->y + in->h;
+
+    if (in->w <= 0 || in->h <= 0) {
+        return false;
+    }
+
+    if (in->x < 0) {
+        out->x = 0;
+    } else {
+        out->x = in->x;
+    }
+    if (in->y < 0) {
+        out->y = 0;
+    } else {
+        out->y = in->y;
+    }
+
+    out->w = right > g_width ? g_width - out->x : right - out->x;
+    out->h = bottom > g_height ? g_height - out->y : bottom - out->y;
+
+    return out->w > 0 && out->h > 0;
+}
+
 static void damage_add(int x, int y, int w, int h)
 {
+    struct ui_rect input;
     struct ui_rect rect;
     int index;
 
-    if (w <= 0 || h <= 0) {
-        return;
-    }
+    input.x = x;
+    input.y = y;
+    input.w = w;
+    input.h = h;
 
-    rect.x = x;
-    rect.y = y;
-    rect.w = w;
-    rect.h = h;
-
-    /* The picture is the whole of what the device accepts: a rectangle that
-     * leaves it is cut, and the panel of the desktop is a part of it. */
-    if (rect.x < 0) {
-        rect.w += rect.x;
-        rect.x = 0;
-    }
-    if (rect.y < 0) {
-        rect.h += rect.y;
-        rect.y = 0;
-    }
-    if (rect.x + rect.w > g_width) {
-        rect.w = g_width - rect.x;
-    }
-    if (rect.y + rect.h > g_height) {
-        rect.h = g_height - rect.y;
-    }
-
-    if (rect.w <= 0 || rect.h <= 0) {
+    if (!rect_clipped(&input, &rect)) {
         return;
     }
 
@@ -558,23 +574,28 @@ static void shadow_band(const struct ui_rect *band, const struct ui_rect *area)
  * of the palette over the wallpaper - a colour darker than the desk and than
  * a window, so the bar reads as depth whichever of the two it falls on.
  */
-static void shadow_paint(const struct ui_window *window, const struct ui_rect *area)
+static void shadow_paint_rect(const struct ui_rect *rect, const struct ui_rect *area)
 {
     struct ui_rect right;
     struct ui_rect below;
 
-    right.x = window->rect.x + window->rect.w;
-    right.y = window->rect.y + WM_SHADOW;
+    right.x = rect->x + rect->w;
+    right.y = rect->y + WM_SHADOW;
     right.w = WM_SHADOW;
-    right.h = window->rect.h;
+    right.h = rect->h;
 
-    below.x = window->rect.x + WM_SHADOW;
-    below.y = window->rect.y + window->rect.h;
-    below.w = window->rect.w;
+    below.x = rect->x + WM_SHADOW;
+    below.y = rect->y + rect->h;
+    below.w = rect->w;
     below.h = WM_SHADOW;
 
     shadow_band(&right, area);
     shadow_band(&below, area);
+}
+
+static void shadow_paint(const struct ui_window *window, const struct ui_rect *area)
+{
+    shadow_paint_rect(&window->rect, area);
 }
 
 /* The rectangle of the picture a window occupies with the ring of its focus
@@ -988,6 +1009,8 @@ static void flush_pending(void)
     unsigned long elapsed;
     unsigned long long present_started;
     unsigned long long present_elapsed;
+    unsigned long long draw_started;
+    unsigned long long draw_elapsed;
     int index;
 
     if (g_damage_count == 0) {
@@ -995,6 +1018,7 @@ static void flush_pending(void)
     }
 
     started = now_ms();
+    draw_started = tsc_now();
 
     for (index = 0; index < g_damage_count; index++) {
         struct ui_rect *rect = &g_damage[index];
@@ -1024,6 +1048,7 @@ static void flush_pending(void)
      * to see to know where a click will land.
      */
     cursor_paint();
+    draw_elapsed = tsc_to_ns(tsc_now() - draw_started);
 
     /* Present once, after the cursor is in the RAM surface. A device flip
      * shows the whole surface; a software present copies the damage union. */
@@ -1060,15 +1085,6 @@ static void flush_pending(void)
             int present_rc;
             unsigned frame_no = g_frames.frames + 1u;
 
-            if (g_frame_trace && (frame_no <= 32u || (frame_no % 16u) == 0u)) {
-                char trace[80];
-                int trace_len =
-                    snprintf(trace, sizeof(trace), "wm: frame %u present...\n", frame_no);
-                if (trace_len > 0) {
-                    (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
-                }
-            }
-
             present_started = tsc_now();
             present_rc = uiprog_present(&g_screen, present, present_count);
             present_elapsed = tsc_to_ns(tsc_now() - present_started);
@@ -1078,18 +1094,25 @@ static void flush_pending(void)
                 g_frames.slowest_present_tsc_ns = present_elapsed;
             }
 
-            if (present_rc != 0 || (g_frame_trace && (frame_no <= 32u || (frame_no % 16u) == 0u))) {
-                char trace[96];
-                int trace_len =
-                    snprintf(trace, sizeof(trace), "wm: frame %u present rc=%d %llu ns\n", frame_no,
-                             present_rc, (unsigned long long)present_elapsed);
+            if (present_rc != 0 ||
+                (g_frame_trace && (frame_no <= 8u || (frame_no % WM_TRACE_EVERY) == 0u))) {
+                char trace[128];
+                int trace_len = snprintf(
+                    trace, sizeof(trace), "wm: frame %u events=%u draw=%llu us present=%llu us\n",
+                    frame_no, g_events_since_frame, (unsigned long long)(draw_elapsed / 1000ull),
+                    (unsigned long long)(present_elapsed / 1000ull));
+
                 if (trace_len > 0) {
                     (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
+                }
+                if (present_rc != 0) {
+                    say("wm: present failed\n");
                 }
             }
         }
     }
     g_damage_count = 0;
+    g_events_since_frame = 0u;
 
     elapsed = now_ms() - started;
 
@@ -1389,18 +1412,19 @@ static void app_move(int index, int x, int y)
     struct wm_app *app = &g_apps[index];
     int model = ui_screen_find(&g_model, app->id);
     struct ui_rect old = app->rect;
+    struct ui_rect moved = old;
+    struct ui_rect old_slack = window_slack(&old);
 
     if (model == UI_WINDOW_NONE) {
         return;
     }
 
-    app->rect.x = x;
-    app->rect.y = y;
-    g_model.windows[model].rect.x = x;
-    g_model.windows[model].rect.y = y;
+    moved.x = x;
+    moved.y = y;
+    app->rect = moved;
+    g_model.windows[model].rect = moved;
 
-    damage_add(old.x - WM_WINDOW_SLACK, old.y - WM_WINDOW_SLACK, old.w + 2 * WM_WINDOW_SLACK,
-               old.h + 2 * WM_WINDOW_SLACK);
+    damage_add(old_slack.x, old_slack.y, old_slack.w, old_slack.h);
     app_damage_window(app);
 
     {
@@ -2346,9 +2370,18 @@ int main(int argc, char *const argv[], char *const envp[])
     say("wm: the desktop is up\n");
 
     while (g_running) {
-        struct pollfd entries[WM_APPS];
-        int indices[WM_APPS];
+        struct pollfd entries[WM_APPS + 1];
+
+        /*
+         * An event that arrived after the flush at the end of the last turn
+         * already has its damage in the list. Present it before waiting: a
+         * `poll` that sleeps until the clock or the input has no reason to
+         * hold a picture the machine is ready to show.
+         */
+        flush_pending();
+        int indices[WM_APPS + 1];
         int count = 0;
+        int input_slot = -1;
         int ready;
         struct input_event event;
 
@@ -2370,17 +2403,37 @@ int main(int argc, char *const argv[], char *const envp[])
             count++;
         }
 
-        ready = poll(entries, (nfds_t)count, 8);
+        /*
+         * The input is the last entry of the same wait: a motion of the mouse
+         * or a key wakes the server from the interrupt instead of waiting out
+         * a tick. The timeout is then only the tick of the clock of the panel;
+         * a machine without the device keeps the short poll it always had.
+         */
+        {
+            int input = uiprog_input_fd(&g_screen);
+
+            if (input >= 0) {
+                input_slot = count;
+                entries[count].fd = input;
+                entries[count].events = KSYS_POLLIN;
+                entries[count].revents = 0;
+                indices[count] = -1;
+                count++;
+            }
+        }
+
+        ready = poll(entries, (nfds_t)count, input_slot >= 0 ? 1000 : 8);
 
         if (ready > 0) {
             for (int slot = 0; slot < count; slot++) {
-                if (entries[slot].revents != 0) {
+                if (entries[slot].revents != 0 && indices[slot] >= 0) {
                     app_requests(indices[slot]);
                 }
             }
         }
 
         while (uiprog_event(&g_screen, &event) == 1) {
+            g_events_since_frame++;
             event_handle(&event);
         }
 

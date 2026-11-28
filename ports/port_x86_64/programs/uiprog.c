@@ -864,6 +864,11 @@ int uiprog_blit(struct uiprog *program, int x, int y, int w, int h, const k_u16_
     return program_blit(program, x, y, w, h, pixels);
 }
 
+int uiprog_input_fd(const struct uiprog *program)
+{
+    return program == NULL ? -1 : program->input;
+}
+
 int uiprog_event(struct uiprog *program, struct input_event *event)
 {
     long got;
