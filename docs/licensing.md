@@ -25,6 +25,7 @@ commercially; the note here is what the tree does.
 | awk (the One True Awk) | 20240728 | Lucent permissive | `third_party/awk`, `ports/port_x86_64/programs` (the `main` is the release's `main.c`) | `/bin/awk` of the x86-64 MicroFS image; `/etc/licenses/awk` in the image and `LICENSE.awk` in the x86-64 tar |
 | kilo | 323d93b (tip) | BSD-2-Clause | `tests/ports/kilo`, the editor of the gate of the terminal (ADR 0051) | `/bin/ports/kilo` of the volume of `make ports-smoke` and `make tty-smoke`; `/etc/licenses/kilo` in that volume |
 | Linux amdgpu register facts (Polaris/gmc_v8, gfx8) | v6.12 | MIT | register indices/masks and decode facts in `ports/port_x86_64/src/gpu_amd.c`, `ports/port_x86_64/include/port_x86_64_gpu_amd.h` (code written here; no Linux source copied) | x86-64 kernel image; provenance in file headers and commit messages |
+| Intel iwlwifi 8265 firmware | linux-firmware (API 34, 36) | Intel firmware license (redistributable; no GPL) | `tools/firmware/iwlwifi-8265/`, copied from `linux-firmware.git` (`intel/iwlwifi/`) | `/etc/firmware/iwlwifi-8265-*.ucode` and `/etc/firmware/LICENCE.iwlwifi_firmware` in the x86-64 disk/ISO/UEFI stick images; not linked into the kernel |
 
 Spleen is a font by Frederic Cambus; the license and the note are in
 [`third_party/spleen`](../third_party/spleen/README.md). The 8x16 table is
@@ -140,6 +141,18 @@ notice, and the image carries `/etc/licenses/awk` beside `/bin/awk`,
 `tools/bundle.sh` puts `LICENSE.awk` into the x86-64 archive, and a package
 that installs the interpreter copies the same file beside the program. It is
 not the BSD-3-Clause of a newer re-reading and not the MIT of this tree.
+
+The Intel iwlwifi 8265 firmware files (`iwlwifi-8265-34.ucode`,
+`iwlwifi-8265-36.ucode`) are redistributable binary data from
+[linux-firmware](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/),
+`intel/iwlwifi/`. They are distributed under Intel's firmware license
+(`LICENCE.iwlwifi_firmware`, copied beside the files) - redistribution in
+binary form is permitted with the license and copyright notice; the license
+forbids reverse engineering, decompilation and disassembly. This is **not
+GPL** and it is **not our code**: the kernel never embeds it, it reads the
+files through VFS from `/etc/firmware` (see `components/wifi/src/iwl8265_fw_file.c`).
+The image carries the firmware and its license together; `tools/integrity_check.py`
+fails if a firmware blob is present without `LICENCE.iwlwifi_firmware` beside it.
 
 ## The rule
 

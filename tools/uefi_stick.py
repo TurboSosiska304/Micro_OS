@@ -24,7 +24,7 @@ up still boots, read-only.
 
     tools/uefi_stick.py --image build-uefi/stick.img --build build-x86
                         --mkfs build-host/tools/microos_mkfs
-                        [--esp-mb 64] [--volume-mb 24] [--second mfs|fat32]
+                        [--esp-mb 64] [--volume-mb 32] [--second mfs|fat32]
 
 `--second fat32` is the negative half of the gate: the second partition is a
 volume of another system, the kernel does not take it for a root, and the
@@ -54,7 +54,7 @@ DEFAULT_MKFS = os.path.join(ROOT, "build-host", "tools", "microos_mkfs")
 # The two partitions of the stick, in the sectors of 512 bytes of the table.
 ESP_START_LBA = 2048
 ESP_MB = 64
-VOLUME_MB = 24
+VOLUME_MB = 32
 # The backup of the GPT at the end of the medium: 33 sectors and the copy of
 # the first one, rounded up to a megabyte by the tool.
 GPT_TAIL_SECTORS = 34
@@ -188,7 +188,7 @@ def main(argv: list) -> int:
     parser.add_argument("--mkfs", default=DEFAULT_MKFS, help="the host tool of MicroFS")
     parser.add_argument("--esp-mb", type=int, default=ESP_MB, help="the size of the ESP (64)")
     parser.add_argument("--volume-mb", type=int, default=VOLUME_MB,
-                        help="the size of the volume (24)")
+                        help=f"the size of the volume ({VOLUME_MB})")
     parser.add_argument("--second", choices=("mfs", "fat32"), default="mfs",
                         help="the volume of the second partition (default: mfs)")
     parser.add_argument("--ports", default=None, metavar="DIR",
