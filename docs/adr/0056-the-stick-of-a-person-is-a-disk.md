@@ -179,6 +179,15 @@ bytes. A person writes the stick with
 ([docs/install.md](../install.md)). The image of the ESP still carries the
 module of the fallback (16 MiB).
 
+The format did not change: the volume is the journaled version 4 of MicroFS
+with its one-KB block, and the gate passes all 21 checks on the larger medium.
+A blank 1 GiB volume takes 2 ms to format (`microos_mkfs`, against 1 ms for
+24 MB: the file is sparse, and only the metadata is written); `df /` of a stick
+just written says 1,039,139 of 1,048,135 one-KB blocks free with the programs
+of `/bin/ports` installed, and the `fsck` of the second boot finds the volume
+consistent. The walk of the free map grows with the medium but stays small
+enough for the boot; nothing in the kernel had to change.
+
 ## Consequences
 
 **Good**
