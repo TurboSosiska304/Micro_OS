@@ -14,16 +14,17 @@ The board (the M5Stack StickC Plus2) is another machine with another page:
 
 | | |
 |---|---|
-| the medium | one USB stick of 128 MB or more. **Everything on it is erased.** |
-| the image | `MicroOS-<version>-uefi.img`, 90 MB, from the release, or built by `make uefi-stick` |
+| the medium | one USB stick of 2 GB or more. **Everything on it is erased.** |
+| the image | `MicroOS-<version>-uefi.img.xz`, a few MB, from the release, or built by `make uefi-stick` |
 | the machine | x86-64, UEFI (not a BIOS-only machine of 2008), Secure Boot **off** |
 | the tools | `dd` (any Linux) to write the stick; to make the image yourself: `cmake`, `ninja`, `gcc`, `python3`, `clang` and `lld`, `sfdisk`, `mkfs.fat` (dosfstools) and `mmd`/`mcopy` (mtools). OVMF is only for running it in QEMU |
 
 The image is a whole disk, not a file to copy: a partition table with two
-partitions. The first is the **ESP** the firmware reads (the boot program and
-the kernel); the second is a **MicroFS volume of 24 MB**, and that one is the
-machine's disk - the system mounts it read-write and a file you write is a
-sector of the stick ([ADR 0056](adr/0056-the-stick-of-a-person-is-a-disk.md)).
+partitions. The first is the **ESP** the firmware reads, 64 MB (the boot
+program and the kernel); the second is a **MicroFS volume of at least 1 GiB**,
+and that one is the machine's disk - the system mounts it read-write and a file
+you write is a sector of the stick
+([ADR 0056](adr/0056-the-stick-of-a-person-is-a-disk.md)).
 A machine whose USB controller does not come up boots the copy of the disk
 that travels in the ESP, read-only: it answers, and it forgets at the power.
 
@@ -37,16 +38,21 @@ it is given:
 lsblk -o NAME,SIZE,MODEL,TRAN
 ```
 
-Unmount anything the desktop mounted from the stick, then write it:
+Unmount anything the desktop mounted from the stick, then unpack the release
+straight onto it:
 
 ```bash
-sudo dd if=MicroOS-2.0.0-uefi.img of=/dev/sdX bs=4M conv=fsync status=progress
-sync
+xz -dc MicroOS-<version>-uefi.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress && sync
 ```
 
-No `mkfs`, no `parted`, no unpacking: the image already carries the two
-partitions, and a `dd` of the whole image is the whole preparation. When `dd`
-says it wrote 90 MB, the stick is ready.
+Replace `<version>` with the number of the release you downloaded (for example
+`MicroOS-2.4.1-uefi.img.xz`). The pipe is on purpose: the decompressed image is
+a gigabyte and is never written to a file of the laptop. No `mkfs`, no
+`parted`, no separate unpacking step: the image already carries the two
+partitions, and `xz` feeding `dd` is the whole preparation. When `dd` says it
+wrote about 1.1 GB, the stick is ready. The sum in `checksums.txt` names the
+`.xz` file you downloaded; `xz -t` checks it, and the bytes it unpacks are the
+same image `make uefi-stick-smoke` has booted.
 
 ## 2. Boot it
 
@@ -150,15 +156,17 @@ home
 proc
 tmp
 microos> df /
-blocks: 15556 of 24510 free (1 KB each)
-inodes: 192 of 319 free
+blocks: 1039139 of 1048135 free (1 KB each)
+inodes: 189 of 319 free
 ```
 
 `date` is the clock of the machine: the firmware's CMOS chip, read at the boot.
 `ls /` is the tree of the system: `/bin` has the programs, `/etc` the
-configuration, `/home` the accounts' directories. `df /` is the disk: 15 MB
-free of 24 MB on a stick just written (the numbers are the ones of the stick
-this page was written with; the tree of a release moves by a few files).
+configuration, `/home` the accounts' directories. `df /` is the disk: about
+1015 MB free of 1023.5 MB on a stick just written, with the programs of `/bin`
+and `/bin/ports` installed (the numbers are the ones of the stick this page was
+written with; the tree of a release moves by a few files). `df -h /` says the
+same in megabytes.
 
 `help` lists every command of the shell and then the programs of `/bin`, and
 `help <name>` describes one:
@@ -403,17 +411,24 @@ table above:
 ```bash
 git clone <the repository of this tree>
 cd Micro_OS
-make uefi-stick          # build-uefi/stick.img, 90 MB
+make uefi-stick          # build-uefi/stick.img, about 1.1 GB
 ls -l build-uefi/stick.img
 ```
 
 `make uefi-stick` builds the kernel of x86-64, the programs of `/bin` and of
-`/bin/ports`, the volume of 24 MB and the ESP, and writes the table of the two
+`/bin/ports`, the volume of 1 GiB and the ESP, and writes the table of the two
 partitions ([`docs/wiki/build.md`](wiki/build.md) has the packages and the
-errors of the build). The file is the same medium the release carries: a
-`make bundle` after `make uefi-stick` copies it into `dist/` as
-`MicroOS-<version>-uefi.img` (`tools/bundle.sh`; without a stick built, the
-bundle has no stick and the ISO alone).
+errors of the build). `UEFI_STICK_VOLUME_MB=2048 make uefi-stick` asks for a
+different volume; the ESP stays 64 MB. The file is the same medium the release
+carries: a `make bundle` after `make uefi-stick` writes `dist/` as
+`MicroOS-<version>-uefi.img.xz`, compressed for the download (`tools/bundle.sh`;
+without a stick built, the bundle has no stick and the ISO alone). To check
+the compression before publishing:
+
+```bash
+sha256sum build-uefi/stick.img
+xz -dc dist/MicroOS-<version>-uefi.img.xz | sha256sum
+```
 
 The stick of the **complete** machine - the same medium with the network - is
 the same tool and a build with the network on:

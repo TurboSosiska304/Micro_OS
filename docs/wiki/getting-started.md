@@ -88,9 +88,10 @@ checks the transcript; it is the end-to-end test of the host build.
 ## On a laptop, from a stick
 
 The page for a machine of your own is [install.md](install.md): one USB stick
-of 90 MB, a firmware of UEFI with Secure Boot off, and ten minutes from the
-`dd` to a file that survives the power. The short version of the two machines
-below is what the port is built of; the stick is what you carry.
+of 2 GB or more, a firmware of UEFI with Secure Boot off, and ten minutes from
+the `xz -dc ... | dd` to a file that survives the power. The short version of
+the two machines below is what the port is built of; the stick is what you
+carry.
 
 ## The other two machines
 

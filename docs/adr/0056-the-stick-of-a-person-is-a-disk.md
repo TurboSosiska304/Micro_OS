@@ -2,6 +2,8 @@
 
 * Status: accepted, implemented
 * Date: 2026-11-24
+* Amended: 2026-11-28 - the volume is 1 GiB by default; the release ships the
+  compressed image (`MicroOS-<version>-uefi.img.xz`)
 * Related: ADR 0008 (the block devices), ADR 0022 (the layout of the flash),
   ADR 0037 (the second disk), ADR 0040 (the USB of the keyboard), ADR 0041
   (a disk nobody formatted), ADR 0047 (the journal of MicroFS), ADR 0050 (the
@@ -165,10 +167,17 @@ of `make ci`: it needs the firmware and QEMU's USB controller.
 | the stick image | 90 MB |
 | the gate | 21 checks, two boots and one foreign boot, about a minute |
 
-The volume is smaller than the 5 GiB of the disk of the release on purpose:
-a stick of a person is a rescue and a demonstration of the machine, and the
-tree of `/bin` fits in a tenth of it. The image of the ESP carries the module
-of the fallback (16 MiB), which is the largest object of the stick.
+The numbers above are the first stick of 1.9. The volume of the machine is
+**1 GiB** by default now (`--volume-mb`, or `UEFI_STICK_VOLUME_MB`, asks for
+another size), because the programs of the SDK and the firmware of the WiFi
+travel in it and 24 MiB of the first medium left no room to write: the raw
+image is about 1.1 GB and a download of it wastes a gigabyte on the wire.
+`make bundle` publishes `MicroOS-<version>-uefi.img.xz` instead and keeps the
+raw image in `build-uefi/`, where `make uefi-stick-smoke` boots those same
+bytes. A person writes the stick with
+`xz -dc MicroOS-<version>-uefi.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress && sync`
+([docs/install.md](../install.md)). The image of the ESP still carries the
+module of the fallback (16 MiB).
 
 ## Consequences
 
