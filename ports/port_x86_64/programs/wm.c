@@ -51,9 +51,8 @@
 
 /* The damage of one turn of the loop: a key, a motion and the raise of two
  * windows are a handful of rectangles, and a list that is full is cleared
- * into the whole picture. A drag contributes four strips of each of the two
- * positions of a window, which is why the list is larger than a handful. */
-#define WM_DAMAGE_MAX 16
+ * into the whole picture. */
+#define WM_DAMAGE_MAX 8
 
 /* The panel: one line of the bottom of the picture, a button a window. The
  * buttons have six pixels of air at either side of a label, three pixels above
@@ -420,80 +419,6 @@ static bool rect_clipped(const struct ui_rect *in, struct ui_rect *out)
     out->h = bottom > g_height ? g_height - out->y : bottom - out->y;
 
     return out->w > 0 && out->h > 0;
-}
-
-/* Append a rectangle without joining it to the ones already waiting. The
- * strips of a dragged window touch at their corners; joining them would turn
- * two narrow bands into the whole window again, which is the repaint this path
- * exists to avoid. */
-static void damage_append(const struct ui_rect *in)
-{
-    struct ui_rect rect;
-
-    if (!rect_clipped(in, &rect)) {
-        return;
-    }
-
-    if (g_damage_count >= WM_DAMAGE_MAX) {
-        /* A drag that left more strips than the list can hold is repainted
-         * whole: one slow frame is better than a fragment of a window. */
-        g_damage_count = 1;
-        g_damage[0].x = 0;
-        g_damage[0].y = 0;
-        g_damage[0].w = g_width;
-        g_damage[0].h = g_height;
-        return;
-    }
-
-    g_damage[g_damage_count++] = rect;
-}
-
-/* The part of `a` that `b` does not cover, as at most four rectangles: a top
- * and a bottom band and the two sides between them. A moved window overlaps
- * its old self, so the whole of the old and the new rectangles is never a
- * fair price for the pixels that actually changed. */
-static int rect_subtract(const struct ui_rect *a, const struct ui_rect *b, struct ui_rect out[4])
-{
-    struct ui_rect inside;
-    int right = a->x + a->w;
-    int bottom = a->y + a->h;
-    int count = 0;
-
-    if (!ui_rect_intersect(a, b, &inside)) {
-        out[count++] = *a;
-        return count;
-    }
-
-    if (inside.y > a->y) {
-        out[count].x = a->x;
-        out[count].y = a->y;
-        out[count].w = a->w;
-        out[count].h = inside.y - a->y;
-        count++;
-    }
-    if (inside.y + inside.h < bottom) {
-        out[count].x = a->x;
-        out[count].y = inside.y + inside.h;
-        out[count].w = a->w;
-        out[count].h = bottom - inside.y - inside.h;
-        count++;
-    }
-    if (inside.x > a->x) {
-        out[count].x = a->x;
-        out[count].y = inside.y;
-        out[count].w = inside.x - a->x;
-        out[count].h = inside.h;
-        count++;
-    }
-    if (inside.x + inside.w < right) {
-        out[count].x = inside.x + inside.w;
-        out[count].y = inside.y;
-        out[count].w = right - inside.x - inside.w;
-        out[count].h = inside.h;
-        count++;
-    }
-
-    return count;
 }
 
 static void damage_add(int x, int y, int w, int h)
@@ -1489,12 +1414,6 @@ static void app_move(int index, int x, int y)
     struct ui_rect old = app->rect;
     struct ui_rect moved = old;
     struct ui_rect old_slack = window_slack(&old);
-    struct ui_rect new_slack;
-    struct ui_rect strips[4];
-    int dx = x - old.x;
-    int dy = y - old.y;
-    int count;
-    int part;
 
     if (model == UI_WINDOW_NONE) {
         return;
@@ -1502,63 +1421,11 @@ static void app_move(int index, int x, int y)
 
     moved.x = x;
     moved.y = y;
-    new_slack = window_slack(&moved);
-
     app->rect = moved;
     g_model.windows[model].rect = moved;
 
-    /*
-     * A press raises the window before it starts to drag, so the pixels in
-     * the overlap of its old and new rectangles are the window's own. Move
-     * that overlap once inside the RAM surface instead of reading a whole
-     * client buffer and painting it again: a small motion of a large window
-     * changed two strips, not two windows.
-     *
-     * A window that is not on top keeps the old way - the pixels under its
-     * overlap belong to a window above it and may not be carried away.
-     */
-    if (model == (int)g_model.count - 1 && (dx != 0 || dy != 0)) {
-        struct ui_rect overlap;
-        struct ui_rect destination;
-
-        if (ui_rect_intersect(&old_slack, &new_slack, &overlap) &&
-            rect_clipped(&overlap, &overlap)) {
-            destination = overlap;
-            destination.x += dx;
-            destination.y += dy;
-
-            if (rect_clipped(&destination, &destination)) {
-                /* The destination may touch the edge of the picture: move the
-                 * clipped destination back to its source, or the shift would
-                 * ask for a row that is not in the surface. */
-                overlap.x = destination.x - dx;
-                overlap.y = destination.y - dy;
-                overlap.w = destination.w;
-                overlap.h = destination.h;
-
-                (void)uiprog_shift(&g_screen, overlap.x, overlap.y, overlap.w, overlap.h, dx, dy);
-            }
-        }
-
-        /* The shadow takes its colour from the absolute row, so a shift of
-         * its pixels cannot carry the colour to a new row. Paint both sets
-         * of bands again; they are three pixels wide and cost nothing beside
-         * the strips they leave behind. */
-        shadow_paint_rect(&old, &old_slack);
-        shadow_paint_rect(&moved, &new_slack);
-
-        count = rect_subtract(&old_slack, &new_slack, strips);
-        for (part = 0; part < count; part++) {
-            damage_append(&strips[part]);
-        }
-        count = rect_subtract(&new_slack, &old_slack, strips);
-        for (part = 0; part < count; part++) {
-            damage_append(&strips[part]);
-        }
-    } else {
-        damage_add(old_slack.x, old_slack.y, old_slack.w, old_slack.h);
-        app_damage_window(app);
-    }
+    damage_add(old_slack.x, old_slack.y, old_slack.w, old_slack.h);
+    app_damage_window(app);
 
     {
         char line[160];
@@ -2504,6 +2371,14 @@ int main(int argc, char *const argv[], char *const envp[])
 
     while (g_running) {
         struct pollfd entries[WM_APPS + 1];
+
+        /*
+         * An event that arrived after the flush at the end of the last turn
+         * already has its damage in the list. Present it before waiting: a
+         * `poll` that sleeps until the clock or the input has no reason to
+         * hold a picture the machine is ready to show.
+         */
+        flush_pending();
         int indices[WM_APPS + 1];
         int count = 0;
         int input_slot = -1;

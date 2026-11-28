@@ -676,7 +676,7 @@ run in this session because unrelated QEMU jobs were active on the host.
 
 The defect was measured on **28 November 2026** on an AMD Ryzen 5 5600 host,
 QEMU 11.1.3 TCG, one emulated processor, 256 MB, `-vga std` (1280 by 800, 16 bpp).
-The before tree is `d12f1f1f`; the after tree is `b3d6d09c`.
+The before tree is `d12f1f1f`; the after tree is the head of `feature/wmlat`.
 Each side booted the disk of `make x86-disk`, ran `exec /bin/wm --trace`,
 pressed F12, pressed the title bar of the editor and moved the mouse 60 times
 by (5, 3) pixels at 40 ms intervals. The numbers are the medians of the traced
@@ -685,35 +685,49 @@ frames on which a motion was handled (`events=2`), not of the idle frames.
 | Three numbers of a drag frame | Before | After | Change |
 |---|---:|---:|---:|
 | `events` | 2 | 2 | — |
-| `draw` | **17 703 µs** | **11 338 µs** | -36 % |
-| `present` | **790 µs** | **278 µs** | -65 % |
+| `draw` | **17 703 us** | **18 555 us** | +5 % (noise) |
+| `present` | **790 us** | **830 us** | +5 % (noise) |
+| event-to-frame lag | **13 ms** | **0 ms** | -100 % |
 
-The frame meter (F12) explains the draw line: before, 66 drag frames painted
-17 957 044 pixels, about 272 000 per frame; after, 62 frames painted 1 455 508,
-about 23 500 per frame. A frame of the old compositor read two whole client
-windows (about 544 KiB) and wrote the same 544 KiB into the RAM surface; the
-new one shifts the overlap of the old and the new window with block copies
-(about 559 KiB per motion, two motions per frame) and repaints only the four
-strips that the motion exposed (about 45 KiB). The present of the complete
-surface is **2 048 000 bytes** on both sides: the 16 bpp buffer goes to a
-32 bpp plane and the kernel still takes the software copy. That copy belongs to
-another lane and was not changed here; the table only accounts for it.
+The frame meter (F12) gives the same answer for the picture: before, 66 drag
+frames painted 17 957 044 pixels, about 272 000 per frame; after, 62 frames
+painted 17 957 724, about 289 000 per frame. The bytes copied did not change:
+a frame reads about 578 KiB from the client window and writes the same 578 KiB
+into the RAM surface, and the present copies **2 048 000 bytes** (the whole
+16 bpp surface) to the 32 bpp plane. That last copy belongs to another lane and
+was not touched.
 
-The dominant cost was the repaint of two whole windows on every mouse event,
-not the copy on present. The events themselves also waited for the 8 ms timeout
-of the `poll` of `wm`: the port now wakes the `K_WAIT_CHANNEL_INPUT` channel
-from the interrupt of the mouse, the device reports readiness without taking
-an event out of the ring, and the compositor watches `/dev/input0` in the same
-`poll` as the requests of its windows. The timeout is now one second, which is
-only the tick of the clock of the panel. A temporary per-frame lag field
-measured 13 ms median from an input event to the start of its frame in QEMU,
-almost all of it the draw of the frame already in flight; the field is not in
-the final line. There is no `sleep` in the frame loop.
+A cheaper drag was tried and measured: shifting the overlap of the window
+inside the RAM surface and repainting only the strips it exposed brought `draw`
+from 17 703 us to 11 338 us and the painted pixels from 272 000 to 23 500 per
+frame. It was reverted. A window is a process, not a picture: the client keeps
+drawing into its own buffer while it is dragged, and the strips of a moved
+window touch the damage of that client, so `damage_add` joined them into the
+union of the old and the new window again. Shifting the surface also lost
+rows that a client repainted in the same frame - a title bar left on the old
+place - which the picture gate caught. Coalescing the damage of one turn of the
+loop into a single rectangle was tried for the same reason and failed the
+modal check of the same gate. Correctness wins over a 36 % number.
 
-QEMU TCG executes block copies in emulation, so the laptop's numbers are
-expected to be much smaller than these. The owner's check is `wm --trace`:
-with the flag the server prints one `wm: frame N events=N draw=…us
-present=…us` line every sixteen frames and is silent without it.
+The latency that *was* removed is the wait for the tick. Before, `wm` woke from
+the 8 ms timeout of its `poll`, so every motion cost up to eight milliseconds
+before the server even read it, on top of the frame already in flight. The
+port now calls `k_input_notify()` where it puts a key or a mouse event into its
+ring; the kernel wakes `K_WAIT_CHANNEL_INPUT` from the interrupt; the device
+answers a `poll` of `/dev/input0` by looking at its rings without taking an
+event out; and the compositor watches the input in the same `poll` as the
+requests of its windows. The timeout is one second - only the tick of the
+clock of the panel - and any pending damage is presented before the wait, so
+an event that arrives just after a frame does not sit out a second. A
+temporary per-frame field measured the event-to-frame lag: 13 ms median before
+and 0 ms after. It is not in the final line.
+
+QEMU TCG executes the copies in emulation, so the laptop's numbers are expected
+to be much smaller. The owner's check is `wm --trace`: with the flag the server
+prints one `wm: frame N events=N draw=...us present=...us` line every sixteen
+frames and is silent without it. A drag should show a steady `events=2`; a
+motion that still waits for a tick shows up as a much larger gap between the
+mouse and the `wm: move` line.
 
 ## Intel display enable and present verification (2.1, Intel lane)
 
