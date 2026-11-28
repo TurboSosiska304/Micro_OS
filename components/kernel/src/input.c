@@ -8,6 +8,25 @@
  */
 #include "kernel/input.h"
 
+#include "kernel/wait.h"
+
+static k_input_ready_fn s_input_ready;
+
+void k_input_notify(void)
+{
+    k_wait_wake(K_WAIT_CHANNEL_INPUT);
+}
+
+void k_input_ready_set(k_input_ready_fn reader)
+{
+    s_input_ready = reader;
+}
+
+bool k_input_ready(void)
+{
+    return s_input_ready != NULL && s_input_ready();
+}
+
 static const char *const s_names[K_INPUT_KEY_COUNT] = {
     "key.none",
     "key.a",

@@ -864,6 +864,59 @@ int uiprog_blit(struct uiprog *program, int x, int y, int w, int h, const k_u16_
     return program_blit(program, x, y, w, h, pixels);
 }
 
+/* The row is parked here so the two copies of a shifted row never overlap.
+ * A byte-wise `memmove` of a window row costs more than two block copies of
+ * the same row, and the compositor shifts one on every mouse event. */
+#define UIPROG_SHIFT_ROW_BYTES 8192u
+static k_u8_t s_shift_row[UIPROG_SHIFT_ROW_BYTES];
+
+int uiprog_shift(struct uiprog *program, int x, int y, int w, int h, int dx, int dy)
+{
+    size_t pixel_bytes;
+    size_t bytes;
+    int pitch = (int)program->info.pitch;
+    int row;
+    int step;
+
+    if (program == NULL || program->backbuffer == NULL || w <= 0 || h <= 0 || x < 0 || y < 0 ||
+        x + w > (int)program->info.width || y + h > (int)program->info.height || x + dx < 0 ||
+        y + dy < 0 || x + w + dx > (int)program->info.width ||
+        y + h + dy > (int)program->info.height) {
+        return -1;
+    }
+
+    pixel_bytes = (size_t)fb_pixel_bytes(program->info.format);
+    bytes = (size_t)w * pixel_bytes;
+    if (bytes > sizeof(s_shift_row)) {
+        return -1;
+    }
+
+    /* The far rows first: a downward shift writes to rows below the ones it
+     * still has to read, and an upward one writes above them. The row is
+     * copied whole; the few pixels that land outside the overlap are painted
+     * again from the damage strips of the same frame. */
+    row = dy > 0 ? h - 1 : 0;
+    step = dy > 0 ? -1 : 1;
+
+    for (int done = 0; done < h; done++) {
+        k_u8_t *base = (k_u8_t *)(void *)program->backbuffer;
+        k_u8_t *src = base + (((size_t)(y + row) * (size_t)pitch + (size_t)x) * pixel_bytes);
+        k_u8_t *dst =
+            base + (((size_t)(y + row + dy) * (size_t)pitch + (size_t)(x + dx)) * pixel_bytes);
+
+        memcpy(s_shift_row, src, bytes);
+        memcpy(dst, s_shift_row, bytes);
+        row += step;
+    }
+
+    return 0;
+}
+
+int uiprog_input_fd(const struct uiprog *program)
+{
+    return program == NULL ? -1 : program->input;
+}
+
 int uiprog_event(struct uiprog *program, struct input_event *event)
 {
     long got;

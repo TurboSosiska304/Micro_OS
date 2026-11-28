@@ -148,4 +148,21 @@ enum k_input_key {
  * for a number that is not one of the table. */
 const char *k_input_key_name(k_u16_t code);
 
+/*
+ * The wake of the device of the input (kernel/wait.h). The port calls it where
+ * it puts an event into its ring - the interrupt of the mouse and the one of
+ * the keyboard - so a `poll` that watches `/dev/input0` leaves its sleep at
+ * once and not at the next tick. The wake is safe from an interrupt.
+ */
+void k_input_notify(void);
+
+/*
+ * Whether an event is waiting in the input of the machine. The ring is owned
+ * by the port, so the port gives the kernel a reader that looks at it without
+ * taking an event out; no reader means a machine with no events to wait for.
+ */
+typedef bool (*k_input_ready_fn)(void);
+void k_input_ready_set(k_input_ready_fn reader);
+bool k_input_ready(void);
+
 #endif /* MICRO_OS_KERNEL_INPUT_H */

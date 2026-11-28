@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kernel/input.h"
 #include "kernel/kfile.h"
 #include "kernel/port.h"
 #include "kernel/port_task.h"
@@ -365,6 +366,75 @@ static void test_sleep_deadline(void)
            (unsigned long long)elapsed);
 }
 
+/* --- the wake of the input, for a `poll` that waits on a mouse --- */
+
+static bool g_input_ready_value;
+static atomic_int g_input_armed;
+static atomic_int g_input_result;
+
+static bool input_ready(void)
+{
+    return g_input_ready_value;
+}
+
+static void input_waiter(void *arg)
+{
+    K_UNUSED(arg);
+
+    (void)k_wait_arm3(NULL, NULL, K_WAIT_CHANNEL_INPUT);
+    (void)__atomic_store_n(&g_input_armed, 1, __ATOMIC_SEQ_CST);
+    (void)__atomic_store_n(&g_input_result, k_wait_sleep(2000), __ATOMIC_SEQ_CST);
+    k_wait_disarm();
+}
+
+static void test_input_channel(void)
+{
+    struct task *waiter;
+    k_u64_t stamp;
+    k_u64_t spent_ms;
+    int waited = 0;
+
+    ktest_begin("wait: an input event wakes a poll without a tick");
+
+    k_input_ready_set(input_ready);
+    g_input_ready_value = false;
+    KT_CHECK(!k_input_ready());
+    g_input_ready_value = true;
+    KT_CHECK(k_input_ready());
+
+    (void)__atomic_store_n(&g_input_armed, 0, __ATOMIC_SEQ_CST);
+    (void)__atomic_store_n(&g_input_result, 0x7FFFFFF, __ATOMIC_SEQ_CST);
+
+    waiter = task_create("wt-input", input_waiter, NULL, TASK_PRIO_DEFAULT + 1);
+    KT_CHECK(waiter != NULL);
+
+    if (waiter == NULL) {
+        k_input_ready_set(NULL);
+        return;
+    }
+
+    while (__atomic_load_n(&g_input_armed, __ATOMIC_SEQ_CST) == 0 && waited < 2000) {
+        k_sched_sleep_ms(1);
+        waited++;
+    }
+
+    k_sched_sleep_ms(10);
+    stamp = k_port_uptime_us();
+    k_input_notify();
+
+    while (__atomic_load_n(&g_input_result, __ATOMIC_SEQ_CST) == 0x7FFFFFF && waited < 4000) {
+        k_sched_sleep_ms(1);
+        waited++;
+    }
+
+    spent_ms = (k_port_uptime_us() - stamp) / 1000u;
+    KT_CHECK_INT_EQ(__atomic_load_n(&g_input_result, __ATOMIC_SEQ_CST), K_WAIT_WOKEN);
+    KT_CHECK(spent_ms < 1000u);
+
+    (void)task_wait(waiter->pid, NULL, 2000);
+    k_input_ready_set(NULL);
+}
+
 /* --- a tick that runs ahead of the clock of the port --- */
 
 /*
@@ -436,6 +506,7 @@ void test_wait(void)
     test_wait_window();
     test_wake_latency();
     test_wait_pipe_round_trip();
+    test_input_channel();
     test_sleep_deadline();
     test_sleep_tick_storm();
 }

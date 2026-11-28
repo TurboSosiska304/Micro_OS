@@ -154,11 +154,26 @@ int uiprog_text_reverse(struct uiprog *program, int x, int y, const char *text, 
 int uiprog_blit(struct uiprog *program, int x, int y, int w, int h, const k_u16_t *pixels);
 
 /*
+ * Move a rectangle inside the RAM backbuffer by (dx, dy), one `memmove` per
+ * row. The compositor uses it for the overlap of a dragged window: the window
+ * carries its own pixels, so the part that stays on the screen is shifted once
+ * instead of being read from the client and painted again. The rows are walked
+ * from the far edge so a vertical overlap cannot overwrite a row still to be
+ * moved.
+ */
+int uiprog_shift(struct uiprog *program, int x, int y, int w, int h, int dx, int dy);
+
+/*
  * One event of the keyboard: 1 when it was read, 0 when the user is silent, a
  * negative number when the device failed. The caller naps on 0; a loop that
  * treats "nothing yet" as an error spins.
  */
 int uiprog_event(struct uiprog *program, struct input_event *event);
+
+/* The descriptor of `/dev/input0` when this program owns the screen, or -1
+ * for a window of the desktop: the compositor watches it in its `poll` so a
+ * motion of the mouse wakes the server at once. */
+int uiprog_input_fd(const struct uiprog *program);
 
 /* Fill the whole picture with one colour: the frame a program paints first. */
 void uiprog_clear(struct uiprog *program, k_u16_t color);

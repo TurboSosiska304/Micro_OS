@@ -3591,6 +3591,8 @@ static void usb_event_push(k_u16_t code, k_u16_t value)
     g_in_events[g_in_event_head].code = code;
     g_in_events[g_in_event_head].value = value;
     g_in_event_head = next;
+
+    k_input_notify();
 }
 
 static void usb_char_push(k_u8_t character)
@@ -3941,6 +3943,14 @@ int port_x86_64_usb_poll(void)
     k_port_exit_critical();
 
     return character;
+}
+
+bool port_x86_64_usb_pending(void)
+{
+    usb_scan();
+    usb_service();
+
+    return g_in_event_tail != g_in_event_head;
 }
 
 bool port_x86_64_usb_event(struct input_event *out)

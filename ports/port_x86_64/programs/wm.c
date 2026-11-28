@@ -51,8 +51,9 @@
 
 /* The damage of one turn of the loop: a key, a motion and the raise of two
  * windows are a handful of rectangles, and a list that is full is cleared
- * into the whole picture. */
-#define WM_DAMAGE_MAX 8
+ * into the whole picture. A drag contributes four strips of each of the two
+ * positions of a window, which is why the list is larger than a handful. */
+#define WM_DAMAGE_MAX 16
 
 /* The panel: one line of the bottom of the picture, a button a window. The
  * buttons have six pixels of air at either side of a label, three pixels above
@@ -241,7 +242,7 @@ static unsigned g_events_since_frame;
  * output it was added to explain. One frame of sixteen is enough to see a
  * change of the cost without making the port the dominant cost itself. */
 static int g_frame_trace;
-#define WM_TRACE_EVERY 4u
+#define WM_TRACE_EVERY 16u
 
 /* The key of the meter of the frames: a person presses it, does a thing and
  * presses it again, and the two lines say what the thing cost. */
@@ -392,38 +393,112 @@ static void clock_tick(void)
 
 /* --- the damage ----------------------------------------------------------- */
 
-static void damage_add(int x, int y, int w, int h)
+/* Clip a rectangle to the picture. The answer says whether anything of it is
+ * left: the panel of the desktop is a part of the picture and not an exception
+ * to the clipping. */
+static bool rect_clipped(const struct ui_rect *in, struct ui_rect *out)
+{
+    int right = in->x + in->w;
+    int bottom = in->y + in->h;
+
+    if (in->w <= 0 || in->h <= 0) {
+        return false;
+    }
+
+    if (in->x < 0) {
+        out->x = 0;
+    } else {
+        out->x = in->x;
+    }
+    if (in->y < 0) {
+        out->y = 0;
+    } else {
+        out->y = in->y;
+    }
+
+    out->w = right > g_width ? g_width - out->x : right - out->x;
+    out->h = bottom > g_height ? g_height - out->y : bottom - out->y;
+
+    return out->w > 0 && out->h > 0;
+}
+
+/* Append a rectangle without joining it to the ones already waiting. The
+ * strips of a dragged window touch at their corners; joining them would turn
+ * two narrow bands into the whole window again, which is the repaint this path
+ * exists to avoid. */
+static void damage_append(const struct ui_rect *in)
 {
     struct ui_rect rect;
-    int index;
 
-    if (w <= 0 || h <= 0) {
+    if (!rect_clipped(in, &rect)) {
         return;
     }
 
-    rect.x = x;
-    rect.y = y;
-    rect.w = w;
-    rect.h = h;
+    if (g_damage_count < WM_DAMAGE_MAX) {
+        g_damage[g_damage_count++] = rect;
+    }
+}
 
-    /* The picture is the whole of what the device accepts: a rectangle that
-     * leaves it is cut, and the panel of the desktop is a part of it. */
-    if (rect.x < 0) {
-        rect.w += rect.x;
-        rect.x = 0;
-    }
-    if (rect.y < 0) {
-        rect.h += rect.y;
-        rect.y = 0;
-    }
-    if (rect.x + rect.w > g_width) {
-        rect.w = g_width - rect.x;
-    }
-    if (rect.y + rect.h > g_height) {
-        rect.h = g_height - rect.y;
+/* The part of `a` that `b` does not cover, as at most four rectangles: a top
+ * and a bottom band and the two sides between them. A moved window overlaps
+ * its old self, so the whole of the old and the new rectangles is never a
+ * fair price for the pixels that actually changed. */
+static int rect_subtract(const struct ui_rect *a, const struct ui_rect *b, struct ui_rect out[4])
+{
+    struct ui_rect inside;
+    int right = a->x + a->w;
+    int bottom = a->y + a->h;
+    int count = 0;
+
+    if (!ui_rect_intersect(a, b, &inside)) {
+        out[count++] = *a;
+        return count;
     }
 
-    if (rect.w <= 0 || rect.h <= 0) {
+    if (inside.y > a->y) {
+        out[count].x = a->x;
+        out[count].y = a->y;
+        out[count].w = a->w;
+        out[count].h = inside.y - a->y;
+        count++;
+    }
+    if (inside.y + inside.h < bottom) {
+        out[count].x = a->x;
+        out[count].y = inside.y + inside.h;
+        out[count].w = a->w;
+        out[count].h = bottom - inside.y - inside.h;
+        count++;
+    }
+    if (inside.x > a->x) {
+        out[count].x = a->x;
+        out[count].y = inside.y;
+        out[count].w = inside.x - a->x;
+        out[count].h = inside.h;
+        count++;
+    }
+    if (inside.x + inside.w < right) {
+        out[count].x = inside.x + inside.w;
+        out[count].y = inside.y;
+        out[count].w = right - inside.x - inside.w;
+        out[count].h = inside.h;
+        count++;
+    }
+
+    return count;
+}
+
+static void damage_add(int x, int y, int w, int h)
+{
+    struct ui_rect input;
+    struct ui_rect rect;
+    int index;
+
+    input.x = x;
+    input.y = y;
+    input.w = w;
+    input.h = h;
+
+    if (!rect_clipped(&input, &rect)) {
         return;
     }
 
@@ -565,23 +640,28 @@ static void shadow_band(const struct ui_rect *band, const struct ui_rect *area)
  * of the palette over the wallpaper - a colour darker than the desk and than
  * a window, so the bar reads as depth whichever of the two it falls on.
  */
-static void shadow_paint(const struct ui_window *window, const struct ui_rect *area)
+static void shadow_paint_rect(const struct ui_rect *rect, const struct ui_rect *area)
 {
     struct ui_rect right;
     struct ui_rect below;
 
-    right.x = window->rect.x + window->rect.w;
-    right.y = window->rect.y + WM_SHADOW;
+    right.x = rect->x + rect->w;
+    right.y = rect->y + WM_SHADOW;
     right.w = WM_SHADOW;
-    right.h = window->rect.h;
+    right.h = rect->h;
 
-    below.x = window->rect.x + WM_SHADOW;
-    below.y = window->rect.y + window->rect.h;
-    below.w = window->rect.w;
+    below.x = rect->x + WM_SHADOW;
+    below.y = rect->y + rect->h;
+    below.w = rect->w;
     below.h = WM_SHADOW;
 
     shadow_band(&right, area);
     shadow_band(&below, area);
+}
+
+static void shadow_paint(const struct ui_window *window, const struct ui_rect *area)
+{
+    shadow_paint_rect(&window->rect, area);
 }
 
 /* The rectangle of the picture a window occupies with the ring of its focus
@@ -1398,19 +1478,70 @@ static void app_move(int index, int x, int y)
     struct wm_app *app = &g_apps[index];
     int model = ui_screen_find(&g_model, app->id);
     struct ui_rect old = app->rect;
+    struct ui_rect moved = old;
+    struct ui_rect old_slack = window_slack(&old);
+    struct ui_rect new_slack;
+    struct ui_rect strips[4];
+    int dx = x - old.x;
+    int dy = y - old.y;
+    int count;
+    int part;
 
     if (model == UI_WINDOW_NONE) {
         return;
     }
 
-    app->rect.x = x;
-    app->rect.y = y;
-    g_model.windows[model].rect.x = x;
-    g_model.windows[model].rect.y = y;
+    moved.x = x;
+    moved.y = y;
+    new_slack = window_slack(&moved);
 
-    damage_add(old.x - WM_WINDOW_SLACK, old.y - WM_WINDOW_SLACK, old.w + 2 * WM_WINDOW_SLACK,
-               old.h + 2 * WM_WINDOW_SLACK);
-    app_damage_window(app);
+    app->rect = moved;
+    g_model.windows[model].rect = moved;
+
+    /*
+     * A press raises the window before it starts to drag, so the pixels in
+     * the overlap of its old and new rectangles are the window's own. Move
+     * that overlap once inside the RAM surface instead of reading a whole
+     * client buffer and painting it again: a small motion of a large window
+     * changed two strips, not two windows.
+     *
+     * A window that is not on top keeps the old way - the pixels under its
+     * overlap belong to a window above it and may not be carried away.
+     */
+    if (model == (int)g_model.count - 1 && (dx != 0 || dy != 0)) {
+        struct ui_rect overlap;
+        struct ui_rect destination;
+
+        if (ui_rect_intersect(&old_slack, &new_slack, &overlap) &&
+            rect_clipped(&overlap, &overlap)) {
+            destination = overlap;
+            destination.x += dx;
+            destination.y += dy;
+
+            if (rect_clipped(&destination, &destination)) {
+                (void)uiprog_shift(&g_screen, overlap.x, overlap.y, overlap.w, overlap.h, dx, dy);
+            }
+        }
+
+        /* The shadow takes its colour from the absolute row, so a shift of
+         * its pixels cannot carry the colour to a new row. Paint both sets
+         * of bands again; they are three pixels wide and cost nothing beside
+         * the strips they leave behind. */
+        shadow_paint_rect(&old, &old_slack);
+        shadow_paint_rect(&moved, &new_slack);
+
+        count = rect_subtract(&old_slack, &new_slack, strips);
+        for (part = 0; part < count; part++) {
+            damage_append(&strips[part]);
+        }
+        count = rect_subtract(&new_slack, &old_slack, strips);
+        for (part = 0; part < count; part++) {
+            damage_append(&strips[part]);
+        }
+    } else {
+        damage_add(old_slack.x, old_slack.y, old_slack.w, old_slack.h);
+        app_damage_window(app);
+    }
 
     {
         char line[160];
@@ -2355,9 +2486,10 @@ int main(int argc, char *const argv[], char *const envp[])
     say("wm: the desktop is up\n");
 
     while (g_running) {
-        struct pollfd entries[WM_APPS];
-        int indices[WM_APPS];
+        struct pollfd entries[WM_APPS + 1];
+        int indices[WM_APPS + 1];
         int count = 0;
+        int input_slot = -1;
         int ready;
         struct input_event event;
 
@@ -2379,11 +2511,30 @@ int main(int argc, char *const argv[], char *const envp[])
             count++;
         }
 
-        ready = poll(entries, (nfds_t)count, 8);
+        /*
+         * The input is the last entry of the same wait: a motion of the mouse
+         * or a key wakes the server from the interrupt instead of waiting out
+         * a tick. The timeout is then only the tick of the clock of the panel;
+         * a machine without the device keeps the short poll it always had.
+         */
+        {
+            int input = uiprog_input_fd(&g_screen);
+
+            if (input >= 0) {
+                input_slot = count;
+                entries[count].fd = input;
+                entries[count].events = KSYS_POLLIN;
+                entries[count].revents = 0;
+                indices[count] = -1;
+                count++;
+            }
+        }
+
+        ready = poll(entries, (nfds_t)count, input_slot >= 0 ? 1000 : 8);
 
         if (ready > 0) {
             for (int slot = 0; slot < count; slot++) {
-                if (entries[slot].revents != 0) {
+                if (entries[slot].revents != 0 && indices[slot] >= 0) {
                     app_requests(indices[slot]);
                 }
             }

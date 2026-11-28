@@ -250,6 +250,10 @@ static void event_push(k_u16_t code, k_u16_t value)
     g_events[g_event_head].code = code;
     g_events[g_event_head].value = value;
     g_event_head = next;
+
+    /* An interface in `poll` has its answer now: no tick between a key and
+     * the program that reads the device. */
+    k_input_notify();
 }
 
 /* One event into the ring of the pointer, the same rule of a full ring. */
@@ -265,6 +269,10 @@ static void pointer_push(k_u16_t code, k_u16_t value)
     g_pointer[g_pointer_head].code = code;
     g_pointer[g_pointer_head].value = value;
     g_pointer_head = next;
+
+    /* The motion of a mouse wakes the compositor at the interrupt, not at
+     * the timeout of its `poll`. */
+    k_input_notify();
 }
 
 /*
@@ -299,6 +307,11 @@ k_u32_t port_x86_64_input_overflow(bool vertical)
 bool port_x86_64_input_pointer(void)
 {
     return g_pointer_present;
+}
+
+bool port_x86_64_input_pending(void)
+{
+    return g_event_tail != g_event_head || g_pointer_tail != g_pointer_head;
 }
 
 bool port_x86_64_input_event(struct input_event *out)

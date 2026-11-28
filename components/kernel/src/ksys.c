@@ -19,6 +19,7 @@
 #include "kernel/task.h"
 #include "kernel/tty.h"
 #include "kernel/vfs.h"
+#include "kernel/input.h"
 #include "kernel/wait.h"
 
 /*
@@ -806,6 +807,15 @@ static k_u16_t poll_entry(ksys_arg_t fd, k_u16_t events)
         return revents;
     }
 
+    /*
+     * The device of the input answers when the port has an event and not all
+     * the time like a regular file: a `poll` that watched it as a device would
+     * be a spin and a motion of the mouse would still wait for the timeout.
+     */
+    if (strcmp(file->path, "/dev/input0") == 0) {
+        return ((events & KSYS_POLLIN) != 0 && k_input_ready()) ? KSYS_POLLIN : 0;
+    }
+
     return kfile_poll(file, events);
 }
 
@@ -866,6 +876,7 @@ static k_ssize_t sys_poll(ksys_arg_t fds, ksys_arg_t nfds, ksys_arg_t timeout, k
         k_u16_t events;
         bool piped = false;
         bool console = false;
+        bool input = false;
         bool armed = false;
         k_u32_t step;
 
@@ -887,13 +898,16 @@ static k_ssize_t sys_poll(ksys_arg_t fds, ksys_arg_t nfds, ksys_arg_t timeout, k
                     piped = true;
                 } else if (strcmp(file->path, "/dev/tty0") == 0) {
                     console = true;
+                } else if (strcmp(file->path, "/dev/input0") == 0) {
+                    input = true;
                 }
             }
         }
 
-        if (piped || console) {
-            armed = k_wait_arm(piped ? K_WAIT_CHANNEL_PIPES : NULL,
-                               console ? K_WAIT_CHANNEL_CONSOLE : NULL);
+        if (piped || console || input) {
+            armed = k_wait_arm3(piped ? K_WAIT_CHANNEL_PIPES : NULL,
+                                console ? K_WAIT_CHANNEL_CONSOLE : NULL,
+                                input ? K_WAIT_CHANNEL_INPUT : NULL);
         }
 
         for (i = 0; i < (k_u32_t)nfds; i++) {

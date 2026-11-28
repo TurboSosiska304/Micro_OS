@@ -26,6 +26,10 @@ void port_x86_64_input_register(void);
 /* The next event of the keyboard, or false when the ring is empty. */
 bool port_x86_64_input_event(struct input_event *out);
 
+/* Whether an event waits, without taking it out: the answer of the device to
+ * `poll` (kernel/input.h). */
+bool port_x86_64_input_pending(void);
+
 /*
  * The pointer of the machine (1.7.0). `port_x86_64_input_pointer` says whether
  * the second port of the controller answered at the boot, and the two counters

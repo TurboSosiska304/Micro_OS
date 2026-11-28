@@ -23,6 +23,13 @@
 
 static int g_open_count;
 
+/* The answer of the device to `poll`: neither ring is emptied by the look, so
+ * the program that was woken is the one that reads the event. */
+static bool inputdev_ready(void)
+{
+    return port_x86_64_input_pending() || port_x86_64_usb_pending();
+}
+
 static int inputdev_read(char *buf, k_size_t size)
 {
     k_size_t take = 0;
@@ -88,6 +95,8 @@ static const struct devfs_operations s_operations = {
 
 void port_x86_64_input_register(void)
 {
+    k_input_ready_set(inputdev_ready);
+
     if (devfs_add_device("input0", &s_operations) != 0) {
         kwarn("input: cannot add /dev/input0 to the devfs");
     }

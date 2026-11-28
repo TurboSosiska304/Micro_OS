@@ -55,6 +55,10 @@
 extern const char k_wait_channel_pipes;
 #define K_WAIT_CHANNEL_CONSOLE ((const void *)&k_wait_channel_console)
 extern const char k_wait_channel_console;
+/* The events of `/dev/input0`: a motion of the mouse wakes the interface that
+ * waits in `poll` without waiting for the timeout of the call. */
+#define K_WAIT_CHANNEL_INPUT ((const void *)&k_wait_channel_input)
+extern const char k_wait_channel_input;
 
 /*
  * Register the wait of the calling task on `channel` (and on `second`, when it
@@ -72,6 +76,13 @@ extern const char k_wait_channel_console;
  * for its timeout, exactly as a caller outside of a task always did.
  */
 bool k_wait_arm(const void *channel, const void *second);
+
+/*
+ * The same with a third channel. A `poll` that watches the pipes of the
+ * windows, the console and the events of the input needs all three: a mouse
+ * motion may not wait for the timeout of the call.
+ */
+bool k_wait_arm3(const void *channel, const void *second, const void *third);
 
 /*
  * Sleep the calling task until the record armed by k_wait_arm() has been
