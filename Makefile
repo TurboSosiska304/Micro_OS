@@ -545,10 +545,14 @@ uefi: x86-build x86-disk
 # the ESP, so a file a person writes is a sector of the stick and not a byte
 # of the memory. `tools/uefi_stick.py` writes the table and the two parts.
 UEFI_STICK := $(UEFI_BUILD)/stick.img
+# The volume of the stick is not the 24 MB of the first medium: a person
+# installs programs and the firmware of the WiFi into it, and the floor is
+# one gigabyte. A build that needs another size says so here or on the line.
+UEFI_STICK_VOLUME_MB ?= 1024
 
 uefi-stick: uefi x86-disk $(PORTS_STAMP)
 	python3 tools/uefi_stick.py --image $(UEFI_STICK) --build $(X86_BUILD) --mkfs $(X86_MKFS) \
-		--ports $(PORTS_DIR)
+		--volume-mb $(UEFI_STICK_VOLUME_MB) --ports $(PORTS_DIR)
 	@echo "$(UEFI_STICK): write it with dd to a stick and start it from the menu of the firmware"
 	@echo "  it is a stick of two partitions: the ESP of the firmware and the volume of the machine"
 
@@ -557,7 +561,8 @@ uefi-stick: uefi x86-disk $(PORTS_STAMP)
 # the file; a stick whose second partition is a volume of another system stays
 # read-only and its SHA-256 is the same before and after.
 uefi-stick-smoke: uefi-stick
-	python3 tools/uefi_stick_smoke.py --image $(UEFI_STICK) --build $(X86_BUILD) --mkfs $(X86_MKFS)
+	python3 tools/uefi_stick_smoke.py --image $(UEFI_STICK) --build $(X86_BUILD) --mkfs $(X86_MKFS) \
+		--volume-mb $(UEFI_STICK_VOLUME_MB)
 
 # The machine of a person: the window of QEMU shows the picture of the
 # firmware and the keyboard of the window is the PS/2 keyboard of the port.

@@ -419,6 +419,13 @@ def check_bundle(root: str, report: Report) -> dict:
         images = {
             os.path.basename(path) for path in glob.glob(os.path.join(dist, "MicroOS-*.bin"))
         }
+        # The medium of a laptop travels compressed: the volume of the stick
+        # is a gigabyte and the raw image is not a file a person downloads.
+        # Its sum belongs in checksums.txt as much as the board's binaries.
+        sticks = {
+            os.path.basename(path)
+            for path in glob.glob(os.path.join(dist, "MicroOS-*-uefi.img.xz"))
+        }
         tarballs = {
             os.path.basename(path)
             for path in glob.glob(os.path.join(dist, "MicroOS-x86_64-*.tar.gz"))
@@ -430,7 +437,7 @@ def check_bundle(root: str, report: Report) -> dict:
             for name in os.listdir(dist)
             if name.endswith(".sig") or name == "microos-sign.pub"
         }
-        expected = set(BUNDLE_BINARIES) | images | tarballs | signature
+        expected = set(BUNDLE_BINARIES) | images | sticks | tarballs | signature
 
         report.add(
             group,

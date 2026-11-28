@@ -137,8 +137,10 @@ Two consequences worth naming:
 ## Writing the volume to a USB stick
 
 > The medium a person installs now is the **stick of two partitions**:
-> `make uefi-stick` writes `build-uefi/stick.img` and the second partition is
-> the writable root ([ADR 0056](../../adr/0056-the-stick-of-a-person-is-a-disk.md),
+> `make uefi-stick` writes `build-uefi/stick.img` (an ESP of 64 MB and a
+> writable MicroFS volume of 1 GiB), and `make bundle` publishes it as
+> `MicroOS-<version>-uefi.img.xz`; the second partition is the writable root
+> ([ADR 0056](../../adr/0056-the-stick-of-a-person-is-a-disk.md),
 > [`docs/install.md`](../../install.md)). The section below is the first
 > medium, the ESP alone, and it stays for a machine that only reads.
 

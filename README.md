@@ -28,7 +28,14 @@ plan of its own, with the port: [docs/ports/esp32/roadmap.md](docs/ports/esp32/r
 The user guide is the wiki in [docs/wiki](docs/wiki/README.md); the same pages
 build a site with `mkdocs build` and `mkdocs.yml`. To put the system on a
 laptop, from a USB stick to a file that survives the power:
-[docs/install.md](docs/install.md).
+[docs/install.md](docs/install.md). The release carries the medium compressed
+(the volume of the stick is at least a gigabyte); write it to the stick with
+
+```bash
+xz -dc MicroOS-<version>-uefi.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress && sync
+```
+
+`/dev/sdX` is the stick, not the disk of the machine - check `lsblk` first.
 The changes of every release are in [CHANGELOG.md](CHANGELOG.md); a machine
 from 0.x moves with [docs/migration.md](docs/migration.md), and the security
 model, with the way to report a problem, is in [SECURITY.md](SECURITY.md).

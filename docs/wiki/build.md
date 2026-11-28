@@ -150,7 +150,8 @@ UEFI reads the ESP and the machine's disk is the second partition of the same
 stick, a MicroFS volume it writes (the page is [install.md](install.md),
 [ADR 0056](../adr/0056-the-stick-of-a-person-is-a-disk.md)); it needs
 `clang`, `lld`, `sfdisk` and the tools of the volume, and writes
-`build-uefi/stick.img` of 90 MB.
+`build-uefi/stick.img` of about 1.1 GB (a volume of 1 GiB and an ESP of 64 MB).
+`make bundle` publishes the compressed `MicroOS-<version>-uefi.img.xz`.
 
 `make x86-iso` is the medium, not the hypervisor: it stages
 `loader32.elf`, `microos64.bin` and `programs.img` into an ISO with an El

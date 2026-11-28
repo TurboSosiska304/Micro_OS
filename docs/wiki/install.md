@@ -8,7 +8,7 @@ file that survives the power.
 Micro OS boots on an **x86-64 laptop with UEFI**: the firmware reads a FAT
 partition of a USB stick, the loader starts the kernel, and the disk of the
 machine is the **second partition of the same stick** - a MicroFS volume of
-24 MB that the kernel mounts read-write through its own USB driver
+at least 1 GiB that the kernel mounts read-write through its own USB driver
 ([ADR 0056](../adr/0056-the-stick-of-a-person-is-a-disk.md)). A file written
 there is a sector of the stick and survives the power; a machine whose USB
 controller does not come up boots a read-only copy of the disk that travels in
@@ -16,15 +16,15 @@ the ESP and forgets everything.
 
 ## 1. Write the stick
 
-You need one USB stick of 128 MB or more (**everything on it is erased**) and
-`MicroOS-<version>-uefi.img`, 90 MB: from the release, or `make uefi-stick` of
-your own tree (`build-uefi/stick.img`). The image is a whole disk - a table and
-two partitions - so there is no formatting step and no unpacking.
+You need one USB stick of 2 GB or more (**everything on it is erased**) and
+`MicroOS-<version>-uefi.img.xz`, a few MB: from the release, or `make uefi-stick`
+of your own tree (`build-uefi/stick.img`). The image is a whole disk - a table
+and two partitions - so there is no formatting step, and `xz` unpacks straight
+into `dd`.
 
 ```bash
 lsblk -o NAME,SIZE,MODEL,TRAN      # /dev/sdX is the stick; erasing it is the next line
-sudo dd if=MicroOS-2.0.0-uefi.img of=/dev/sdX bs=4M conv=fsync status=progress
-sync
+xz -dc MicroOS-<version>-uefi.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress && sync
 ```
 
 ## 2. Boot it
@@ -67,11 +67,11 @@ MicroOS 1.9.0 x86_64 (build ...)
 microos> date
 2026-11-25 03:47:39
 microos> df /
-blocks: 15556 of 24510 free (1 KB each)
+blocks: 1039139 of 1048135 free (1 KB each)
 microos> help
 ```
 
-`date` is the CMOS of the machine, `df /` the disk of 24 MB, `help` the
+`date` is the CMOS of the machine, `df /` the disk of a gigabyte, `help` the
 commands and then the programs of `/bin`.
 
 ## 4. A file that survives the power

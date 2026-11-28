@@ -99,6 +99,29 @@ PY
 )"
 MERGED="MicroOS-${VERSION}.bin"
 X86_NAME="MicroOS-x86_64-${VERSION}"
+XZ_IMAGE=""
+
+# The stick of a UEFI machine is built by `make uefi-stick` and published
+# compressed: its volume is a gigabyte, and a download of the raw bytes wastes
+# a gigabyte on the wire. The raw image stays in build-uefi, where the gate
+# boots those very bytes; the compressed file is what a person downloads, and
+# its sum is the proof that the unpacking gives the image the gate has booted.
+uefi_bundle() {
+    mkdir -p "$OUT_DIR"
+    if [ ! -f "$ROOT/build-uefi/stick.img" ]; then
+        # A bundle made after a `make clean` must not carry a stale image.
+        rm -f "$OUT_DIR/MicroOS-${VERSION}-uefi.img.xz" "$OUT_DIR/MicroOS-${VERSION}-uefi.img"
+        return 0
+    fi
+    if ! command -v xz >/dev/null 2>&1; then
+        echo "bundle: xz is missing: the uefi stick is not packed" >&2
+        exit 2
+    fi
+    rm -f "$OUT_DIR/MicroOS-${VERSION}-uefi.img"
+    XZ_IMAGE="MicroOS-${VERSION}-uefi.img.xz"
+    xz -c "$ROOT/build-uefi/stick.img" > "$OUT_DIR/$XZ_IMAGE"
+    echo "    build-uefi/stick.img -> $XZ_IMAGE ($(stat -c %s "$OUT_DIR/$XZ_IMAGE") bytes)"
+}
 
 # The board: the firmware and the files that flash it. Everything here needs
 # the ESP-IDF build, esptool and the partition table of the board.
@@ -162,14 +185,8 @@ board_bundle() {
         echo "    build-x86-iso/microos.iso -> MicroOS-${VERSION}.iso"
     fi
 
-    # The stick of a UEFI machine (`make uefi-stick`): a table of partitions
-    # and one ESP, which a machine of UEFI only starts from a stick written
-    # with dd. The ISO above is the door of a BIOS and of a CD; this is the
-    # door of a laptop of these years, and a release carries both.
-    if [ -f "$ROOT/build-uefi/stick.img" ]; then
-        cp -f "$ROOT/build-uefi/stick.img" "$OUT_DIR/MicroOS-${VERSION}-uefi.img"
-        echo "    build-uefi/stick.img -> MicroOS-${VERSION}-uefi.img"
-    fi
+    # The ISO above is the door of a BIOS and of a CD; the compressed stick
+    # is the door of a laptop of these years, and a release carries both.
 
     chmod +x "$OUT_DIR/flash.sh" "$OUT_DIR/ota_usb.py"
 
@@ -267,6 +284,9 @@ board_bundle() {
 
     # The sums of the binaries: they are the proof that the bundle is intact.
     SUMS=("$MERGED" micro_os.bin progs.bin bootloader.bin partition-table.bin)
+    if [ -f "$OUT_DIR/$XZ_IMAGE" ]; then
+        SUMS+=("$XZ_IMAGE")
+    fi
     if [ -f "$OUT_DIR/micro_os.bin.sig" ]; then
         SUMS=(micro_os.bin.sig "${SUMS[@]}")
     fi
@@ -507,10 +527,24 @@ DOC
         grep -v "  $X86_NAME.tar.gz\$" "$SUMS_FILE" > "$SUMS_FILE.tmp" || true
         mv "$SUMS_FILE.tmp" "$SUMS_FILE"
     fi
+    if [ -n "$XZ_IMAGE" ]; then
+        # A full bundle has already written this sum; an x86-only bundle owns
+        # the file of sums, so replace the line instead of adding it twice.
+        if [ -f "$SUMS_FILE" ]; then
+            grep -v "  $XZ_IMAGE\$" "$SUMS_FILE" > "$SUMS_FILE.tmp" || true
+            mv "$SUMS_FILE.tmp" "$SUMS_FILE"
+        fi
+        (cd "$OUT_DIR" && sha256sum "$XZ_IMAGE" >> checksums.txt)
+    fi
     (cd "$OUT_DIR" && sha256sum "$X86_NAME.tar.gz" >> checksums.txt)
     echo "==> the sums"
     cat "$OUT_DIR/checksums.txt"
 }
+
+# The stick belongs to the x86-64 port, so every mode publishes it when the
+# build directory is there: a bundle of the board alone and a bundle of the
+# port alone both carry the medium of a laptop.
+uefi_bundle
 
 case "$MODE" in
     both)

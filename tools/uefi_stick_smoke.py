@@ -9,9 +9,9 @@ power away - the QEMU process is terminated, not asked to shut down - and
 boots the same bytes again: the file is there.
 
     python3 tools/uefi_stick_smoke.py [--image PATH] [--build DIR]
-                                      [--mkfs PATH] [--ovmf-code PATH]
-                                      [--ovmf-vars PATH] [--timeout SECONDS]
-                                      [--keep] [--verbose]
+                                      [--mkfs PATH] [--volume-mb MB]
+                                      [--ovmf-code PATH] [--ovmf-vars PATH]
+                                      [--timeout SECONDS] [--keep] [--verbose]
 
 The checks are the promise of the stick, line by line:
 
@@ -282,11 +282,14 @@ def boot_foreign(stick: str, code: str, variables: str, timeout: float) -> str:
     return booted
 
 
-def build_foreign(work: str, build: str, mkfs: str, verbose: bool) -> str | None:
+def build_foreign(work: str, build: str, mkfs: str, volume_mb: int | None,
+                  verbose: bool) -> str | None:
     """A stick of the same shape whose second partition is a volume of nobody."""
     image = os.path.join(work, "foreign.img")
     command = [sys.executable, STICK_TOOL, "--image", image, "--build", build, "--mkfs", mkfs,
                "--second", "fat32"]
+    if volume_mb is not None:
+        command += ["--volume-mb", str(volume_mb)]
     if verbose:
         print("+ " + " ".join(command), file=sys.stderr)
     result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -301,6 +304,8 @@ def main(argv: list) -> int:
     parser.add_argument("--image", default=DEFAULT_STICK, help="the stick of the run")
     parser.add_argument("--build", default=DEFAULT_BUILD, help="the directory of the kernel")
     parser.add_argument("--mkfs", default=DEFAULT_MKFS, help="the host tool of MicroFS")
+    parser.add_argument("--volume-mb", type=int, default=None,
+                        help="the size of the foreign stick's volume (the tool's default)")
     parser.add_argument("--ovmf-code", default=None, help="the code of the firmware")
     parser.add_argument("--ovmf-vars", default=None, help="the variables of the firmware")
     parser.add_argument("--timeout", type=float, default=180.0, help="the seconds a boot gets")
@@ -338,7 +343,7 @@ def main(argv: list) -> int:
 
         boot_persisted(stick, code, variables, args.timeout)
 
-        foreign = build_foreign(work, args.build, args.mkfs, args.verbose)
+        foreign = build_foreign(work, args.build, args.mkfs, args.volume_mb, args.verbose)
 
         if foreign is None:
             check("the foreign stick of the gate is written", False, "uefi_stick.py failed")
