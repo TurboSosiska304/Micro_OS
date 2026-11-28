@@ -676,7 +676,7 @@ run in this session because unrelated QEMU jobs were active on the host.
 
 The defect was measured on **28 November 2026** on an AMD Ryzen 5 5600 host,
 QEMU 11.1.3 TCG, one emulated processor, 256 MB, `-vga std` (1280 by 800, 16 bpp).
-The before tree is `d12f1f1f`; the after tree is the head of `feature/wmlat`.
+The before tree is `d12f1f1f`; the after tree is `b3d6d09c`.
 Each side booted the disk of `make x86-disk`, ran `exec /bin/wm --trace`,
 pressed F12, pressed the title bar of the editor and moved the mouse 60 times
 by (5, 3) pixels at 40 ms intervals. The numbers are the medians of the traced
