@@ -338,7 +338,7 @@ def volumes_text(names) -> str:
     return "\n".join(lines)
 
 
-IMAGE_MB = 16
+IMAGE_MB = 24
 START_LBA = 2048
 # The moment of the records when SOURCE_DATE_EPOCH does not say another one.
 # Zero is the convention of a reproducible build and "unknown" in MicroFS:
@@ -354,6 +354,13 @@ SBASE_LICENSE = os.path.join(ROOT, "third_party", "sbase", "LICENSE")
 BC_LICENSE = os.path.join(ROOT, "third_party", "bc", "LICENSE")
 ZSTD_LICENSE = os.path.join(ROOT, "third_party", "zstd", "LICENSE")
 FILE_LICENSE = os.path.join(ROOT, "third_party", "file", "LICENSE")
+
+# The Intel 8265 WiFi firmware is redistributable data (Intel licence,
+# not GPL and not our code). It travels in /etc/firmware with its licence
+# beside it; the driver reads it through VFS and never embeds it.
+IWL8265_FW_DIR = os.path.join(ROOT, "tools", "firmware", "iwlwifi-8265")
+IWL8265_FW_LICENSE = os.path.join(IWL8265_FW_DIR, "LICENCE.iwlwifi_firmware")
+IWL8265_FW_FILES = ("iwlwifi-8265-34.ucode", "iwlwifi-8265-36.ucode")
 
 # The database of libmagic, chosen and compiled by the build: the compact
 # .mgc and the same text, the second level of the port when the compiled file
@@ -1059,6 +1066,10 @@ def build_image(
         tree_dir("/etc"),
         tree_dir("/etc/init.d"),
         tree_dir("/etc/licenses"),
+        # The firmware the WiFi driver reads through VFS. The files are Intel
+        # redistributable data, not our code and not GPL; the licence travels
+        # beside them in the same directory.
+        tree_dir("/etc/firmware"),
         # The mount points of the virtual filesystems: the boot mounts /proc
         # and /dev over these empty directories, and a listing of the root
         # that reads the volume (the `ls` of sbase) then finds the two names
@@ -1126,9 +1137,15 @@ def build_image(
         entries.append(tree_program(f"/bin/{second}", path))
 
     for license_file in (ZLIB_LICENSE, LUA_LICENSE, SBASE_LICENSE, BC_LICENSE, ZSTD_LICENSE,
-                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE):
+                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, IWL8265_FW_LICENSE):
         if not os.path.isfile(license_file):
             print(f"missing {license_file}", file=sys.stderr)
+            return 2
+
+    for name in IWL8265_FW_FILES:
+        path = os.path.join(IWL8265_FW_DIR, name)
+        if not os.path.isfile(path):
+            print(f"missing {path}: the Intel 8265 WiFi firmware is part of the image", file=sys.stderr)
             return 2
 
     # The database of /bin/file. Both levels are files of the image: the
@@ -1235,6 +1252,13 @@ def build_image(
         print(f"missing {license_path}", file=sys.stderr)
         return 2
     entries.append(tree_file("/etc/licenses/pcre2", license_path))
+
+    # The Intel 8265 WiFi firmware: redistributable Intel data, not GPL and
+    # not our code. The driver looks in /etc/firmware, /lib/firmware and
+    # /firmware; the licence travels beside the files in the image.
+    for name in IWL8265_FW_FILES:
+        entries.append(tree_file(f"/etc/firmware/{name}", os.path.join(IWL8265_FW_DIR, name)))
+    entries.append(tree_file("/etc/firmware/LICENCE.iwlwifi_firmware", IWL8265_FW_LICENSE))
 
     # The roots of the machine (ADR 0024 §3): one file of PEM certificates in
     # /etc, so that a fresh image can speak https - `pkg -Sy` of a repository

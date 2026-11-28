@@ -2024,6 +2024,55 @@ def check_features(root: str, report: Report) -> None:
             )
 
 
+def check_firmware(root: str, report: Report) -> None:
+    """WiFi firmware blobs travel with their licence, never alone.
+
+    The Intel 8265 ucode files are redistributable data (Intel licence,
+    not GPL and not our code). If they are present in the tree, the
+    LICENCE.iwlwifi_firmware file must be beside them; the image carries
+    both in /etc/firmware.
+    """
+    group = "firmware"
+    licence_name = "LICENCE.iwlwifi_firmware"
+    found = {}
+
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [
+            d
+            for d in dirs
+            if d not in {".git", "__pycache__", "dist"}
+            and not d.startswith("build")
+        ]
+        ucodes = [f for f in files if f.startswith("iwlwifi-8265-") and f.endswith(".ucode")]
+        if not ucodes:
+            continue
+        rel = os.path.relpath(current, root)
+        found[rel] = (sorted(ucodes), licence_name in files)
+
+    if not found:
+        report.add(
+            group,
+            "the Intel 8265 firmware is present in the tree",
+            False,
+            "no iwlwifi-8265-*.ucode found; put the files in tools/firmware/iwlwifi-8265/",
+        )
+        return
+
+    for rel, (ucodes, has_licence) in sorted(found.items()):
+        report.add(
+            group,
+            f"{rel} carries the Intel 8265 firmware",
+            True,
+            ", ".join(ucodes),
+        )
+        report.add(
+            group,
+            f"{rel} carries {licence_name} beside the firmware",
+            has_licence,
+            "" if has_licence else f"{licence_name} is missing next to {', '.join(ucodes)}",
+        )
+
+
 def split_tag(tag: str) -> tuple:
     """The numbers and the suffix of a tag: `v1.2.0-rc1` -> ("1.2.0", "-rc1")."""
     text = tag[1:] if tag.startswith("v") else tag
@@ -2150,6 +2199,7 @@ def main(argv: list) -> int:
     check_budget(root, report)
     check_sram(root, report)
     check_features(root, report)
+    check_firmware(root, report)
     if args.expect_version:
         check_version(root, report, args.expect_version)
     if args.expect_tag:
