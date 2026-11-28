@@ -49,7 +49,9 @@ else
         fail "the release page carries ${ASSETS:-0} assets, expected at least 16"
     fi
 
-    for name in "MicroOS-$VERSION-uefi.img" "MicroOS-$VERSION.iso" "checksums.txt"; do
+    # The stick of a UEFI machine is published compressed: its volume is a
+    # gigabyte and the raw image is not a file a person downloads.
+    for name in "MicroOS-$VERSION-uefi.img.xz" "MicroOS-$VERSION.iso" "checksums.txt"; do
         if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null |
             grep -qx "$name"; then
             pass "the asset $name is uploaded"
