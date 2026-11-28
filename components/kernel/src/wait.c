@@ -365,6 +365,7 @@ void k_wait_forget(const struct task *t)
             g_waiters[i].woken = false;
             g_waiters[i].channel = NULL;
             g_waiters[i].second = NULL;
+            g_waiters[i].third = NULL;
             g_waiters[i].task = NULL;
         }
     }
