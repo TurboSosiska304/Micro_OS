@@ -2023,7 +2023,7 @@ int gpu_intel_command(int argc, char **argv)
         (argc == 4 && strcmp(argv[1], "display") == 0 && strcmp(argv[2], "enable") == 0 &&
          strcmp(argv[3], "--yes") == 0)) {
         if (g_gpu_intel.common.probe_result != GPU_PROBE_OK) {
-            kshell_printf("gpu: display enable refused: probe result %d\n",
+            kshell_printf("gpu: display enable: device path unavailable (probe result %d)\n",
                           (int)g_gpu_intel.common.probe_result);
             return KSHELL_ERROR;
         }
