@@ -1249,6 +1249,18 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
         return -1;
     }
 
+    {
+        struct fb_info fbi;
+        k_u8_t plane_format = info->framebuffer.format == GPU_INTEL_FORMAT_RGB_565
+                                  ? FB_FORMAT_RGB565
+                                  : FB_FORMAT_XRGB8888;
+        k_u8_t plane_bpp = info->framebuffer.bpp * 8u;
+
+        if (port_x86_64_fb_info(&fbi) && fbi.bpp != plane_bpp) {
+            (void)port_x86_64_gop_reformat(plane_format, plane_bpp);
+        }
+    }
+
     if (!port_x86_64_fb_surface(&screen)) {
         kshell_printf("gpu: display enable: no framebuffer surface to verify present\n");
         if (s_linear.active) {
@@ -1282,6 +1294,12 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
         const char *why =
             (rc == 1) ? "k_blit_present returned kernel copy" : "k_blit_present returned an error";
 
+        if (rc == 1 && screen.format != (info->framebuffer.format == GPU_INTEL_FORMAT_XRGB_8888
+                                             ? FB_FORMAT_XRGB8888
+                                             : FB_FORMAT_RGB565)) {
+            kshell_printf("gpu: fb %u bpp vs plane %u bpp: software copy\n",
+                          (unsigned)fb_bpp(screen.format), (unsigned)(info->framebuffer.bpp * 8u));
+        }
         kerror("gpu: display enable: present verification failed: %s (rc=%d)", why, rc);
         kshell_printf("gpu: display enable: %s (rc=%d); restoring plane\n", why, rc);
         k_logfile_flush();
@@ -1938,12 +1956,18 @@ enum gpu_probe_result gpu_intel_probe(const struct port_x86_64_pci_device *pci,
                                   : FB_FORMAT_XRGB8888;
         k_u8_t plane_bpp = info->framebuffer.bpp * 8u;
 
-        if (port_x86_64_fb_info(&fbi) && fbi.bpp == plane_bpp) {
+        if (port_x86_64_fb_info(&fbi) && fbi.bpp != plane_bpp) {
+            if (port_x86_64_gop_reformat(plane_format, plane_bpp)) {
+                kinfo("gpu: fb reformatted to %s/%u bpp to match the plane",
+                      gpu_intel_format_name(info->framebuffer.format), (unsigned)plane_bpp);
+            } else {
+                kwarn("gpu: fb format %u/%u bpp does not match plane %s/%u bpp; present may fall "
+                      "back",
+                      (unsigned)fbi.format, (unsigned)fbi.bpp,
+                      gpu_intel_format_name(info->framebuffer.format), (unsigned)plane_bpp);
+            }
+        } else if (port_x86_64_fb_info(&fbi)) {
             port_x86_64_fb_set_format(plane_format, plane_bpp);
-        } else if (port_x86_64_fb_info(&fbi) && fbi.bpp != plane_bpp) {
-            kwarn("gpu: fb format %u/%u bpp does not match plane %s/%u bpp; present may fall back",
-                  (unsigned)fbi.format, (unsigned)fbi.bpp,
-                  gpu_intel_format_name(info->framebuffer.format), (unsigned)plane_bpp);
         }
 
         k_fb_ops_register(&s_gpu_intel_present_ops, info);

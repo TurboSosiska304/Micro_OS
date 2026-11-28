@@ -95,7 +95,7 @@ struct fb_cell {
     k_u8_t attr;
 };
 
-static volatile k_u16_t *g_fb;
+static volatile void *g_fb;
 static int g_width;
 static int g_height;
 static int g_stride; /* pixels of a line, the pitch of the mode in pixels */
@@ -188,15 +188,33 @@ k_u8_t port_x86_64_color_nearest(k_u16_t rgb)
 
 /* --- the memory of the picture --------------------------------------------- */
 
+static k_u32_t rgb565_to_xrgb8888(k_u16_t color)
+{
+    k_u32_t r = (k_u32_t)((color >> 11) & 0x1Fu);
+    k_u32_t g = (k_u32_t)((color >> 5) & 0x3Fu);
+    k_u32_t b = (k_u32_t)(color & 0x1Fu);
+
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+
+    return (r << 16) | (g << 8) | b;
+}
+
 static void pixel_put(int x, int y, k_u16_t color)
 {
+    k_size_t offset;
+
     if (x < 0 || x >= g_width || y < 0 || y >= g_height) {
         return;
     }
 
-    /* g_fb is the VESA RGB565 framebuffer; the console draws into it even when
-     * the reported format changes for an intel page-flip surface. */
-    g_fb[y * g_stride + x] = color;
+    offset = (k_size_t)y * (k_size_t)g_stride + (k_size_t)x;
+    if (g_fb_format == FB_FORMAT_XRGB8888) {
+        ((volatile k_u32_t *)g_fb)[offset] = rgb565_to_xrgb8888(color);
+    } else {
+        ((volatile k_u16_t *)g_fb)[offset] = color;
+    }
 }
 
 static struct k_fb_surface fb_surface(void)
@@ -255,12 +273,11 @@ static void glyph_draw(int x, int y, char character, k_u16_t color)
 /*
  * One opaque cell of the console: the paper and the glyph are known together,
  * so a whole row of eight pixels can be assembled locally and copied with one
- * store stream. The buffer is sixteen bytes and the font bits are unchanged.
+ * store stream. The buffer is 16 bytes in RGB565 and 32 in XRGB8888.
  */
 static void glyph_cell_draw(int x, int y, char character, k_u16_t ink, k_u16_t paper)
 {
     const k_u8_t *glyph = font8x16_glyph(character);
-    k_u16_t pixels[FB_CELL_WIDTH];
     int column;
     int row;
 
@@ -268,22 +285,54 @@ static void glyph_cell_draw(int x, int y, char character, k_u16_t ink, k_u16_t p
         return;
     }
 
-    for (row = 0; row < FONT8_HEIGHT; row++) {
-        k_u8_t bits = glyph[row];
+    if (g_fb_format == FB_FORMAT_XRGB8888) {
+        k_u32_t pixels[FB_CELL_WIDTH];
+        k_u32_t ink32 = rgb565_to_xrgb8888(ink);
+        k_u32_t paper32 = rgb565_to_xrgb8888(paper);
 
-        for (column = 0; column < FB_CELL_WIDTH; column++) {
-            pixels[column] = paper;
-        }
+        for (row = 0; row < FONT8_HEIGHT; row++) {
+            k_u8_t bits = glyph[row];
 
-        for (column = 0; column < FONT8_WIDTH; column++) {
-            if ((bits & (k_u8_t)(0x80u >> column)) != 0u) {
-                pixels[column] = ink;
+            for (column = 0; column < FB_CELL_WIDTH; column++) {
+                pixels[column] = paper32;
             }
+
+            for (column = 0; column < FONT8_WIDTH; column++) {
+                if ((bits & (k_u8_t)(0x80u >> column)) != 0u) {
+                    pixels[column] = ink32;
+                }
+            }
+
+            memcpy((void *)(uintptr_t)((volatile k_u32_t *)g_fb +
+                                       ((k_size_t)y + (k_size_t)row) * (k_size_t)g_stride +
+                                       (k_size_t)x),
+                   pixels, sizeof(pixels));
         }
 
-        memcpy((void *)(uintptr_t)(g_fb + ((k_size_t)y + (k_size_t)row) * (k_size_t)g_stride +
-                                   (k_size_t)x),
-               pixels, sizeof(pixels));
+        return;
+    }
+
+    {
+        k_u16_t pixels[FB_CELL_WIDTH];
+
+        for (row = 0; row < FONT8_HEIGHT; row++) {
+            k_u8_t bits = glyph[row];
+
+            for (column = 0; column < FB_CELL_WIDTH; column++) {
+                pixels[column] = paper;
+            }
+
+            for (column = 0; column < FONT8_WIDTH; column++) {
+                if ((bits & (k_u8_t)(0x80u >> column)) != 0u) {
+                    pixels[column] = ink;
+                }
+            }
+
+            memcpy((void *)(uintptr_t)((volatile k_u16_t *)g_fb +
+                                       ((k_size_t)y + (k_size_t)row) * (k_size_t)g_stride +
+                                       (k_size_t)x),
+                   pixels, sizeof(pixels));
+        }
     }
 }
 
@@ -498,14 +547,17 @@ static void fb_put(int row, int column, char character, k_u8_t attr)
  */
 static void fb_scroll(k_u8_t attr)
 {
-    int line = g_pitch * g_stride; /* pixels of one row of cells */
     int last = (g_rows - 1) * g_pitch;
     k_u16_t ink;
     k_u16_t paper;
+    k_u8_t pixel_bytes = fb_pixel_bytes(g_fb_format);
 
     if (!g_console_taken) {
-        memmove((void *)(uintptr_t)g_fb, (const void *)(uintptr_t)(g_fb + line),
-                (k_size_t)(g_height - g_pitch) * (k_size_t)g_stride * sizeof(k_u16_t));
+        k_size_t line_bytes = (k_size_t)g_pitch * (k_size_t)g_stride * (k_size_t)pixel_bytes;
+        k_size_t move_bytes =
+            (k_size_t)(g_height - g_pitch) * (k_size_t)g_stride * (k_size_t)pixel_bytes;
+
+        memmove((void *)(uintptr_t)g_fb, (const k_u8_t *)(uintptr_t)g_fb + line_bytes, move_bytes);
 
         attr_colors(attr, false, &ink, &paper);
 
@@ -718,7 +770,7 @@ void port_x86_64_fb_set_line_gap(int gap)
         }
     }
 
-    screen_name(PORT_X86_64_SCREEN_BPP);
+    screen_name(g_fb_bpp);
 
     fb_redraw();
 }
@@ -726,15 +778,29 @@ void port_x86_64_fb_set_line_gap(int gap)
 const struct port_x86_64_screen *port_x86_64_fb_screen(const struct port_x86_64_screen_mode *mode,
                                                        void *base)
 {
-    if (mode == NULL || base == NULL || mode->bpp != PORT_X86_64_SCREEN_BPP || mode->width == 0u ||
-        mode->height == 0u || mode->pitch < (k_u32_t)mode->width * (mode->bpp / 8u)) {
+    k_u8_t format;
+    k_u8_t bpp;
+    k_u8_t bytes;
+
+    if (mode == NULL || base == NULL || mode->width == 0u || mode->height == 0u ||
+        (mode->bpp != 16u && mode->bpp != 32u)) {
         return NULL;
     }
 
-    g_fb = (volatile k_u16_t *)base;
+    bytes = (k_u8_t)(mode->bpp / 8u);
+    if (mode->pitch < (k_u32_t)mode->width * (k_u32_t)bytes) {
+        return NULL;
+    }
+
+    format = mode->bpp == 32u ? FB_FORMAT_XRGB8888 : FB_FORMAT_RGB565;
+    bpp = mode->bpp;
+
+    g_fb = (volatile void *)base;
     g_width = mode->width;
     g_height = mode->height;
-    g_stride = mode->pitch / 2;
+    g_stride = (int)(mode->pitch / bytes);
+    g_fb_format = format;
+    g_fb_bpp = bpp;
 
     g_pitch = FB_CELL_HEIGHT;
     g_columns = g_width / FB_CELL_WIDTH;
@@ -784,6 +850,19 @@ void port_x86_64_fb_set_format(k_u8_t format, k_u8_t bpp)
 {
     g_fb_format = format;
     g_fb_bpp = bpp;
+}
+
+void port_x86_64_fb_rebind(void *base, k_u32_t pitch_pixels, k_u8_t format, k_u8_t bpp)
+{
+    if (base == NULL) {
+        return;
+    }
+
+    g_fb = (volatile void *)base;
+    g_stride = (int)pitch_pixels;
+    g_fb_format = format;
+    g_fb_bpp = bpp;
+    screen_name(bpp);
 }
 
 bool port_x86_64_fb_info(struct fb_info *out)

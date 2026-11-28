@@ -208,6 +208,14 @@ bool port_x86_64_fb_info(struct fb_info *out)
     return true;
 }
 
+bool port_x86_64_gop_reformat(k_u8_t format, k_u8_t bpp);
+bool port_x86_64_gop_reformat(k_u8_t format, k_u8_t bpp)
+{
+    (void)format;
+    (void)bpp;
+    return false;
+}
+
 static void test_laptop_identity(void)
 {
     const struct gpu_intel_id *id = gpu_intel_id_lookup(0x8086u, 0x5917u);

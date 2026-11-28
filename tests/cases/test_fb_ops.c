@@ -664,6 +664,121 @@ static void test_present_no_ggtt_falls_back(void)
     KT_CHECK_INT_EQ(k_fb_ops_register(NULL, NULL), 0);
 }
 
+static void test_blit_xrgb8888_fill_copy(void)
+{
+    enum { W = 8, H = 6, PITCH = 10, CELLS = PITCH * (H + 2) };
+    static k_u32_t pixels[CELLS];
+    static k_u32_t source[CELLS];
+    struct k_fb_surface surface;
+    struct k_fb_rect rect;
+    k_size_t i;
+
+    ktest_begin("fb_ops: 32 bpp fill and blit");
+
+    for (i = 0; i < K_ARRAY_SIZE(pixels); i++) {
+        pixels[i] = 0xDEAD0000u | (k_u32_t)i;
+        source[i] = 0x00110000u | (k_u32_t)(i * 3u);
+    }
+
+    memset(&surface, 0, sizeof(surface));
+    surface.base = (k_u16_t *)(void *)pixels;
+    surface.width = W;
+    surface.height = H;
+    surface.pitch = PITCH;
+    surface.format = FB_FORMAT_XRGB8888;
+
+    rect.x = 2;
+    rect.y = 1;
+    rect.w = 3;
+    rect.h = 2;
+    KT_CHECK_INT_EQ(k_fb_fill(&surface, &rect, 0x00AABBCCu), 0);
+
+    for (i = 0; i < K_ARRAY_SIZE(pixels); i++) {
+        k_u32_t row = (k_u32_t)(i / PITCH);
+        k_u32_t col = (k_u32_t)(i % PITCH);
+        bool inside = row >= 1u && row < 3u && col >= 2u && col < 5u;
+
+        KT_CHECK_INT_EQ(pixels[i], inside ? 0x00AABBCCu : (0xDEAD0000u | (k_u32_t)i));
+    }
+
+    rect.x = 0;
+    rect.y = 0;
+    rect.w = 2;
+    rect.h = 2;
+    KT_CHECK_INT_EQ(k_fb_blit(&surface, &rect, source, PITCH, 1, 1), 0);
+    KT_CHECK_INT_EQ(pixels[0], source[1 * PITCH + 1]);
+    KT_CHECK_INT_EQ(pixels[1], source[1 * PITCH + 2]);
+    KT_CHECK_INT_EQ(pixels[PITCH + 0], source[2 * PITCH + 1]);
+    KT_CHECK_INT_EQ(pixels[PITCH + 1], source[2 * PITCH + 2]);
+
+    {
+        k_blit_surface bdst = surface;
+        k_blit_surface bsrc = surface;
+        k_blit_rect r;
+
+        bsrc.base = (k_u16_t *)(void *)source;
+        r.x = 4;
+        r.y = 3;
+        r.w = 2;
+        r.h = 2;
+        KT_CHECK_INT_EQ(k_blit_fill(&bdst, &r, 0x00010203u), 0);
+        KT_CHECK_INT_EQ(pixels[3 * PITCH + 4], 0x00010203u);
+        KT_CHECK_INT_EQ(pixels[4 * PITCH + 5], 0x00010203u);
+
+        r.x = 6;
+        r.y = 0;
+        r.w = 2;
+        r.h = 2;
+        {
+            k_blit_rect sr = {1, 1, 2, 2};
+
+            KT_CHECK_INT_EQ(k_blit_copy(&bdst, &r, &bsrc, &sr), 0);
+            KT_CHECK_INT_EQ(pixels[0 * PITCH + 6], source[1 * PITCH + 1]);
+            KT_CHECK_INT_EQ(pixels[1 * PITCH + 7], source[2 * PITCH + 2]);
+        }
+    }
+}
+
+static void test_present_16_to_32_no_overread(void)
+{
+    enum { W = 4, H = 2, PITCH = 4 };
+    static k_u16_t src16[PITCH * H];
+    static k_u32_t dst32[PITCH * H];
+    static k_u32_t guard = 0x5A5A5A5Au;
+    struct k_fb_surface src;
+    struct k_fb_surface dst;
+    k_size_t i;
+
+    ktest_begin("blit: 16->32 present mismatch does not read or write past buffers");
+
+    for (i = 0; i < K_ARRAY_SIZE(src16); i++) {
+        src16[i] = (k_u16_t)(0x1234u + i);
+    }
+    for (i = 0; i < K_ARRAY_SIZE(dst32); i++) {
+        dst32[i] = 0x00DEAD00u + (k_u32_t)i;
+    }
+
+    memset(&src, 0, sizeof(src));
+    src.base = src16;
+    src.width = W;
+    src.height = H;
+    src.pitch = PITCH;
+    src.format = FB_FORMAT_RGB565;
+
+    memset(&dst, 0, sizeof(dst));
+    dst.base = (k_u16_t *)(void *)dst32;
+    dst.width = W;
+    dst.height = H;
+    dst.pitch = PITCH;
+    dst.format = FB_FORMAT_XRGB8888;
+
+    (void)guard;
+    KT_CHECK_INT_EQ(k_blit_present(&dst, &src), KERR_INVAL);
+    for (i = 0; i < K_ARRAY_SIZE(dst32); i++) {
+        KT_CHECK_INT_EQ(dst32[i], 0x00DEAD00u + (k_u32_t)i);
+    }
+}
+
 void test_fb_ops(void)
 {
     test_fb_ops_software();
@@ -674,4 +789,6 @@ void test_fb_ops(void)
     test_blit_present_format();
     test_present_format_mismatch();
     test_present_no_ggtt_falls_back();
+    test_blit_xrgb8888_fill_copy();
+    test_present_16_to_32_no_overread();
 }

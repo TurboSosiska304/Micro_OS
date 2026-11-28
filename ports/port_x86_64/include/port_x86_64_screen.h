@@ -130,6 +130,10 @@ bool port_x86_64_fb_info(struct fb_info *out);
 bool port_x86_64_fb_surface(struct k_fb_surface *out);
 /* Override the reported framebuffer format when the display plane changes. */
 void port_x86_64_fb_set_format(k_u8_t format, k_u8_t bpp);
+/* Rebind the framebuffer to a new base/stride/format (used by GOP reformat). */
+void port_x86_64_fb_rebind(void *base, k_u32_t pitch_pixels, k_u8_t format, k_u8_t bpp);
+/* Reformat the GOP shadow to the requested pixel format. Returns true on success. */
+bool port_x86_64_gop_reformat(k_u8_t format, k_u8_t bpp);
 void port_x86_64_fb_console_take(void);
 void port_x86_64_fb_console_give(void);
 void port_x86_64_fb_console_force(void);

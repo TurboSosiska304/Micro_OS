@@ -77,8 +77,9 @@ static struct port_x86_64_screen s_screen;      /* the same, with the present */
 static char s_name[96];
 
 static volatile k_u8_t *s_frame; /* the glass, in the top 2 GiB */
-static k_u16_t *s_shadow;        /* the picture in the format of the kernel */
+static void *s_shadow;           /* the picture in the format of the kernel */
 static int s_shadow_pixels;      /* the stride of the shadow, in pixels */
+static k_u8_t s_shadow_format = FB_FORMAT_RGB565;
 
 static int s_width;
 static int s_height;
@@ -144,7 +145,6 @@ static k_u32_t channel_pack(const struct gop_channel *channel, k_u32_t value)
 
 static void convert_line(int line)
 {
-    const k_u16_t *source = s_shadow + (k_size_t)line * s_shadow_pixels;
     k_u32_t pixels[GOP_CONVERT_CHUNK];
     int x = 0;
 
@@ -156,42 +156,92 @@ static void convert_line(int line)
             count = (int)GOP_CONVERT_CHUNK;
         }
 
-        if (s_bytes == 2) {
-            volatile k_u16_t *destination =
-                (volatile k_u16_t *)(void *)(s_frame + (k_size_t)line * s_pitch);
+        if (s_shadow_format == FB_FORMAT_XRGB8888) {
+            const k_u32_t *source =
+                (const k_u32_t *)s_shadow + (k_size_t)line * (k_size_t)s_shadow_pixels;
 
-            for (index = 0; index < count; index++) {
-                k_u16_t pixel = source[x + index];
-                k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
-                k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
-                k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+            if (s_bytes == 4) {
+                volatile k_u32_t *destination =
+                    (volatile k_u32_t *)(void *)(s_frame + (k_size_t)line * s_pitch);
 
-                pixels[index] = (k_u16_t)(channel_pack(&s_red, (red << 3) | (red >> 2)) |
-                                          channel_pack(&s_green, (green << 2) | (green >> 4)) |
-                                          channel_pack(&s_blue, (blue << 3) | (blue >> 2)));
+                for (index = 0; index < count; index++) {
+                    k_u32_t pixel = source[x + index];
+                    k_u32_t red = (pixel >> 16) & 0xFFu;
+                    k_u32_t green = (pixel >> 8) & 0xFFu;
+                    k_u32_t blue = pixel & 0xFFu;
+
+                    pixels[index] = channel_pack(&s_red, red) | channel_pack(&s_green, green) |
+                                    channel_pack(&s_blue, blue) | 0xFF000000u;
+                }
+
+                memcpy((void *)(uintptr_t)(destination + x), pixels,
+                       (k_size_t)count * sizeof(k_u32_t));
+            } else {
+                volatile k_u16_t *destination =
+                    (volatile k_u16_t *)(void *)(s_frame + (k_size_t)line * s_pitch);
+
+                for (index = 0; index < count; index++) {
+                    k_u32_t pixel = source[x + index];
+                    k_u32_t red = (pixel >> 16) & 0xFFu;
+                    k_u32_t green = (pixel >> 8) & 0xFFu;
+                    k_u32_t blue = pixel & 0xFFu;
+
+                    pixels[index] =
+                        (k_u16_t)(channel_pack(&s_red, red) | channel_pack(&s_green, green) |
+                                  channel_pack(&s_blue, blue));
+                }
+
+                memcpy((void *)(uintptr_t)(destination + x), pixels,
+                       (k_size_t)count * sizeof(k_u16_t));
             }
 
-            memcpy((void *)(uintptr_t)(destination + x), pixels, (k_size_t)count * sizeof(k_u16_t));
-        } else {
-            volatile k_u32_t *destination =
-                (volatile k_u32_t *)(void *)(s_frame + (k_size_t)line * s_pitch);
+            x += count;
+            continue;
+        }
 
-            for (index = 0; index < count; index++) {
-                k_u16_t pixel = source[x + index];
-                k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
-                k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
-                k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+        {
+            const k_u16_t *source =
+                (const k_u16_t *)s_shadow + (k_size_t)line * (k_size_t)s_shadow_pixels;
 
-                /* The byte the format calls reserved is opaque: it is what a
-                 * blitter of a firmware leaves there, and a display that reads it
-                 * as alpha shows the frame of the boot underneath a picture of
-                 * this one otherwise. */
-                pixels[index] = channel_pack(&s_red, (red << 3) | (red >> 2)) |
-                                channel_pack(&s_green, (green << 2) | (green >> 4)) |
-                                channel_pack(&s_blue, (blue << 3) | (blue >> 2)) | 0xFF000000u;
+            if (s_bytes == 2) {
+                volatile k_u16_t *destination =
+                    (volatile k_u16_t *)(void *)(s_frame + (k_size_t)line * s_pitch);
+
+                for (index = 0; index < count; index++) {
+                    k_u16_t pixel = source[x + index];
+                    k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
+                    k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
+                    k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+
+                    pixels[index] = (k_u16_t)(channel_pack(&s_red, (red << 3) | (red >> 2)) |
+                                              channel_pack(&s_green, (green << 2) | (green >> 4)) |
+                                              channel_pack(&s_blue, (blue << 3) | (blue >> 2)));
+                }
+
+                memcpy((void *)(uintptr_t)(destination + x), pixels,
+                       (k_size_t)count * sizeof(k_u16_t));
+            } else {
+                volatile k_u32_t *destination =
+                    (volatile k_u32_t *)(void *)(s_frame + (k_size_t)line * s_pitch);
+
+                for (index = 0; index < count; index++) {
+                    k_u16_t pixel = source[x + index];
+                    k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
+                    k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
+                    k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+
+                    /* The byte the format calls reserved is opaque: it is what a
+                     * blitter of a firmware leaves there, and a display that reads it
+                     * as alpha shows the frame of the boot underneath a picture of
+                     * this one otherwise. */
+                    pixels[index] = channel_pack(&s_red, (red << 3) | (red >> 2)) |
+                                    channel_pack(&s_green, (green << 2) | (green >> 4)) |
+                                    channel_pack(&s_blue, (blue << 3) | (blue >> 2)) | 0xFF000000u;
+                }
+
+                memcpy((void *)(uintptr_t)(destination + x), pixels,
+                       (k_size_t)count * sizeof(k_u32_t));
             }
-
-            memcpy((void *)(uintptr_t)(destination + x), pixels, (k_size_t)count * sizeof(k_u32_t));
         }
 
         x += count;
@@ -350,6 +400,81 @@ void port_x86_64_gop_present(const struct fb_rect *rect)
             convert_line(first);
         }
     }
+}
+
+bool port_x86_64_gop_reformat(k_u8_t format, k_u8_t bpp)
+{
+    void *new_shadow;
+    k_size_t pixels;
+    k_size_t old_bytes;
+    k_size_t new_bytes;
+
+    if (s_direct || s_shadow == NULL || s_width <= 0 || s_height <= 0) {
+        return false;
+    }
+
+    if (format == s_shadow_format) {
+        port_x86_64_fb_set_format(format, bpp);
+        return true;
+    }
+
+    pixels = (k_size_t)s_width * (k_size_t)s_height;
+    old_bytes = pixels * (k_size_t)fb_pixel_bytes(s_shadow_format);
+    new_bytes = pixels * (k_size_t)fb_pixel_bytes(format);
+    new_shadow = k_port_alloc(new_bytes, false);
+    if (new_shadow == NULL) {
+        kerror("screen: no memory for the %u-bpp shadow of %ux%u", (unsigned)bpp, (unsigned)s_width,
+               (unsigned)s_height);
+        return false;
+    }
+
+    if (s_shadow_format == FB_FORMAT_RGB565 && format == FB_FORMAT_XRGB8888) {
+        const k_u16_t *src = (const k_u16_t *)s_shadow;
+        k_u32_t *dst = (k_u32_t *)new_shadow;
+        k_size_t i;
+
+        for (i = 0; i < pixels; i++) {
+            k_u16_t pixel = src[i];
+            k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
+            k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
+            k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+
+            red = (red << 3) | (red >> 2);
+            green = (green << 2) | (green >> 4);
+            blue = (blue << 3) | (blue >> 2);
+            dst[i] = (red << 16) | (green << 8) | blue;
+        }
+    } else if (s_shadow_format == FB_FORMAT_XRGB8888 && format == FB_FORMAT_RGB565) {
+        const k_u32_t *src = (const k_u32_t *)s_shadow;
+        k_u16_t *dst = (k_u16_t *)new_shadow;
+        k_size_t i;
+
+        for (i = 0; i < pixels; i++) {
+            k_u32_t pixel = src[i];
+            k_u32_t red = ((pixel >> 16) & 0xFFu) >> 3;
+            k_u32_t green = ((pixel >> 8) & 0xFFu) >> 2;
+            k_u32_t blue = (pixel & 0xFFu) >> 3;
+
+            dst[i] = (k_u16_t)((red << 11) | (green << 5) | blue);
+        }
+    } else {
+        k_port_free(new_shadow);
+        return false;
+    }
+
+    {
+        void *old = s_shadow;
+
+        s_shadow = new_shadow;
+        s_shadow_format = format;
+        s_shadow_pixels = s_width;
+        port_x86_64_fb_rebind(s_shadow, (k_u32_t)s_shadow_pixels, format, bpp);
+        k_port_free(old);
+        (void)old_bytes;
+    }
+
+    present_all();
+    return true;
 }
 
 /* --- the mode of the firmware --------------------------------------------- */
