@@ -434,9 +434,18 @@ static void damage_append(const struct ui_rect *in)
         return;
     }
 
-    if (g_damage_count < WM_DAMAGE_MAX) {
-        g_damage[g_damage_count++] = rect;
+    if (g_damage_count >= WM_DAMAGE_MAX) {
+        /* A drag that left more strips than the list can hold is repainted
+         * whole: one slow frame is better than a fragment of a window. */
+        g_damage_count = 1;
+        g_damage[0].x = 0;
+        g_damage[0].y = 0;
+        g_damage[0].w = g_width;
+        g_damage[0].h = g_height;
+        return;
     }
+
+    g_damage[g_damage_count++] = rect;
 }
 
 /* The part of `a` that `b` does not cover, as at most four rectangles: a top
@@ -1519,6 +1528,14 @@ static void app_move(int index, int x, int y)
             destination.y += dy;
 
             if (rect_clipped(&destination, &destination)) {
+                /* The destination may touch the edge of the picture: move the
+                 * clipped destination back to its source, or the shift would
+                 * ask for a row that is not in the surface. */
+                overlap.x = destination.x - dx;
+                overlap.y = destination.y - dy;
+                overlap.w = destination.w;
+                overlap.h = destination.h;
+
                 (void)uiprog_shift(&g_screen, overlap.x, overlap.y, overlap.w, overlap.h, dx, dy);
             }
         }
