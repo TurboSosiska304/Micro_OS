@@ -112,5 +112,6 @@ void test_userland_float(void);
 void test_bc(void);
 void test_file(void);
 void test_sqlite(void);
+void test_gfx3d(void);
 
 #endif /* MICRO_OS_TESTS_H */
