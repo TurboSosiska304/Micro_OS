@@ -902,7 +902,7 @@ x86-iso: x86-disk build
 	# module, and twelve megabytes leave the room for the programs of the
 	# release and the store of roots with three megabytes to spare.
 	python3 tools/x86_image.py --image $(X86_ISO_ROOT) --build $(X86_BUILD) \
-		--mkfs build-host/tools/microos_mkfs --size-mb 12
+		--mkfs build-host/tools/microos_mkfs --size-mb 32
 	python3 tools/x86_iso.py --loader $(X86_BUILD)/loader32.elf \
 		--kernel $(X86_BUILD)/microos64.bin --root $(X86_ISO_ROOT) \
 		--out $(X86_ISO_IMAGE) --stage $(X86_ISO_BUILD)/iso \
