@@ -186,6 +186,19 @@ void test_blockdev_sync_lock(void)
 
     /* A helper that did not finish may still be inside a read of the view. */
     if (s_helper_done) {
+        k_u32_t w;
+
+        for (w = 0; w < 2000u; w++) {
+            struct task *t = task_by_pid(helper->pid);
+
+            if (t != NULL && t->state == TASK_STATE_ZOMBIE) {
+                break;
+            }
+
+            k_sched_sleep_ms(1);
+        }
+
+        KT_CHECK_INT_EQ(task_reap(helper->pid), 0);
         KT_CHECK_INT_EQ(k_blockdev_unregister(view), 0);
     }
 }
