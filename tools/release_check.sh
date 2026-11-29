@@ -12,7 +12,7 @@
 set -u
 
 TAG="${1:-}"
-SITE="${2:-/home/nik/microos/microos-site}"
+SITE="${2:-../microos-site}"
 FAILED=0
 
 fail() {

@@ -10,7 +10,7 @@
       "serena": {
         "type": "local",
         "command": [
-          "/home/nik/.local/bin/serena",
+          "serena",
           "start-mcp-server",
           "--context", "codex",
           "--agent-interface", "tools",

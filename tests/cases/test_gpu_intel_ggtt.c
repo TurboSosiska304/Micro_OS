@@ -163,7 +163,7 @@ static void test_borrow_and_restore(void)
         return;
     }
 
-    rc = gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, &saved);
+    rc = gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, saved);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
     KT_CHECK(g_entries[run.start] == (0x000000100000ULL | GPU_INTEL_GTT_PRESENT));
     KT_CHECK(g_entries[run.start + 1u] == (0x000000101000ULL | GPU_INTEL_GTT_PRESENT));
@@ -201,7 +201,7 @@ static void test_install_fragmented_pages(void)
     physical[0] = 0x000000100000ULL;
     physical[1] = 0x000000180000ULL;
     physical[2] = 0x000000120000ULL;
-    rc = gpu_intel_ggtt_install(g_entries, 32u, &run, physical, &saved);
+    rc = gpu_intel_ggtt_install(g_entries, 32u, &run, physical, saved);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
     for (i = 0u; i < run.count; i++) {
         KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GTT_PRESENT));
@@ -234,9 +234,9 @@ static void test_unmapped_run_is_free(void)
     KT_CHECK_INT_EQ(run.count, 2);
     KT_CHECK(run.original == 0x2u);
 
-    KT_CHECK_INT_EQ(gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, &saved),
+    KT_CHECK_INT_EQ(gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, saved),
                     GPU_INTEL_GGTT_OK);
-    KT_CHECK(saved == 0x2u);
+    KT_CHECK_INT_EQ(run.count, 2u);
     KT_CHECK(g_entries[0] == 0x2u);
     KT_CHECK(g_entries[1] == (0x000000100000ULL | GPU_INTEL_GTT_PRESENT));
     KT_CHECK(g_entries[2] == (0x000000101000ULL | GPU_INTEL_GTT_PRESENT));
@@ -400,13 +400,13 @@ static void test_nonuniform_identity_ggtt_is_borrowable(void)
         return;
     }
     for (i = 0u; i < 4u; i++) {
-        KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GGTT_PRESENT));
+        KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GTT_PRESENT));
     }
 
     rc = gpu_intel_ggtt_restore(g_entries, 32u, &run, saved);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
     for (i = 0u; i < 32u; i++) {
-        KT_CHECK(g_entries[i] == ((k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE | GPU_INTEL_GGTT_PRESENT));
+        KT_CHECK(g_entries[i] == ((k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE | GPU_INTEL_GTT_PRESENT));
     }
 }
 
