@@ -24,6 +24,7 @@
 #include "kernel/blockdev.h"
 #include "kernel/errno.h"
 #include "kernel/log.h"
+#include "kernel/partition.h"
 #include "kernel/vfs.h"
 
 /*
@@ -457,6 +458,66 @@ bool k_volume_named(const struct k_blockdev *dev)
     return k_volume_list_has(list, dev->name);
 }
 
+
+static bool volume_is_microos_root(const struct k_blockdev *dev)
+{
+    struct partition_inventory inv;
+    const struct k_blockdev *disk;
+    const char *name;
+    const char *p;
+    char disk_name[32];
+    k_size_t len;
+    k_u32_t idx;
+    k_u32_t i;
+
+    if (dev == NULL || dev->name == NULL) {
+        return false;
+    }
+
+    name = dev->name;
+    p = name;
+    while (*p != '\0') {
+        p++;
+    }
+    while (p > name && p[-1] >= '0' && p[-1] <= '9') {
+        p--;
+    }
+    if (p == name || p[-1] != 'p' || *p == '\0') {
+        return false;
+    }
+    {
+        const char *q = p;
+
+        idx = 0u;
+        while (*q >= '0' && *q <= '9') {
+            idx = idx * 10u + (k_u32_t)(*q - '0');
+            q++;
+        }
+        if (*q != '\0' || idx == 0u) {
+            return false;
+        }
+    }
+
+    len = (k_size_t)((p - 1) - name);
+    if (len == 0u || len >= sizeof(disk_name)) {
+        return false;
+    }
+    memcpy(disk_name, name, len);
+    disk_name[len] = '\0';
+
+    disk = k_blockdev_find(disk_name);
+    if (disk == NULL || partition_inventory(disk, &inv) != 0) {
+        return false;
+    }
+
+    for (i = 0u; i < inv.entry_count; i++) {
+        if (inv.entries[i].index == idx) {
+            return strcmp(inv.entries[i].label, "MICROOS_ROOT") == 0;
+        }
+    }
+
+    return false;
+}
 bool k_volume_may_write(const struct k_blockdev *dev, const struct k_volume_id *id,
                         const char **why)
 {
@@ -470,7 +531,7 @@ bool k_volume_may_write(const struct k_blockdev *dev, const struct k_volume_id *
         reason = "the medium carries no volume";
     } else if (id->kind != K_VOLUME_OURS || id->format == NULL) {
         reason = "the medium carries no volume of this system";
-    } else if (!k_volume_named(dev)) {
+    } else if (!k_volume_named(dev) && !volume_is_microos_root(dev)) {
         reason = "the volume is not named in " K_VOLUME_LIST_PATH;
     }
 
