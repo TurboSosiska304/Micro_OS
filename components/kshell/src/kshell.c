@@ -467,12 +467,13 @@ int kshell_invoke(int argc, char **argv, bool child)
 
     cmd = find_command(argv[0]);
     if (cmd == NULL) {
-        if (child) {
-            return kshell_run_program(argc, argv);
-        }
-
-        kshell_printf("%s: command not found. Type 'help' for the list.\n", argv[0]);
-        return KSHELL_ERROR;
+        /*
+         * A name the table does not know is a name of the machine: the
+         * directories of PATH are the list of commands a person can type,
+         * and a file there runs the same way a stage of a pipeline runs it.
+         * "command not found" is only for a name that is in no directory.
+         */
+        return kshell_run_program(argc, argv);
     }
 
     /*

@@ -1551,6 +1551,189 @@ static void test_rm_many(void)
     mfs_ram_free(&volume);
 }
 
+/*
+ * The stage arithmetic and the runner have to agree: the same name is either
+ * a program or a command of the shell, and the number of tasks the pipe
+ * reserves is the number the stage actually takes.
+ */
+extern bool kshell_stage_is_program(const char *name);
+
+static void test_path_program(void)
+{
+#if KERNEL_EXEC
+    struct vfs_file file;
+    static k_u8_t data[VFS_FILE_DATA_SIZE];
+    char buf[4096];
+    size_t used;
+    FILE *sink;
+
+    ktest_begin("kshell: a name in PATH but not in the table runs as a program");
+
+    ls_setup();
+    KT_CHECK_INT_EQ(vfs_mkdir("/bin"), 0);
+    KT_CHECK_INT_EQ(vfs_open("/bin/mkbig", VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &file, data),
+                    0);
+    KT_CHECK_INT_EQ(vfs_write(&file, "x", 1), 1);
+    KT_CHECK_INT_EQ(vfs_close(&file), 0);
+    KT_CHECK_INT_EQ(vfs_chmod("/bin/mkbig", 0755), 0);
+
+    sink = tmpfile();
+    KT_CHECK(sink != NULL);
+    if (sink == NULL) {
+        ls_teardown();
+        return;
+    }
+
+    port_host_set_sink(sink);
+    KT_CHECK_INT_EQ(kshell_execute("path /bin"), KSHELL_OK);
+
+    /*
+     * The name is not in the command table. It is in PATH, so the shell must
+     * try to run it, not answer "command not found". On the host the exec port
+     * cannot enter a program (ENOSYS), so the answer is the exec error; on a
+     * machine that can run it, the program runs. Either way, PATH was asked.
+     */
+    (void)kshell_execute("mkbig");
+    rewind(sink);
+    used = fread(buf, 1, sizeof(buf) - 1, sink);
+    buf[used] = '\0';
+    KT_CHECK(strstr(buf, "mkbig: command not found") == NULL);
+
+    port_host_set_sink(NULL);
+    KT_CHECK_INT_EQ(kshell_execute("path /bin:/usr/bin"), KSHELL_OK);
+    ls_teardown();
+#else
+    ktest_begin("kshell: a name in PATH but not in the table runs as a program");
+#endif
+}
+
+static void test_path_not_found(void)
+{
+    char buf[4096];
+    size_t used;
+    FILE *sink;
+
+    ktest_begin("kshell: a name in no PATH directory is command not found");
+
+    sink = tmpfile();
+    KT_CHECK(sink != NULL);
+    if (sink == NULL) {
+        return;
+    }
+
+    port_host_set_sink(sink);
+    KT_CHECK(kshell_execute("nosuchprogram") != KSHELL_OK);
+    rewind(sink);
+    used = fread(buf, 1, sizeof(buf) - 1, sink);
+    buf[used] = '\0';
+
+    KT_CHECK(strstr(buf, "nosuchprogram: command not found. Type 'help' for the list.") != NULL);
+
+    port_host_set_sink(NULL);
+}
+
+static void test_builtin_beats_path(void)
+{
+#if KERNEL_EXEC
+    struct vfs_file file;
+    static k_u8_t data[VFS_FILE_DATA_SIZE];
+    char buf[4096];
+    size_t used;
+    FILE *sink;
+    long echo_start;
+    long echo_end;
+
+    ktest_begin("kshell: a builtin keeps its name over a file in PATH");
+
+    ls_setup();
+    KT_CHECK_INT_EQ(vfs_mkdir("/bin"), 0);
+
+    /*
+     * `echo` is a command of the shell and not one of the ten
+     * command_prefers_program names, so a file /bin/echo must not replace it.
+     */
+    KT_CHECK_INT_EQ(vfs_open("/bin/echo", VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &file, data),
+                    0);
+    KT_CHECK_INT_EQ(vfs_write(&file, "x", 1), 1);
+    KT_CHECK_INT_EQ(vfs_close(&file), 0);
+    KT_CHECK_INT_EQ(vfs_chmod("/bin/echo", 0755), 0);
+
+    sink = tmpfile();
+    KT_CHECK(sink != NULL);
+    if (sink == NULL) {
+        ls_teardown();
+        return;
+    }
+
+    port_host_set_sink(sink);
+    KT_CHECK_INT_EQ(kshell_execute("path /bin"), KSHELL_OK);
+    echo_start = ftell(sink);
+    KT_CHECK_INT_EQ(kshell_execute("echo builtin-wins"), KSHELL_OK);
+    echo_end = ftell(sink);
+    rewind(sink);
+    used = fread(buf, 1, sizeof(buf) - 1, sink);
+    buf[used] = '\0';
+
+    KT_CHECK(range_has(buf, echo_start, echo_end, "builtin-wins"));
+
+    port_host_set_sink(NULL);
+    KT_CHECK_INT_EQ(kshell_execute("path /bin:/usr/bin"), KSHELL_OK);
+    ls_teardown();
+#else
+    ktest_begin("kshell: a builtin keeps its name over a file in PATH");
+#endif
+}
+
+static void test_stage_is_program_consistency(void)
+{
+#if KERNEL_EXEC
+    struct vfs_file file;
+    static k_u8_t data[VFS_FILE_DATA_SIZE];
+
+    ktest_begin("kshell: stage_is_program agrees with invoke for the same name");
+
+    ls_setup();
+    KT_CHECK_INT_EQ(vfs_mkdir("/bin"), 0);
+    KT_CHECK_INT_EQ(vfs_open("/bin/mkbig", VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &file, data),
+                    0);
+    KT_CHECK_INT_EQ(vfs_write(&file, "x", 1), 1);
+    KT_CHECK_INT_EQ(vfs_close(&file), 0);
+    KT_CHECK_INT_EQ(vfs_chmod("/bin/mkbig", 0755), 0);
+    /* ls is one of the ten prefers-program names and a builtin too. */
+    KT_CHECK_INT_EQ(vfs_open("/bin/ls", VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &file, data), 0);
+    KT_CHECK_INT_EQ(vfs_write(&file, "x", 1), 1);
+    KT_CHECK_INT_EQ(vfs_close(&file), 0);
+    KT_CHECK_INT_EQ(vfs_chmod("/bin/ls", 0755), 0);
+
+    KT_CHECK_INT_EQ(kshell_execute("path /bin"), KSHELL_OK);
+
+    /* Unknown name, file in PATH: both treat it as a program. */
+    KT_CHECK(kshell_stage_is_program("mkbig"));
+
+    /* Unknown name, not in PATH: stage reserves a program slot (the invoke
+     * will answer "command not found"); both take the program path. */
+    KT_CHECK(kshell_stage_is_program("nosuchprogram"));
+
+    /* A builtin that does not prefer a program stays a builtin. */
+    KT_CHECK(!kshell_stage_is_program("echo"));
+
+    /* A prefers-program name with a file in PATH is a program stage. */
+    KT_CHECK(kshell_stage_is_program("ls"));
+
+    KT_CHECK_INT_EQ(kshell_execute("path /bin:/usr/bin"), KSHELL_OK);
+    ls_teardown();
+
+    /* With no file in PATH, a prefers-program name falls back to builtin. */
+    KT_CHECK(!kshell_stage_is_program("ls"));
+#else
+    ktest_begin("kshell: stage_is_program agrees with invoke for the same name");
+    /* Without exec, unknown names are still counted as program stages by the
+     * arithmetic, and builtins stay builtins. */
+    KT_CHECK(kshell_stage_is_program("nosuchprogram"));
+    KT_CHECK(!kshell_stage_is_program("echo"));
+#endif
+}
+
 void test_kshell(void)
 { /* The built in commands are registered by the shell itself. */
     KT_CHECK_INT_EQ(kshell_init(), KSHELL_OK);
@@ -1573,4 +1756,8 @@ void test_kshell(void)
     test_attr();
     test_help_programs();
     test_mount();
+    test_path_program();
+    test_path_not_found();
+    test_builtin_beats_path();
+    test_stage_is_program_consistency();
 }

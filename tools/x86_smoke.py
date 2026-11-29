@@ -2218,6 +2218,10 @@ def check(output: str) -> list:
         in answer("exec /bin/truncate 1 /no/such/file"),
     )
     expect(
+        "a program of /bin outside the ten runs by name without exec",
+        "PROGRAM: hello from /bin" in answer("hello", 1),
+    )
+    expect(
         "the program of the shell writes to the console",
         "PROGRAM: hello from /bin" in answer("exec /bin/hello", 1),
     )
