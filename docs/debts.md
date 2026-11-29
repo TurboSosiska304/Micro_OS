@@ -720,12 +720,49 @@ On x86 the dump can be triggered manually by QEMU NMI or COM1 debug byte
 contain a diagnosis instead of only a timeout. The wait-loop audit is in
 `docs/hangs.md`.
 
-### The page cache hangs `ata_sync` (open, moved to 2.6)
+### The page cache hangs `ata_sync` (2.6: code fixed, run pending)
 
 Three attempts (2.2, 2.3, 2.5) were reverted. The 2.5 one had every gate green
 except `x86-cut-smoke`, which hangs on the baseline after a 6 MiB write; a gdb
 sample at the hang shows `ata_sync` under `cache_sync`, and a watchdog dump from
 another run shows one anonymous mutex held by `init`. The stack, `g_lock`,
-`mfs.s_lock` and the owner pid were never captured together, so the root is not
-named. Next: instrument the disk layer, not the cache - `ports/port_x86_64/src/ata.c`,
-`components/kernel/src/blockdev.c` and the sync path. Branch `feature/pc3`.
+`mfs.s_lock` and the owner pid were never captured together.
+
+What the code says, from a read of the disk layer on `release_candidate` (no
+page cache in this tree):
+
+* `cache_sync()` and `cache_flush()` already left `g_blockdev_lock` before
+  `dev->ops->sync()`/`flush()`. The write-back before that barrier did **not**:
+  `cache_flush_all()` held the lock across every device write, including the
+  one a cut path asks for. The sync and flush paths now use
+  `cache_flush_all_dropped()`, which copies a dirty run into the staging
+  buffer, releases the lock for the medium command, and only clears the dirty
+  bits of boxes whose bytes are still the ones it wrote. In-lock paths give
+  up the staging buffer while that flush is in flight and write one sector at
+  a time.
+* `mfs_sync()` and `mfs_fsync()` held `mfs.s_lock` across the device barrier;
+  `mfs_fsync()` now releases it before `k_blockdev_flush()`. The ordering
+  barriers of the journal (`journal_flush()`, table growth, the data-before-
+  metadata barriers of an append) still hold `s_lock` on purpose - releasing
+  one there would let another task write between two steps of ADR 0059.
+* `ata_sync()` was the only command of the driver that took neither
+  `g_ata_lock` nor left the interrupts on. It could write a FLUSH into a
+  channel a bus master was still using and mask the IRQ that ended that
+  transfer, while the scheduler stopped for up to two budgets of five
+  seconds. Sync and PIO now take the channel mutex; the sync waits with the
+  interrupts on, so the tick and the disk line stay live.
+
+Every wait now writes a line before it starts (register, command, budget) and
+a warning when it gives up (elapsed, `STATUS`, `ALT_STATUS`, `COMMAND`, pid,
+cpu). A flush that lasts more than 100 ms also dumps the held mutexes with
+their owners, which is the snapshot the earlier hangs never had. The host test
+`blockdev-sync-lock` holds a fake device that answers only after another task
+has read through the cached view; it fails (rather than hanging) if a sync
+waits on a device with the cache lock held.
+
+Still to check by a run, not by reading: `x86-cut-smoke` on the cache branch
+after a rebase of `feature/pc3` onto this tree, with the new trace in the log;
+whether the page-cache writeback task is the task that needs `mfs.s_lock`;
+and `make test`/`make test-tsan` for the new lock-dropping flush. The code
+answer above does not replace the gdb snapshot - it says where to look when
+the hang repeats.

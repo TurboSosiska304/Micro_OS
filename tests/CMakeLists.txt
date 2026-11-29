@@ -22,6 +22,7 @@ if(NOT ESP_PLATFORM)
         cases/test_port_dma.c
         cases/test_blockdev.c
         cases/test_blockdev_cache.c
+        cases/test_blockdev_sync_lock.c
         cases/test_blockdev_fault.c
         cases/test_blockdev_view.c
         cases/test_root.c

@@ -53,7 +53,9 @@
 #include "kernel/lock.h"
 #include "kernel/log.h"
 #include "kernel/partition.h"
+#include "kernel/port/cpu.h"
 #include "kernel/root.h"
+#include "kernel/task.h"
 
 #include "mfs/mfs.h"
 
@@ -216,6 +218,18 @@ _Static_assert(MFS_BLOCK_SIZE % ATA_MEDIUM_SECTOR == 0,
  */
 #define ATA_ATTEMPTS 2u
 
+/*
+ * A flush that lasts longer than this is a symptom, even when it ends inside
+ * its budget: the shell of a machine that waits for it answers nothing while
+ * the channel is held. The log then says what the wait held and who owned the
+ * mutexes, so a repeat does not need a debugger attached to the process.
+ */
+#define ATA_SLOW_MS 100u
+
+/* The command the driver last wrote to the channel, for the trace of a wait.
+ * The command register is write-only: a read of its port answers the status. */
+static volatile k_u8_t g_last_command;
+
 /* --- the bus, one word of the protocol at a time --- */
 
 /*
@@ -245,26 +259,78 @@ static k_u64_t ata_timeout_ticks(void)
     return info->cpu_hz / 1000u * ATA_TIMEOUT_MS;
 }
 
+/* The time a wait has spent, in milliseconds; zero when there is no clock. */
+static k_u64_t ata_elapsed_ms(k_u64_t start)
+{
+    const struct port_x86_64_info *info = port_x86_64_info();
+
+    if (info->cpu_hz < 1000u) {
+        return 0;
+    }
+
+    return (port_rdtsc() - start) / (info->cpu_hz / 1000u);
+}
+
+/*
+ * The mutexes held at the moment of a slow flush. The watchdog dump of the
+ * hangs had one anonymous mutex and no name for it; this is the same snapshot
+ * at the place that waits, with the owner of every held lock.
+ */
+static void ata_mutex_trace(const char *what)
+{
+    struct k_mutex_debug_info held[8];
+    k_size_t n = k_mutex_debug_snapshot(held, K_ARRAY_SIZE(held));
+    k_size_t i;
+
+    for (i = 0; i < n; i++) {
+        if (held[i].depth != 0u) {
+            kwarn("ata0: %s: held mutex %s owner pid=%u depth=%u", what,
+                  held[i].name != NULL ? held[i].name : "?", (unsigned)held[i].owner_pid,
+                  (unsigned)held[i].depth);
+        }
+    }
+}
+
 /*
  * Wait until the drive is not busy. With `mask` not zero the wait also asks
  * for one bit of the status - DRQ before a transfer. A drive that reports an
  * error, or one that does not answer in the budget, ends the wait.
  *
- * The wait is called with the interrupts off, so the polls are uninterrupted:
- * no task can take the channel while a command of this one is in flight, and
- * a slow medium is the only thing the loop waits for.
+ * Every wait says what it waits for, which register it polls, the command it
+ * belongs to and its budget before it starts; a wait that gives up says how
+ * long it took and the state of the three registers with the pid and the core
+ * of the caller. A disk that does not answer then names itself in the log.
+ *
+ * The channel is serialised by g_ata_lock on every path (DMA, PIO and sync),
+ * so this poll may leave the interrupts on: the timer keeps the scheduler
+ * alive and the line of the disk can end a transfer of another core.
  */
-static bool ata_wait(k_u8_t mask)
+static bool ata_wait(const char *what, k_u8_t mask, k_u8_t command)
 {
     k_u64_t budget = ata_timeout_ticks();
     k_u64_t start = port_rdtsc();
     k_u32_t polls = 0;
+    struct task *self = task_self();
+    k_u32_t pid = self != NULL ? self->pid : 0u;
+    k_u32_t cpu = k_port_cpu_id();
+    k_u8_t status = port_inb(ATA_IO + ATA_STATUS);
+
+    kdebug("ata0: %s: wait STATUS port=0x%04x=0x%02x ALT_STATUS port=0x%04x=0x%02x "
+           "COMMAND=0x%02x mask=0x%02x budget=%u ms (%s)",
+           what, (unsigned)(ATA_IO + ATA_STATUS), (unsigned)status, (unsigned)ATA_CONTROL,
+           (unsigned)port_inb(ATA_CONTROL), (unsigned)command, (unsigned)mask,
+           budget != 0 ? ATA_TIMEOUT_MS : 0u, budget != 0 ? "ticks" : "polls");
 
     for (;;) {
-        k_u8_t status = port_inb(ATA_IO + ATA_STATUS);
+        status = port_inb(ATA_IO + ATA_STATUS);
 
         if ((status & ATA_STATUS_BSY) == 0) {
             if ((status & ATA_STATUS_ERR) != 0) {
+                kwarn("ata0: %s: ERROR after %llu ms: STATUS=0x%02x ALT_STATUS=0x%02x "
+                      "COMMAND=0x%02x mask=0x%02x pid=%u cpu=%u",
+                      what, (unsigned long long)ata_elapsed_ms(start), (unsigned)status,
+                      (unsigned)port_inb(ATA_CONTROL), (unsigned)g_last_command, (unsigned)mask,
+                      (unsigned)pid, (unsigned)cpu);
                 return false;
             }
 
@@ -275,9 +341,18 @@ static bool ata_wait(k_u8_t mask)
 
         if (budget != 0) {
             if (port_rdtsc() - start > budget) {
+                kwarn("ata0: %s: TIMEOUT after %llu ms (budget %u ms): STATUS=0x%02x "
+                      "ALT_STATUS=0x%02x COMMAND=0x%02x mask=0x%02x pid=%u cpu=%u",
+                      what, (unsigned long long)ata_elapsed_ms(start), ATA_TIMEOUT_MS,
+                      (unsigned)status, (unsigned)port_inb(ATA_CONTROL), (unsigned)g_last_command,
+                      (unsigned)mask, (unsigned)pid, (unsigned)cpu);
                 return false;
             }
         } else if (++polls >= ATA_FALLBACK_POLLS) {
+            kwarn("ata0: %s: TIMEOUT after %u polls (no clock): STATUS=0x%02x "
+                  "ALT_STATUS=0x%02x COMMAND=0x%02x mask=0x%02x pid=%u cpu=%u",
+                  what, polls, (unsigned)status, (unsigned)port_inb(ATA_CONTROL),
+                  (unsigned)g_last_command, (unsigned)mask, (unsigned)pid, (unsigned)cpu);
             return false;
         }
 
@@ -317,7 +392,7 @@ static bool ata_command(k_u8_t command, k_u32_t lba, k_u32_t count)
     port_outb(ATA_IO + ATA_DRIVE, (k_u8_t)(ATA_DRIVE_LBA | ((lba >> 24) & 0x0Fu)));
     ata_delay();
 
-    if (!ata_wait(0)) {
+    if (!ata_wait("command-ready", 0, command)) {
         return false;
     }
 
@@ -325,6 +400,7 @@ static bool ata_command(k_u8_t command, k_u32_t lba, k_u32_t count)
     port_outb(ATA_IO + ATA_LBA_LOW, (k_u8_t)(lba & 0xFFu));
     port_outb(ATA_IO + ATA_LBA_MID, (k_u8_t)((lba >> 8) & 0xFFu));
     port_outb(ATA_IO + ATA_LBA_HIGH, (k_u8_t)((lba >> 16) & 0xFFu));
+    g_last_command = command;
     port_outb(ATA_IO + ATA_COMMAND, command);
 
     return true;
@@ -642,7 +718,7 @@ static int ata_read_raw(k_u32_t lba, k_u8_t *buf, k_size_t sectors)
         }
 
         for (i = 0; i < chunk; i++) {
-            if (!ata_wait(ATA_STATUS_DRQ)) {
+            if (!ata_wait("read-DRQ", ATA_STATUS_DRQ, ATA_CMD_READ)) {
                 return -1;
             }
 
@@ -653,7 +729,7 @@ static int ata_read_raw(k_u32_t lba, k_u8_t *buf, k_size_t sectors)
         /* The command is over when the drive says so, not when the last word
          * is read: the next command would be programmed into a channel that
          * is still finishing this one. */
-        if (!ata_wait(0)) {
+        if (!ata_wait("read-done", 0, ATA_CMD_READ)) {
             return -1;
         }
 
@@ -675,7 +751,7 @@ static int ata_write_raw(k_u32_t lba, const k_u8_t *buf, k_size_t sectors)
         }
 
         for (i = 0; i < chunk; i++) {
-            if (!ata_wait(ATA_STATUS_DRQ)) {
+            if (!ata_wait("write-DRQ", ATA_STATUS_DRQ, ATA_CMD_WRITE)) {
                 return -1;
             }
 
@@ -686,7 +762,7 @@ static int ata_write_raw(k_u32_t lba, const k_u8_t *buf, k_size_t sectors)
         /* A write is accepted when the drive leaves the transfer, and a write
          * fault is only visible here: the status of every sector of the chunk
          * is checked before the next chunk is programmed. */
-        if (!ata_wait(0)) {
+        if (!ata_wait("write-done", 0, ATA_CMD_WRITE)) {
             return -1;
         }
 
@@ -718,9 +794,18 @@ static int ata_write_raw(k_u32_t lba, const k_u8_t *buf, k_size_t sectors)
  */
 static int ata_pio_transfer(bool write, k_u32_t lba, const k_u8_t *buf, k_size_t sectors)
 {
-    k_u64_t flags = port_save_flags_and_cli();
+    k_u64_t flags;
     int rc = -1;
     k_u32_t attempt;
+
+    /* The interrupts are off below, so preemption cannot protect the channel
+     * on another core. The mutex of the channel does; without it a PIO
+     * command and a flush could be programmed into one drive at once. */
+    if (k_mutex_lock(&g_ata_lock) != 0) {
+        return -1;
+    }
+
+    flags = port_save_flags_and_cli();
 
     for (attempt = 0; attempt < ATA_ATTEMPTS; attempt++) {
         rc = write ? ata_write_raw(lba, buf, sectors) : ata_read_raw(lba, (k_u8_t *)buf, sectors);
@@ -732,12 +817,13 @@ static int ata_pio_transfer(bool write, k_u32_t lba, const k_u8_t *buf, k_size_t
         (void)port_inb(ATA_IO + ATA_STATUS);
         (void)port_inb(ATA_IO + ATA_ERROR);
 
-        if (!ata_wait(0)) {
+        if (!ata_wait("retry-idle", 0, g_last_command)) {
             break;
         }
     }
 
     port_restore_flags(flags);
+    k_mutex_unlock(&g_ata_lock);
 
     return rc;
 }
@@ -845,19 +931,36 @@ static int ata_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count)
  * The flush is a command like any other and is waited out the same way: the
  * drive is busy while it empties the cache, and the busy bit - not only the
  * request of a transfer - says when it is done.
+ *
+ * The flush used to be the only command of this driver that neither took the
+ * mutex of the channel nor let the interrupts through. It could be written
+ * into a channel a bus master was still using, and the line that ended that
+ * transfer was masked for the whole wait. The mutex now owns the channel and
+ * the interrupts stay on: the wait can be traced and cannot starve the task
+ * whose disk interrupt it needs.
  */
 static int ata_sync(void *ctx)
 {
-    k_u64_t flags;
+    k_u64_t start = port_rdtsc();
+    k_u64_t elapsed;
     int rc = -1;
     k_u32_t attempt;
 
     K_UNUSED(ctx);
 
-    flags = port_save_flags_and_cli();
+    if (k_mutex_lock(&g_ata_lock) != 0) {
+        kerror("ata0: the flush could not take the channel lock");
+        return -1;
+    }
 
     for (attempt = 0; attempt < ATA_ATTEMPTS; attempt++) {
-        if (ata_command(ATA_CMD_FLUSH, 0, 0) && ata_wait(0)) {
+        kinfo("ata0: flush attempt %u: command=0x%02x port=0x%04x STATUS=0x%02x "
+              "ALT_STATUS=0x%02x budget=%u ms",
+              (unsigned)attempt + 1u, (unsigned)ATA_CMD_FLUSH, (unsigned)(ATA_IO + ATA_COMMAND),
+              (unsigned)port_inb(ATA_IO + ATA_STATUS), (unsigned)port_inb(ATA_CONTROL),
+              ATA_TIMEOUT_MS);
+
+        if (ata_command(ATA_CMD_FLUSH, 0, 0) && ata_wait("flush-done", 0, ATA_CMD_FLUSH)) {
             rc = 0;
             break;
         }
@@ -866,11 +969,24 @@ static int ata_sync(void *ctx)
         (void)port_inb(ATA_IO + ATA_ERROR);
     }
 
-    port_restore_flags(flags);
+    k_mutex_unlock(&g_ata_lock);
+    elapsed = ata_elapsed_ms(start);
 
     if (rc != 0) {
-        kerror("ata0: the flush of the drive failed (status 0x%02x)",
-               (unsigned)port_inb(ATA_IO + ATA_STATUS));
+        kerror("ata0: the flush failed after %u attempt(s) in %llu ms: STATUS=0x%02x "
+               "ALT_STATUS=0x%02x COMMAND=0x%02x pid=%u cpu=%u",
+               (unsigned)ATA_ATTEMPTS, (unsigned long long)elapsed,
+               (unsigned)port_inb(ATA_IO + ATA_STATUS), (unsigned)port_inb(ATA_CONTROL),
+               (unsigned)g_last_command, (unsigned)(task_self() != NULL ? task_self()->pid : 0u),
+               (unsigned)k_port_cpu_id());
+        ata_mutex_trace("flush-failed");
+    } else if (elapsed > ATA_SLOW_MS) {
+        kwarn("ata0: the flush took %llu ms (budget %u ms per wait): STATUS=0x%02x "
+              "ALT_STATUS=0x%02x COMMAND=0x%02x pid=%u cpu=%u",
+              (unsigned long long)elapsed, ATA_TIMEOUT_MS, (unsigned)port_inb(ATA_IO + ATA_STATUS),
+              (unsigned)port_inb(ATA_CONTROL), (unsigned)g_last_command,
+              (unsigned)(task_self() != NULL ? task_self()->pid : 0u), (unsigned)k_port_cpu_id());
+        ata_mutex_trace("flush-slow");
     }
 
     return rc;
@@ -915,6 +1031,7 @@ static bool ata_identify(k_u32_t *medium_sectors, bool *dma_capable)
     port_outb(ATA_IO + ATA_LBA_LOW, 0);
     port_outb(ATA_IO + ATA_LBA_MID, 0);
     port_outb(ATA_IO + ATA_LBA_HIGH, 0);
+    g_last_command = ATA_CMD_IDENTIFY;
     port_outb(ATA_IO + ATA_COMMAND, ATA_CMD_IDENTIFY);
     ata_delay();
 
@@ -923,7 +1040,7 @@ static bool ata_identify(k_u32_t *medium_sectors, bool *dma_capable)
         return false;
     }
 
-    if (!ata_wait(0)) {
+    if (!ata_wait("identify-ready", 0, ATA_CMD_IDENTIFY)) {
         return false;
     }
 
@@ -931,7 +1048,7 @@ static bool ata_identify(k_u32_t *medium_sectors, bool *dma_capable)
         return false;
     }
 
-    if (!ata_wait(ATA_STATUS_DRQ)) {
+    if (!ata_wait("identify-DRQ", ATA_STATUS_DRQ, ATA_CMD_IDENTIFY)) {
         return false;
     }
 

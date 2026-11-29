@@ -38,6 +38,7 @@ static void run_tests(void *arg)
     test_port_dma();
     test_blockdev();
     test_blockdev_cache();
+    test_blockdev_sync_lock();
     test_blockdev_fault();
     test_blockdev_view();
     test_partition();

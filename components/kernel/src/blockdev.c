@@ -83,6 +83,7 @@ struct k_blockdev_cache {
     bool live;         /* the memory of the cache is allocated */
     bool nocache;      /* the memory was asked for and refused */
     bool write_back;   /* a write waits for the room or for a sync */
+    bool flushing;     /* a sync owns the staging buffer with the lock dropped */
     k_size_t capacity; /* the boxes, rounded up to a power of two */
     const struct k_blockdev *owner;
     struct k_blockdev view;
@@ -316,7 +317,10 @@ static int cache_store(struct k_blockdev_cache *cache, k_u32_t first, k_u32_t la
     k_size_t run = (k_size_t)(last - first) + 1u;
     k_size_t i;
 
-    if (cache->staging != NULL) {
+    /* A sync that dropped the lock owns the staging buffer until it takes
+     * the lock again. An in-lock write of this run goes one sector at a time
+     * instead of overwriting the bytes that medium command is sending. */
+    if (cache->staging != NULL && !cache->flushing) {
         for (i = 0; i < run; i++) {
             int box = cache_lookup(cache, first + (k_u32_t)i);
 
@@ -356,65 +360,142 @@ static int cache_store(struct k_blockdev_cache *cache, k_u32_t first, k_u32_t la
 }
 
 /*
- * Give the medium the run of dirty sectors that holds `box`: the box and the
- * dirty sectors next to it, forwards and backwards, as one command. The
- * sectors of a file are written one after another, so the run is the sixteen
- * sectors of the cache and not one.
- *
- * A write that fails drops the run: the sectors of a broken medium are lost
- * either way, and a copy that stays in the cache would be written again over
- * a sector somebody else may own by then.
+ * The contiguous run of dirty sectors that holds `box`: the box and the
+ * dirty sectors next to it, forwards and backwards. The sectors of a file
+ * are written one after another, so the run is the sixteen sectors of the
+ * cache and not one. The caller holds the lock of the block layer.
  */
-static int cache_flush_run(struct k_blockdev_cache *cache, int box)
+static void cache_dirty_run(struct k_blockdev_cache *cache, int box, k_u32_t *first, k_u32_t *last)
 {
-    k_u32_t first = cache->boxes[box].sector;
-    k_u32_t last = first;
-    k_size_t i;
+    *first = cache->boxes[box].sector;
+    *last = *first;
 
     for (;;) {
-        int next = cache_lookup(cache, last + 1u);
+        int next = cache_lookup(cache, *last + 1u);
 
         if (next < 0 || !cache->boxes[next].dirty) {
             break;
         }
 
-        last = cache->boxes[next].sector;
+        *last = cache->boxes[next].sector;
     }
 
     for (;;) {
         int prev;
 
-        if (first == 0) {
+        if (*first == 0) {
             break;
         }
 
-        prev = cache_lookup(cache, first - 1u);
+        prev = cache_lookup(cache, *first - 1u);
 
         if (prev < 0 || !cache->boxes[prev].dirty) {
             break;
         }
 
-        first = cache->boxes[prev].sector;
+        *first = cache->boxes[prev].sector;
     }
+}
+
+/* A write that fails drops the run: a copy that stays in the cache would be
+ * written again over a sector somebody else may own by then. */
+static void cache_drop_run(struct k_blockdev_cache *cache, k_u32_t first, k_u32_t last)
+{
+    k_size_t i;
+
+    for (i = 0; i < cache->capacity; i++) {
+        if (cache->boxes[i].valid && cache->boxes[i].sector >= first &&
+            cache->boxes[i].sector <= last) {
+            /* The index must forget the box with the data: a lookup checks
+             * the sector before it checks `valid`, and a stale entry would
+             * answer a later read with bytes the medium refused. */
+            cache_index_remove(cache, i);
+            cache->boxes[i].valid = false;
+            cache->boxes[i].dirty = false;
+        }
+    }
+}
+
+static int cache_flush_run(struct k_blockdev_cache *cache, int box)
+{
+    k_u32_t first;
+    k_u32_t last;
+
+    cache_dirty_run(cache, box, &first, &last);
 
     if (cache_store(cache, first, last) != 0) {
-        for (i = 0; i < cache->capacity; i++) {
-            if (cache->boxes[i].valid && cache->boxes[i].sector >= first &&
-                cache->boxes[i].sector <= last) {
-                /* The index must forget the box with the data: a lookup
-                 * checks the sector before it checks `valid`, and a stale
-                 * entry would answer a later read with bytes the medium
-                 * refused. */
-                cache_index_remove(cache, i);
-                cache->boxes[i].valid = false;
-                cache->boxes[i].dirty = false;
-            }
-        }
-
+        cache_drop_run(cache, first, last);
         return -1;
     }
 
     return 0;
+}
+
+/*
+ * The same run, with the lock of the block layer dropped while the medium
+ * writes it. The bytes are copied out of the boxes before the lock goes, so
+ * a reader of one of these sectors still finds its copy in the cache. A
+ * writer that changes the box while the lock is gone leaves its dirty bit
+ * set: the comparison below sees the new bytes and keeps them for the next
+ * sync. The flag `flushing` gives this path the staging buffer for the whole
+ * write; an in-lock path uses one sector at a time while it is set.
+ */
+static int cache_store_dropped(struct k_blockdev_cache *cache, k_u32_t first, k_u32_t last)
+{
+    const struct k_blockdev *dev = cache->owner;
+    k_size_t run = (k_size_t)(last - first) + 1u;
+    k_size_t i;
+    int rc;
+
+    for (i = 0; i < run; i++) {
+        int box = cache_lookup(cache, first + (k_u32_t)i);
+
+        if (box < 0) {
+            return -1;
+        }
+
+        memcpy(cache->staging + i * dev->sector_size, cache_box(cache, (k_size_t)box),
+               dev->sector_size);
+    }
+
+    k_mutex_unlock(&g_blockdev_lock);
+    rc = dev->ops->write(dev->ctx, first, cache->staging, run);
+    k_mutex_lock(&g_blockdev_lock);
+
+    for (i = 0; i < run; i++) {
+        int box = cache_lookup(cache, first + (k_u32_t)i);
+
+        if (box < 0) {
+            continue;
+        }
+
+        if (rc != 0) {
+            cache_index_remove(cache, (k_size_t)box);
+            cache->boxes[box].valid = false;
+            cache->boxes[box].dirty = false;
+        } else if (memcmp(cache_box(cache, (k_size_t)box), cache->staging + i * dev->sector_size,
+                          dev->sector_size) == 0) {
+            cache->boxes[box].dirty = false;
+        }
+    }
+
+    return rc;
+}
+
+static int cache_flush_run_dropped(struct k_blockdev_cache *cache, int box)
+{
+    k_u32_t first;
+    k_u32_t last;
+    int rc;
+
+    cache_dirty_run(cache, box, &first, &last);
+    rc = cache_store_dropped(cache, first, last);
+
+    if (rc != 0) {
+        cache_drop_run(cache, first, last);
+    }
+
+    return rc;
 }
 
 static int cache_flush_all(struct k_blockdev_cache *cache)
@@ -430,6 +511,34 @@ static int cache_flush_all(struct k_blockdev_cache *cache)
     }
 
     return 0;
+}
+
+/* The sync path empties the cache with the lock released around each write:
+ * a device that needs the block layer to finish a command must not find the
+ * lock held by the very call that waits for that command. */
+static int cache_flush_all_dropped(struct k_blockdev_cache *cache)
+{
+    k_size_t i;
+    int rc = 0;
+
+    if (!cache->live || cache->staging == NULL || cache->flushing) {
+        return cache_flush_all(cache);
+    }
+
+    cache->flushing = true;
+
+    for (i = 0; i < cache->capacity; i++) {
+        if (cache->boxes[i].valid && cache->boxes[i].dirty) {
+            if (cache_flush_run_dropped(cache, (int)i) != 0) {
+                rc = -1;
+                break;
+            }
+        }
+    }
+
+    cache->flushing = false;
+
+    return rc;
 }
 
 /*
@@ -643,7 +752,7 @@ static int cache_read(void *ctx, k_u32_t sector, void *buf, k_size_t count)
                 ahead = (k_u32_t)(dev->sectors - want);
             }
 
-            if (ahead > 1 && want < dev->sectors && cache->staging != NULL &&
+            if (ahead > 1 && want < dev->sectors && cache->staging != NULL && !cache->flushing &&
                 cache_flush_all(cache) == 0) {
                 /* The staging is the buffer of the run: what the cache holds
                  * back goes to the medium first, so that nothing writes to
@@ -818,14 +927,23 @@ static int cache_sync(void *ctx)
     int rc = 0;
 
     if (k_mutex_lock(&g_blockdev_lock) == 0) {
-        if (cache->live && cache_flush_all(cache) != 0) {
+        if (cache->live && cache_flush_all_dropped(cache) != 0) {
+            kerror("blockdev: %s: the write-back before the sync failed", dev->name);
             rc = -1;
         }
 
         k_mutex_unlock(&g_blockdev_lock);
     }
 
+    /*
+     * The lock of the cache is gone before the device is asked: a disk whose
+     * completion needs the block layer must find it free, and the trace of
+     * the wait below names the device that does not answer.
+     */
+    kdebug("blockdev: %s: sync: the cache lock is released before the device wait", dev->name);
+
     if (dev->ops->sync != NULL && dev->ops->sync(dev->ctx) != 0) {
+        kerror("blockdev: %s: the device sync failed with the cache lock released", dev->name);
         rc = -1;
     }
 
@@ -839,7 +957,8 @@ static int cache_flush(void *ctx)
     int rc = 0;
 
     if (k_mutex_lock(&g_blockdev_lock) == 0) {
-        if (cache->live && cache_flush_all(cache) != 0) {
+        if (cache->live && cache_flush_all_dropped(cache) != 0) {
+            kerror("blockdev: %s: the write-back before the flush failed", dev->name);
             rc = -1;
         }
 
@@ -849,6 +968,9 @@ static int cache_flush(void *ctx)
     if (rc != 0) {
         return -1;
     }
+
+    /* The device wait starts without the cache lock, as in cache_sync. */
+    kdebug("blockdev: %s: flush: the cache lock is released before the device wait", dev->name);
 
     if (dev->ops->flush != NULL) {
         rc = dev->ops->flush(dev->ctx);
