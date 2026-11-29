@@ -365,10 +365,10 @@ int k_volume_identify(const struct k_blockdev *dev, struct k_volume_id *out)
     }
 
     out->format = format;
-    out->kind = (strcmp(format, "mfs") == 0 || strcmp(format, "ext2") == 0 ||
-                 strcmp(format, "ext4") == 0)
-                    ? K_VOLUME_OURS
-                    : K_VOLUME_FOREIGN;
+    out->kind =
+        (strcmp(format, "mfs") == 0 || strcmp(format, "ext2") == 0 || strcmp(format, "ext4") == 0)
+            ? K_VOLUME_OURS
+            : K_VOLUME_FOREIGN;
 
     return 0;
 }
@@ -457,7 +457,6 @@ bool k_volume_named(const struct k_blockdev *dev)
 
     return k_volume_list_has(list, dev->name);
 }
-
 
 static bool volume_is_microos_root(const struct k_blockdev *dev)
 {
