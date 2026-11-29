@@ -149,6 +149,13 @@ class UefiMachine:
             self.process.stdin.close()
         self.process = None
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
     def _read(self) -> str:
         assert self.process and self.process.stdout
         fd = self.process.stdout.fileno()
