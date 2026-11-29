@@ -10,6 +10,15 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [2.5.1] - 2026-11-29
+
+The GOP shadow is built in the format of the firmware (32 bpp XRGB8888) and the
+window server coalesces input into at most one frame per sixteen milliseconds:
+`present` on the laptop went from 7.3 ms to about 0.47 ms. The WiFi 8265 is read
+only after the MAC is awake, with a bounded wait for `MAC_CLOCK_READY` and
+plausibility checks on every NVM word; the card now reports the clock timeout
+instead of returning garbage as data.
+
 ## [2.5.0] - 2026-11-29
 
 The machine boots from the disk it installed: the loader and the kernel land in
