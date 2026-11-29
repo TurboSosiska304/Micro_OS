@@ -47,6 +47,7 @@
 #include "kernel/lock.h"
 #include "kernel/log.h"
 #include "kernel/port.h"
+#include "kernel/sched.h"
 
 #include <string.h>
 
@@ -80,11 +81,12 @@ struct k_blockdev_cache_box {
 
 struct k_blockdev_cache {
     bool used;
-    bool live;         /* the memory of the cache is allocated */
-    bool nocache;      /* the memory was asked for and refused */
-    bool write_back;   /* a write waits for the room or for a sync */
-    bool flushing;     /* a sync owns the staging buffer with the lock dropped */
-    k_size_t capacity; /* the boxes, rounded up to a power of two */
+    bool live;          /* the memory of the cache is allocated */
+    bool nocache;       /* the memory was asked for and refused */
+    bool write_back;    /* a write waits for the room or for a sync */
+    bool flushing;      /* a sync owns the staging buffer with the lock dropped */
+    k_u16_t busy_flush; /* a dropped-flush command is in flight on the medium */
+    k_size_t capacity;  /* the boxes, rounded up to a power of two */
     const struct k_blockdev *owner;
     struct k_blockdev view;
     struct k_blockdev_ops ops;
@@ -458,9 +460,13 @@ static int cache_store_dropped(struct k_blockdev_cache *cache, k_u32_t first, k_
                dev->sector_size);
     }
 
+    cache->busy_flush++;
     k_mutex_unlock(&g_blockdev_lock);
     rc = dev->ops->write(dev->ctx, first, cache->staging, run);
     k_mutex_lock(&g_blockdev_lock);
+    if (cache->busy_flush > 0u) {
+        cache->busy_flush--;
+    }
 
     for (i = 0; i < run; i++) {
         int box = cache_lookup(cache, first + (k_u32_t)i);
@@ -515,10 +521,17 @@ static int cache_flush_all(struct k_blockdev_cache *cache)
 
 /* The sync path empties the cache with the lock released around each write:
  * a device that needs the block layer to finish a command must not find the
- * lock held by the very call that waits for that command. */
+ * lock held by the very call that waits for that command.
+ *
+ * The lock is dropped during the device command, so a writer may dirty a box
+ * the loop has already passed or change one in the run that was just written.
+ * The scan therefore restarts from the beginning after each run and only
+ * finishes when a complete pass finds nothing dirty.
+ */
 static int cache_flush_all_dropped(struct k_blockdev_cache *cache)
 {
-    k_size_t i;
+    k_size_t i = 0;
+    k_size_t passes = 0;
     int rc = 0;
 
     if (!cache->live || cache->staging == NULL || cache->flushing) {
@@ -527,13 +540,28 @@ static int cache_flush_all_dropped(struct k_blockdev_cache *cache)
 
     cache->flushing = true;
 
-    for (i = 0; i < cache->capacity; i++) {
+    while (i < cache->capacity) {
         if (cache->boxes[i].valid && cache->boxes[i].dirty) {
             if (cache_flush_run_dropped(cache, (int)i) != 0) {
                 rc = -1;
                 break;
             }
+
+            /*
+             * A box in the run may still be dirty (it changed while the lock
+             * was gone) and a writer may have dirtied a box before i. Rescan
+             * from the start; the pass limit keeps a permanent writer from
+             * turning sync into a livelock.
+             */
+            i = 0;
+            if (++passes > cache->capacity * 4u) {
+                rc = -1;
+                break;
+            }
+            continue;
         }
+
+        i++;
     }
 
     cache->flushing = false;
@@ -1204,7 +1232,17 @@ int k_blockdev_unregister(const struct k_blockdev *dev)
      * may not be called with the interrupts off - and outside the mutex of
      * the cache, which the box gives up first.
      */
-    if (k_mutex_lock(&g_blockdev_lock) == 0) {
+    for (;;) {
+        if (k_mutex_lock(&g_blockdev_lock) != 0) {
+            break;
+        }
+
+        if (cache->busy_flush != 0u) {
+            k_mutex_unlock(&g_blockdev_lock);
+            k_sched_sleep_ms(1);
+            continue;
+        }
+
         if (cache->live) {
             (void)cache_flush_all(cache);
         }
@@ -1215,6 +1253,7 @@ int k_blockdev_unregister(const struct k_blockdev *dev)
         index = cache->index;
         memset(cache, 0, sizeof(*cache));
         k_mutex_unlock(&g_blockdev_lock);
+        break;
     }
 
     if (memory != NULL) {

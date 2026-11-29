@@ -59,9 +59,10 @@ DEFAULT_BUILD = os.path.join(ROOT, "build-x86")
 DEFAULT_MKFS = os.path.join(ROOT, "build-host", "tools", "microos_mkfs")
 
 # The volume of the test: the image of the release is 5 GiB, but the gate is
-# about the order of the writes and not about the size, and a disk of 16 MiB
-# is copied in a millisecond.
-VOLUME_MB = 16
+# about the order of the writes and not about the size, and a disk of 32 MiB
+# is copied in a millisecond. 16 MiB leaves too little room once the whole
+# /bin set lands in the image: the 6 MiB baseline write runs out of space.
+VOLUME_MB = 32
 
 # The size of the file the gate interrupts.
 MIB = 6
