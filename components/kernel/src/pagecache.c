@@ -6,6 +6,7 @@
 #include "kernel/kmm.h"
 #include "kernel/lock.h"
 #include "kernel/log.h"
+#include "kernel/sched.h"
 
 #define PC_PAGE_SIZE PAGECACHE_PAGE_SIZE
 
@@ -39,6 +40,10 @@ static k_u64_t g_misses;
 static k_u64_t g_evictions;
 static k_mutex_t g_lock = K_MUTEX_INITIALIZER;
 static bool g_ready;
+static k_u64_t g_last_writeback_ms;
+
+#define PC_WRITEBACK_MS 1000u
+#define PC_WRITEBACK_DIRTY_MAX 16u
 
 static k_u32_t hash_key(void *fs_key, k_u32_t inode, k_u32_t page_index)
 {
@@ -194,28 +199,83 @@ void pagecache_init(void)
           (unsigned)((k_u64_t)g_capacity * PC_PAGE_SIZE / 1024u));
 }
 
-static int page_writeback(struct pagecache_page *p)
+static void page_detach(struct pagecache_page *p);
+
+/*
+ * Write one page back while holding g_lock. The I/O itself runs with g_lock
+ * dropped so the writeback does not block every reader and so a writepage
+ * that takes the filesystem mutex cannot deadlock against a path that holds
+ * the filesystem mutex and needs g_lock. The page is pinned BUSY for the
+ * duration; a page invalidated meanwhile is marked DEAD and freed here.
+ */
+static int page_writeback_locked(struct pagecache_page *p)
 {
+    void *fs;
+    const struct vfs_operations *ops;
+    void *fs_key;
+    k_u32_t inode;
+    k_u32_t page_index;
+    k_u32_t valid;
+    k_u8_t *buf;
     k_u64_t offset;
     int rc;
 
     if (p == NULL || p->ops == NULL || p->ops->writepage == NULL) {
         return KERR_INVAL;
     }
-
-    if (p->valid == 0u) {
+    if ((p->flags & PC_DIRTY) == 0u || p->valid == 0u) {
+        return 0;
+    }
+    if ((p->flags & PC_BUSY) != 0u) {
         return 0;
     }
 
-    offset = (k_u64_t)p->page_index * PC_PAGE_SIZE;
-    rc = p->ops->writepage(p->fs, p->inode, offset, p->data, p->valid);
-    if (rc < 0) {
-        return rc;
-    }
-    if ((k_u32_t)rc != p->valid) {
-        return KERR_IO;
+    buf = (k_u8_t *)kmm_alloc(PC_PAGE_SIZE, KMM_PRIORITY_KERNEL);
+    if (buf == NULL) {
+        return KERR_NOMEM;
     }
 
+    fs = p->fs;
+    ops = p->ops;
+    fs_key = p->fs_key;
+    inode = p->inode;
+    page_index = p->page_index;
+    valid = p->valid;
+    memcpy(buf, p->data, valid);
+
+    p->flags |= PC_BUSY;
+    p->flags &= (k_u16_t)~PC_DIRTY;
+
+    k_mutex_unlock(&g_lock);
+
+    offset = (k_u64_t)page_index * PC_PAGE_SIZE;
+    rc = ops->writepage(fs, inode, offset, buf, valid);
+    if (rc >= 0 && (k_u32_t)rc != valid) {
+        rc = KERR_IO;
+    }
+
+    kmm_free(buf);
+
+    if (k_mutex_lock(&g_lock) != 0) {
+        return KERR_NOMEM;
+    }
+
+    p = bucket_find(fs_key, inode, page_index, NULL);
+    if (p == NULL) {
+        return rc;
+    }
+
+    p->flags &= (k_u16_t)~PC_BUSY;
+    if ((p->flags & PC_DEAD) != 0u) {
+        p->flags &= (k_u16_t)~PC_DIRTY;
+        page_detach(p);
+        page_free(p);
+        return (rc < 0) ? rc : 0;
+    }
+    if (rc < 0) {
+        p->flags |= PC_DIRTY;
+        return rc;
+    }
     return 0;
 }
 
@@ -247,7 +307,12 @@ static struct pagecache_page *page_alloc(void)
     return p;
 }
 
-static int page_writeback_range(struct pagecache_page *start, k_u32_t count)
+/*
+ * Write a contiguous run of dirty pages. g_lock is held on entry and exit;
+ * the I/O is done with g_lock dropped. On I/O error dirty is restored on
+ * the pages that were part of this writeback.
+ */
+static int page_writeback_range_locked(struct pagecache_page *start, k_u32_t count)
 {
     k_u8_t *buf;
     k_size_t total = 0;
@@ -255,61 +320,87 @@ static int page_writeback_range(struct pagecache_page *start, k_u32_t count)
     int rc;
     k_u64_t offset;
     struct pagecache_page *p;
+    void *fs;
+    const struct vfs_operations *ops;
+    void *fs_key;
+    k_u32_t inode;
+    k_u32_t start_index;
 
     if (start == NULL || count == 0u || start->ops == NULL || start->ops->writepage == NULL) {
         return KERR_INVAL;
     }
 
     if (count == 1u) {
-        return page_writeback(start);
+        return page_writeback_locked(start);
     }
 
     buf = (k_u8_t *)kmm_alloc((k_size_t)count * PC_PAGE_SIZE, KMM_PRIORITY_KERNEL);
     if (buf == NULL) {
-        return page_writeback(start);
+        return page_writeback_locked(start);
     }
 
+    fs = start->fs;
+    ops = start->ops;
+    fs_key = start->fs_key;
+    inode = start->inode;
+    start_index = start->page_index;
+
     for (i = 0; i < count; i++) {
-        p = bucket_find(start->fs_key, start->inode, start->page_index + i, NULL);
-        if (p == NULL || (p->flags & PC_DIRTY) == 0u || p->refcount != 0u) {
+        p = bucket_find(fs_key, inode, start_index + i, NULL);
+        if (p == NULL || (p->flags & PC_DIRTY) == 0u || (p->flags & PC_BUSY) != 0u ||
+            p->refcount != 0u || p->valid == 0u) {
             kmm_free(buf);
-            return page_writeback(start);
-        }
-        if (p->valid == 0u) {
-            kmm_free(buf);
-            return page_writeback(start);
+            return page_writeback_locked(start);
         }
         memcpy(buf + total, p->data, p->valid);
         total += p->valid;
+        p->flags |= PC_BUSY;
+        p->flags &= (k_u16_t)~PC_DIRTY;
         if (p->valid < PC_PAGE_SIZE) {
             count = i + 1u;
             break;
         }
     }
 
-    offset = (k_u64_t)start->page_index * PC_PAGE_SIZE;
-    rc = start->ops->writepage(start->fs, start->inode, offset, buf, total);
-    kmm_free(buf);
-    if (rc < 0) {
-        return rc;
+    k_mutex_unlock(&g_lock);
+
+    offset = (k_u64_t)start_index * PC_PAGE_SIZE;
+    rc = ops->writepage(fs, inode, offset, buf, total);
+    if (rc >= 0 && (k_size_t)rc != total) {
+        rc = KERR_IO;
     }
-    if ((k_size_t)rc != total) {
-        return KERR_IO;
+
+    kmm_free(buf);
+
+    if (k_mutex_lock(&g_lock) != 0) {
+        return KERR_NOMEM;
     }
 
     for (i = 0; i < count; i++) {
-        p = bucket_find(start->fs_key, start->inode, start->page_index + i, NULL);
-        if (p != NULL) {
+        p = bucket_find(fs_key, inode, start_index + i, NULL);
+        if (p == NULL) {
+            continue;
+        }
+        p->flags &= (k_u16_t)~PC_BUSY;
+        if ((p->flags & PC_DEAD) != 0u) {
             p->flags &= (k_u16_t)~PC_DIRTY;
+            page_detach(p);
+            page_free(p);
+            continue;
+        }
+        if (rc < 0) {
+            p->flags |= PC_DIRTY;
         }
     }
-    return 0;
+
+    return (rc < 0) ? rc : 0;
 }
 
 /*
  * Evict one page. Must be called with g_lock held. Returns 0 on success,
  * KERR_NOSPC if no evictable page, or a negative writeback error.
  * On success, *out_victim may be set to a detached page for reuse, or NULL.
+ * The lock is held on return, but writeback may have dropped it internally.
  */
 static int page_evict_one(struct pagecache_page **out_victim)
 {
@@ -319,7 +410,7 @@ static int page_evict_one(struct pagecache_page **out_victim)
 
     /* Prefer a clean, unpinned page. */
     for (p = g_lru_head.lru_prev; p != &g_lru_head; p = p->lru_prev) {
-        if (p->refcount == 0u && (p->flags & PC_DIRTY) == 0u) {
+        if (p->refcount == 0u && (p->flags & PC_DIRTY) == 0u && (p->flags & PC_BUSY) == 0u) {
             page_detach(p);
             g_evictions++;
             *out_victim = p;
@@ -329,16 +420,18 @@ static int page_evict_one(struct pagecache_page **out_victim)
 
     /* Dirty victim: write back a contiguous run, then evict the victim. */
     for (p = g_lru_head.lru_prev; p != &g_lru_head; p = p->lru_prev) {
-        if (p->refcount == 0u && (p->flags & PC_DIRTY) != 0u) {
+        if (p->refcount == 0u && (p->flags & PC_DIRTY) != 0u && (p->flags & PC_BUSY) == 0u) {
+            void *fs_key = p->fs_key;
+            k_u32_t inode = p->inode;
+            k_u32_t page_index = p->page_index;
             k_u32_t count = 1u;
             k_u32_t i;
             int rc;
 
             for (i = 1u; i < 64u; i++) {
-                struct pagecache_page *n =
-                    bucket_find(p->fs_key, p->inode, p->page_index + i, NULL);
+                struct pagecache_page *n = bucket_find(fs_key, inode, page_index + i, NULL);
                 if (n == NULL || n->refcount != 0u || (n->flags & PC_DIRTY) == 0u ||
-                    n->valid == 0u) {
+                    (n->flags & PC_BUSY) != 0u || n->valid == 0u) {
                     break;
                 }
                 count++;
@@ -347,15 +440,25 @@ static int page_evict_one(struct pagecache_page **out_victim)
                 }
             }
 
-            rc = page_writeback_range(p, count);
+            rc = page_writeback_range_locked(p, count);
             if (rc != 0) {
                 return rc;
             }
 
-            page_detach(p);
-            g_evictions++;
-            *out_victim = p;
-            return 0;
+            p = bucket_find(fs_key, inode, page_index, NULL);
+            if (p != NULL && p->refcount == 0u && (p->flags & PC_DIRTY) == 0u &&
+                (p->flags & PC_BUSY) == 0u) {
+                page_detach(p);
+                g_evictions++;
+                *out_victim = p;
+                return 0;
+            }
+
+            /*
+             * The page was re-dirtied, pinned or removed while the lock was
+             * dropped. Tell the caller to retry rather than spinning here.
+             */
+            return KERR_AGAIN;
         }
     }
 
@@ -387,9 +490,19 @@ static struct pagecache_page *page_lookup_or_load(struct vfs_file *file, k_u32_t
     g_misses++;
 
     if (g_pages >= g_capacity) {
-        rc = page_evict_one(&victim);
-        if (rc != 0) {
-            *out_err = rc;
+        for (int tries = 0; tries < 4; tries++) {
+            rc = page_evict_one(&victim);
+            if (rc == KERR_AGAIN) {
+                continue;
+            }
+            if (rc != 0) {
+                *out_err = rc;
+                return NULL;
+            }
+            break;
+        }
+        if (victim == NULL && g_pages >= g_capacity) {
+            *out_err = KERR_NOSPC;
             return NULL;
         }
     }
@@ -397,10 +510,19 @@ static struct pagecache_page *page_lookup_or_load(struct vfs_file *file, k_u32_t
     if (victim == NULL) {
         victim = page_alloc();
         if (victim == NULL) {
-            /* Try eviction as last resort. */
-            rc = page_evict_one(&victim);
-            if (rc != 0 || victim == NULL) {
-                *out_err = (rc != 0) ? rc : KERR_NOMEM;
+            for (int tries = 0; tries < 4; tries++) {
+                rc = page_evict_one(&victim);
+                if (rc == KERR_AGAIN) {
+                    continue;
+                }
+                if (rc != 0 || victim == NULL) {
+                    *out_err = (rc != 0) ? rc : KERR_NOMEM;
+                    return NULL;
+                }
+                break;
+            }
+            if (victim == NULL) {
+                *out_err = KERR_NOMEM;
                 return NULL;
             }
         }
@@ -586,19 +708,41 @@ k_ssize_t pagecache_write(struct vfs_file *file, const void *buf, k_size_t size)
 
                 g_misses++;
                 if (g_pages >= g_capacity) {
-                    rc = page_evict_one(&victim);
-                    if (rc != 0) {
+                    for (int tries = 0; tries < 4 && victim == NULL; tries++) {
+                        rc = page_evict_one(&victim);
+                        if (rc == KERR_AGAIN) {
+                            victim = NULL;
+                            continue;
+                        }
+                        if (rc != 0) {
+                            k_mutex_unlock(&g_lock);
+                            return (done > 0) ? (k_ssize_t)done : rc;
+                        }
+                        break;
+                    }
+                    if (victim == NULL && g_pages >= g_capacity) {
                         k_mutex_unlock(&g_lock);
-                        return (done > 0) ? (k_ssize_t)done : rc;
+                        return (done > 0) ? (k_ssize_t)done : KERR_NOSPC;
                     }
                 }
                 if (victim == NULL) {
                     victim = page_alloc();
                     if (victim == NULL) {
-                        rc = page_evict_one(&victim);
-                        if (rc != 0 || victim == NULL) {
+                        for (int tries = 0; tries < 4 && victim == NULL; tries++) {
+                            rc = page_evict_one(&victim);
+                            if (rc == KERR_AGAIN) {
+                                victim = NULL;
+                                continue;
+                            }
+                            if (rc != 0 || victim == NULL) {
+                                k_mutex_unlock(&g_lock);
+                                return (done > 0) ? (k_ssize_t)done : ((rc != 0) ? rc : KERR_NOMEM);
+                            }
+                            break;
+                        }
+                        if (victim == NULL) {
                             k_mutex_unlock(&g_lock);
-                            return (done > 0) ? (k_ssize_t)done : ((rc != 0) ? rc : KERR_NOMEM);
+                            return (done > 0) ? (k_ssize_t)done : KERR_NOMEM;
                         }
                     }
                 }
@@ -651,6 +795,7 @@ int pagecache_sync_file(struct vfs_file *file)
     void *fs_key;
     struct pagecache_page *p;
     int rc = 0;
+    bool again;
 
     if (file == NULL) {
         return KERR_INVAL;
@@ -667,19 +812,33 @@ int pagecache_sync_file(struct vfs_file *file)
 
     fs_key = pagecache_fs_key(file);
 
-    for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
-        if (p->fs_key == fs_key && p->inode == file->inode && (p->flags & PC_DIRTY) != 0u) {
-            int wrc = page_writeback(p);
-            if (wrc != 0) {
-                rc = wrc;
+    do {
+        again = false;
+        for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+            if (p->fs_key == fs_key && p->inode == file->inode && (p->flags & PC_DIRTY) != 0u &&
+                (p->flags & PC_BUSY) == 0u) {
+                int wrc = page_writeback_locked(p);
+                if (wrc != 0) {
+                    rc = wrc;
+                    goto out;
+                }
+                again = true;
                 break;
             }
-            p->flags &= (k_u16_t)~PC_DIRTY;
         }
-    }
+    } while (again);
 
+out:
     if (rc == 0 && file->ops != NULL && file->ops->sync != NULL) {
-        rc = file->ops->sync(file->fs, file->inode);
+        void *fs = file->fs;
+        k_u32_t inode = file->inode;
+        const struct vfs_operations *ops = file->ops;
+
+        k_mutex_unlock(&g_lock);
+        rc = ops->sync(fs, inode);
+        if (k_mutex_lock(&g_lock) != 0) {
+            return rc;
+        }
     }
 
     k_mutex_unlock(&g_lock);
@@ -690,6 +849,7 @@ int pagecache_sync_all(void)
 {
     struct pagecache_page *p;
     int rc = 0;
+    bool again;
 
     if (k_mutex_lock(&g_lock) != 0) {
         return KERR_NOMEM;
@@ -700,19 +860,118 @@ int pagecache_sync_all(void)
         return 0;
     }
 
-    for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
-        if ((p->flags & PC_DIRTY) != 0u) {
-            int wrc = page_writeback(p);
-            if (wrc != 0) {
-                rc = wrc;
-            } else {
-                p->flags &= (k_u16_t)~PC_DIRTY;
+    do {
+        again = false;
+        for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+            if ((p->flags & PC_DIRTY) != 0u && (p->flags & PC_BUSY) == 0u) {
+                int wrc = page_writeback_locked(p);
+                if (wrc != 0) {
+                    rc = wrc;
+                } else {
+                    again = true;
+                    break;
+                }
+            }
+        }
+    } while (again);
+
+    k_mutex_unlock(&g_lock);
+    return rc;
+}
+
+void pagecache_tick(void)
+{
+    struct pagecache_page *p;
+    k_u64_t now;
+    k_u32_t dirty;
+    int rc = 0;
+    void *synced_fs[8];
+    const struct vfs_operations *synced_ops[8];
+    void *synced_ctx[8];
+    k_u32_t synced = 0;
+    bool again;
+
+    if (k_mutex_lock(&g_lock) != 0) {
+        return;
+    }
+
+    if (!g_ready) {
+        k_mutex_unlock(&g_lock);
+        return;
+    }
+
+    dirty = count_dirty_locked();
+    now = k_sched_uptime_ms();
+    if (dirty == 0u) {
+        g_last_writeback_ms = now;
+        k_mutex_unlock(&g_lock);
+        return;
+    }
+
+    if (dirty < PC_WRITEBACK_DIRTY_MAX && now - g_last_writeback_ms < PC_WRITEBACK_MS) {
+        k_mutex_unlock(&g_lock);
+        return;
+    }
+
+    do {
+        again = false;
+        for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+            if ((p->flags & PC_DIRTY) != 0u && (p->flags & PC_BUSY) == 0u) {
+                void *fs_key = p->fs_key;
+                const struct vfs_operations *ops = p->ops;
+                void *fs = p->fs;
+                int wrc = page_writeback_locked(p);
+                if (wrc != 0) {
+                    rc = wrc;
+                } else {
+                    k_u32_t i;
+                    bool seen = false;
+
+                    for (i = 0; i < synced; i++) {
+                        if (synced_fs[i] == fs_key) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen && synced < 8u) {
+                        synced_fs[synced] = fs_key;
+                        synced_ops[synced] = ops;
+                        synced_ctx[synced] = fs;
+                        synced++;
+                    }
+                    again = true;
+                    break;
+                }
+            }
+        }
+    } while (again);
+
+    {
+        k_u32_t i;
+        for (i = 0; i < synced; i++) {
+            if (synced_ops[i] != NULL && synced_ops[i]->sync != NULL) {
+                const struct vfs_operations *ops = synced_ops[i];
+                void *fs = synced_ctx[i];
+                int src;
+
+                k_mutex_unlock(&g_lock);
+                src = ops->sync(fs, 0);
+                if (k_mutex_lock(&g_lock) != 0) {
+                    return;
+                }
+                if (src != 0 && rc == 0) {
+                    rc = src;
+                }
             }
         }
     }
 
+    g_last_writeback_ms = k_sched_uptime_ms();
     k_mutex_unlock(&g_lock);
-    return rc;
+
+    if (rc != 0) {
+        kwarn("pagecache: writeback failed (%d)", rc);
+    }
 }
 
 void pagecache_invalidate(void *fs_key, k_u32_t inode)
@@ -733,8 +992,13 @@ void pagecache_invalidate(void *fs_key, k_u32_t inode)
     while (p != &g_lru_head) {
         next = p->lru_next;
         if (p->fs_key == fs_key && p->inode == inode) {
-            page_detach(p);
-            page_free(p);
+            if ((p->flags & PC_BUSY) != 0u) {
+                p->flags |= PC_DEAD;
+                p->flags &= (k_u16_t)~PC_DIRTY;
+            } else {
+                page_detach(p);
+                page_free(p);
+            }
         }
         p = next;
     }
@@ -760,8 +1024,13 @@ void pagecache_invalidate_fs(void *fs_key)
     while (p != &g_lru_head) {
         next = p->lru_next;
         if (p->fs_key == fs_key) {
-            page_detach(p);
-            page_free(p);
+            if ((p->flags & PC_BUSY) != 0u) {
+                p->flags |= PC_DEAD;
+                p->flags &= (k_u16_t)~PC_DIRTY;
+            } else {
+                page_detach(p);
+                page_free(p);
+            }
         }
         p = next;
     }
@@ -794,13 +1063,23 @@ void pagecache_truncate(void *fs_key, k_u32_t inode, k_u64_t new_size)
         if (p->fs_key == fs_key && p->inode == inode) {
             if (p->page_index > last_page || (p->page_index == last_page && last_off == 0u &&
                                               new_size <= (k_u64_t)p->page_index * PC_PAGE_SIZE)) {
-                page_detach(p);
-                page_free(p);
+                if ((p->flags & PC_BUSY) != 0u) {
+                    p->flags |= PC_DEAD;
+                    p->flags &= (k_u16_t)~PC_DIRTY;
+                } else {
+                    page_detach(p);
+                    page_free(p);
+                }
             } else if (p->page_index == last_page) {
                 if (last_off < p->valid) {
-                    memset(p->data + last_off, 0, p->valid - last_off);
-                    p->valid = last_off;
-                    p->flags |= PC_DIRTY;
+                    if ((p->flags & PC_BUSY) != 0u) {
+                        p->flags |= PC_DEAD;
+                        p->flags &= (k_u16_t)~PC_DIRTY;
+                    } else {
+                        memset(p->data + last_off, 0, p->valid - last_off);
+                        p->valid = last_off;
+                        p->flags |= PC_DIRTY;
+                    }
                 }
             }
         }
@@ -862,7 +1141,8 @@ void pagecache_get_stats(struct pagecache_stats *out)
 void pagecache_drop_all(void)
 {
     struct pagecache_page *p;
-    struct pagecache_page *next;
+    bool again;
+    k_u32_t spins = 0;
 
     if (k_mutex_lock(&g_lock) != 0) {
         return;
@@ -873,12 +1153,52 @@ void pagecache_drop_all(void)
         return;
     }
 
+    for (;;) {
+        again = false;
+        for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+            if ((p->flags & PC_DIRTY) != 0u && (p->flags & PC_BUSY) == 0u) {
+                void *fs_key = p->fs_key;
+                k_u32_t inode = p->inode;
+                k_u32_t page_index = p->page_index;
+                int wrc = page_writeback_locked(p);
+                if (wrc != 0) {
+                    struct pagecache_page *q = bucket_find(fs_key, inode, page_index, NULL);
+                    if (q != NULL) {
+                        q->flags &= (k_u16_t)~PC_DIRTY;
+                    }
+                }
+                again = true;
+                break;
+            }
+        }
+        if (again) {
+            continue;
+        }
+
+        again = false;
+        for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+            if ((p->flags & PC_BUSY) != 0u) {
+                p->flags |= PC_DEAD;
+                p->flags &= (k_u16_t)~PC_DIRTY;
+                again = true;
+            }
+        }
+        if (!again) {
+            break;
+        }
+        if (spins++ > 1000u) {
+            break;
+        }
+        k_mutex_unlock(&g_lock);
+        k_sched_sleep_ms(1);
+        if (k_mutex_lock(&g_lock) != 0) {
+            return;
+        }
+    }
+
     p = g_lru_head.lru_next;
     while (p != &g_lru_head) {
-        next = p->lru_next;
-        if ((p->flags & PC_DIRTY) != 0u) {
-            (void)page_writeback(p);
-        }
+        struct pagecache_page *next = p->lru_next;
         page_detach(p);
         page_free(p);
         p = next;
@@ -890,15 +1210,56 @@ void pagecache_drop_all(void)
 static void pagecache_reset_locked(void)
 {
     struct pagecache_page *p;
-    struct pagecache_page *next;
+    bool again;
+    k_u32_t spins = 0;
 
     if (g_ready) {
+        for (;;) {
+            again = false;
+            for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+                if ((p->flags & PC_DIRTY) != 0u && (p->flags & PC_BUSY) == 0u) {
+                    void *fs_key = p->fs_key;
+                    k_u32_t inode = p->inode;
+                    k_u32_t page_index = p->page_index;
+                    int wrc = page_writeback_locked(p);
+                    if (wrc != 0) {
+                        struct pagecache_page *q = bucket_find(fs_key, inode, page_index, NULL);
+                        if (q != NULL) {
+                            q->flags &= (k_u16_t)~PC_DIRTY;
+                        }
+                    }
+                    again = true;
+                    break;
+                }
+            }
+            if (again) {
+                continue;
+            }
+
+            again = false;
+            for (p = g_lru_head.lru_next; p != &g_lru_head; p = p->lru_next) {
+                if ((p->flags & PC_BUSY) != 0u) {
+                    p->flags |= PC_DEAD;
+                    p->flags &= (k_u16_t)~PC_DIRTY;
+                    again = true;
+                }
+            }
+            if (!again) {
+                break;
+            }
+            if (spins++ > 1000u) {
+                break;
+            }
+            k_mutex_unlock(&g_lock);
+            k_sched_sleep_ms(1);
+            if (k_mutex_lock(&g_lock) != 0) {
+                return;
+            }
+        }
+
         p = g_lru_head.lru_next;
         while (p != &g_lru_head) {
-            next = p->lru_next;
-            if ((p->flags & PC_DIRTY) != 0u) {
-                (void)page_writeback(p);
-            }
+            struct pagecache_page *next = p->lru_next;
             page_detach(p);
             page_free(p);
             p = next;
