@@ -16,6 +16,19 @@
 #include "kernel/task.h"
 #include "port_host.h"
 
+/*
+ * A run that never ends is a failed run, but the race detector instruments
+ * every access of a two-core kernel and needs roughly four times the plain
+ * suite on a loaded host. The guard stays; only its budget grows for the
+ * instrumented build (the same number is the TIMEOUT of the test in
+ * tests/CMakeLists.txt).
+ */
+#ifdef MICROOS_TSAN
+#define TEST_LIMIT_S 300u
+#else
+#define TEST_LIMIT_S 120u
+#endif
+
 static atomic_bool g_done;
 static int g_result;
 
@@ -163,7 +176,7 @@ int main(void)
      * instead of leaving the CI to wait forever.
      */
     {
-        const useconds_t limit = 120u * 1000u * 1000u;
+        const useconds_t limit = (useconds_t)TEST_LIMIT_S * 1000u * 1000u;
         useconds_t waited = 0;
 
         while (!atomic_load_explicit(&g_done, memory_order_acquire) && waited < limit) {
@@ -172,7 +185,7 @@ int main(void)
         }
 
         if (!g_done) {
-            printf("\nthe tests did not end in %u second(s), stopping\n", 120u);
+            printf("\nthe tests did not end in %u second(s), stopping\n", (unsigned)TEST_LIMIT_S);
             g_result = 2;
         }
     }

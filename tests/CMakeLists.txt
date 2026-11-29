@@ -865,7 +865,14 @@ target_compile_definitions(microos_tests PRIVATE
     # stops the process of the host, and anything else is a hang that has
     # to be reported, not waited for.
     add_test(NAME unit COMMAND microos_tests)
-    set_tests_properties(unit PROPERTIES TIMEOUT 120)
+    # The instrumented two-core suite is about four times slower than the
+    # plain one; keep the same budget as the guard in tests/src/main.c so a
+    # slow runner is not reported as a hang before the suite can finish.
+    if(MICRO_OS_SANITIZE_THREAD)
+        set_tests_properties(unit PROPERTIES TIMEOUT 300)
+    else()
+        set_tests_properties(unit PROPERTIES TIMEOUT 120)
+    endif()
 
     # The kernel of two cores (ADR 0012): the host port takes the number of
     # cores of the run from the environment, exactly as it does for the
