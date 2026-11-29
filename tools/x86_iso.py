@@ -169,11 +169,14 @@ def stage_tree(stage: str, loader: str, kernel: str, root: str, bootloader: str,
 
 
 def build_grub(stage: str, out: str, label: str, verbose: bool) -> int:
+    # No `--` here: GRUB forwards the arguments after it to xorriso in its
+    # native command mode, where a source directory is read as a command and
+    # the image is not written. Without the separator the same arguments are
+    # mkisofs options and sources on both old and new GRUB.
     command = [
         "grub-mkrescue",
         "--output",
         out,
-        "--",
         "-volid",
         label,
         stage,
