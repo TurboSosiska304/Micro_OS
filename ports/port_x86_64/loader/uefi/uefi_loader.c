@@ -1113,18 +1113,34 @@ EFIAPI efi_status efi_main(efi_handle image, struct efi_system_table *system_tab
         goto fail;
     }
 
-    if (!read_file(root, u"\\microos64.bin", IDENTITY_LIMIT, &kernel_file, &kernel_bytes)) {
+    /*
+     * An installed system keeps its boot files in \EFI\MICROOS\ on the ESP
+     * it shares with other systems (L5 of the install plan). A live medium
+     * keeps them at the root of its own ESP. Look in the installed place
+     * first so that an ESP which carries both - unlikely, but possible on a
+     * test image - boots the installed copy; fall back to the root for the
+     * live ISO and USB stick that exist today.
+     */
+    if (!read_file(root, u"\\EFI\\MICROOS\\microos64.bin", IDENTITY_LIMIT, &kernel_file,
+                   &kernel_bytes) &&
+        !read_file(root, u"\\microos64.bin", IDENTITY_LIMIT, &kernel_file, &kernel_bytes)) {
         console_line("uefi: the volume has no microos64.bin");
         goto fail;
     }
 
     say_file("kernel", kernel_bytes);
 
-    if (read_file(root, u"\\disk.img", IDENTITY_LIMIT, &g_loader.disk_phys, &g_loader.disk_bytes)) {
+    if (read_file(root, u"\\EFI\\MICROOS\\disk.img", IDENTITY_LIMIT, &g_loader.disk_phys,
+                  &g_loader.disk_bytes) ||
+        read_file(root, u"\\disk.img", IDENTITY_LIMIT, &g_loader.disk_phys, &g_loader.disk_bytes)) {
         say_file("disk", g_loader.disk_bytes);
     } else {
-        /* A machine without a volume still boots: the kernel mounts the RAM
-         * disk of the port and says that it has no /bin. */
+        /*
+         * A machine without a volume still boots: the kernel mounts the RAM
+         * disk of the port and says that it has no /bin. An installed disk
+         * boots this way on purpose - the root is the writable partition on
+         * the disk, not the read-only image of the live medium.
+         */
         g_loader.disk_phys = 0;
         g_loader.disk_bytes = 0;
         console_line("uefi: the volume has no disk.img, the machine boots without one");
