@@ -64,26 +64,24 @@ jobs:
       # the host cc to turn the signing key into the public half of the
       # image, and the x86-64 port needs cmake and ninja. Install them
       # before either build.
-      # xorriso and limine write the CD of a BIOS and of a firmware, clang and
-      # lld-link build the loader of a firmware, and sfdisk's table of the
-      # stick comes with util-linux. They are asked for **here** and not in
-      # the step of the medium, so that nothing installs a package after the
-      # environment of ESP-IDF is prepared: an apt-get that replaces python3
-      # under it breaks the build of the firmware (the module
-      # idf_component_manager disappears), which is what the release of 1.7.0
-      # found on its own tag - and of 1.8.0-rc2, where the tools were asked
-      # for by name and `limine` is not in the sources of this image: an
-      # install that cannot find one of its packages fails the step and every
-      # thing after it. The four packages of the medium are asked for one by
-      # one and a missing one is a sentence, not a failure: the medium of the
-      # release is then built by the person and uploaded (docs/debts.md, K18).
+      # grub-mkrescue with xorriso writes the CD of a BIOS and of a firmware,
+      # clang and lld-link build the loader of a firmware, xz packs the stick
+      # for the wire, and sfdisk's table of the stick comes with util-linux.
+      # They are asked for **here** and not in the step of the medium, so that
+      # nothing installs a package after the environment of ESP-IDF is
+      # prepared: an apt-get that replaces python3 under it breaks the build
+      # of the firmware (the module idf_component_manager disappears), which
+      # is what the release of 1.7.0 found on its own tag. Limine is not in
+      # the sources of this image (K18), and the ISO tool prefers grub anyway.
       # ci_apt.sh retries the archive: a runner that loses the route to it for
       # a few minutes used to leave apt with no lists and fail the release
       # before a byte was built, which is where both runs of 2.4.2 ended.
+      # These tools are required: a bundle of twelve assets is not a release,
+      # and a person should not have to add the other four by hand.
       - name: the host tools of both machines
         run: |
           tools/ci_apt.sh cmake ninja-build build-essential e2fsprogs dosfstools \
-              --optional xorriso limine clang lld
+              xz-utils xorriso grub-common grub-pc-bin grub-efi-amd64-bin clang lld
 
       # The steps of Actions run through docker exec and miss the
       # entrypoint of the image, the one that sources export.sh — the
@@ -117,16 +115,20 @@ jobs:
           IDF_PATH: ""
         run: make x86-all
 
-      # The bootable medium of the x86-64 machine: xorriso writes the image,
-      # limine is the boot loader of its two records and of the boot sector of
-      # the stick, and OVMF is the firmware of the two boots of a UEFI. All
-      # three are a package of the distribution; a container that cannot
-      # install them makes a bundle without the image, and the step says so
-      # instead of failing the release.
+      # The bootable medium of the x86-64 machine: grub writes the two
+      # records of the CD, clang and lld-link the loader of a stick, and xz
+      # packs the stick for the download. Both targets run the top level
+      # `make build`, so IDF_PATH must be cleared here as in the steps above:
+      # a host configure with the container's IDF_PATH asks ESP-IDF for its
+      # components and dies with "idf_component_manager" missing. That was
+      # why the ISO and the stick were uploaded by hand in 2.4.0 - and why
+      # the automatic page of 2.4.2 carried only twelve assets.
       - name: the bootable medium of the x86-64 machine
+        env:
+          IDF_PATH: ""
         shell: bash
         run: |
-          make x86-iso || echo "the image is not in this bundle: xorriso or limine is missing"
+          make x86-iso || echo "the image is not in this bundle: grub or xorriso is missing"
           make uefi-stick || echo "the stick is not in this bundle: clang or lld-link is missing"
           ls -l build-x86-iso/microos.iso build-uefi/stick.img 2>/dev/null || true
 
@@ -134,6 +136,8 @@ jobs:
       # of the firmware is not promised to the container - but a release log
       # that says which of the boots were performed is worth the two minutes.
       - name: the boots of the medium, when the tools are there
+        env:
+          IDF_PATH: ""
         shell: bash
         run: |
           make x86-iso-smoke || echo "the BIOS boot of the CD was not checked"
