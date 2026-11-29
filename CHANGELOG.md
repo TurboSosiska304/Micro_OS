@@ -10,6 +10,17 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [2.6.0-rc1] - 2026-11-30
+
+The candidate of the disk release. `ata_sync()` takes the lock of the channel and
+waits with interrupts on, so a FLUSH can no longer land in a busy DMA transfer
+and mask IRQ 14; the lock-dropping write-back rescans to a full clean pass, so a
+page written during the flush is not lost. `x86-cut-smoke` is 105 of 105. Eleven
+data races in the kernel are closed - the watchdog reads its tables under the
+scheduler lock, the mutex registry and the watchdog flags are atomic, and a task
+slot has one owner - and `make test-tsan` reports nothing. Still open: the page
+cache, the NVRAM entry, WiFi `ALIVE`; all three have a written diagnosis.
+
 ## [2.5.2] - 2026-11-29
 
 The frame goes through the device: the verification buffer comes from the
