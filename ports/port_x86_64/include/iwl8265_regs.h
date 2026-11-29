@@ -122,10 +122,25 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 #define IWL8265_PRPH_ADDR_MASK 0x000FFFFFu
 #define IWL8265_PRPH_DWORD (3u << 24) /* three bytes - 1, a four-byte access */
 
+/*
+ * APMG (power management) peripheral registers. Facts from iwl-prph.h
+ * (Linux v6.12, GPL-2.0 OR BSD-3-Clause); names and offsets only.
+ */
 #define IWL8265_APMG_BASE (IWL8265_PRPH_BASE + 0x3000u)
+#define IWL8265_APMG_CLK_CTRL_REG (IWL8265_APMG_BASE + 0x0000u)
 #define IWL8265_APMG_CLK_EN_REG (IWL8265_APMG_BASE + 0x0004u)
+#define IWL8265_APMG_CLK_DIS_REG (IWL8265_APMG_BASE + 0x0008u)
 #define IWL8265_APMG_PS_CTRL_REG (IWL8265_APMG_BASE + 0x000Cu)
 #define IWL8265_APMG_PCIDEV_STT_REG (IWL8265_APMG_BASE + 0x0010u)
+
+/* Clock request bits written to APMG_CLK_EN_REG / APMG_CLK_CTRL_REG. */
+#define IWL8265_APMG_CLK_VAL_DMA_CLK_RQT 0x00000200u
+#define IWL8265_APMG_CLK_VAL_BSM_CLK_RQT 0x00000800u
+
+/* Power source selection in APMG_PS_CTRL_REG. */
+#define IWL8265_APMG_PS_CTRL_MSK_PWR_SRC 0x03000000u
+#define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN 0x00000000u
+#define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX 0x02000000u
 
 /* --- HBUS: the door to the PRPH and the SRAM of the device ----------------- */
 

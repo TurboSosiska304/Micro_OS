@@ -66,13 +66,16 @@ enum wifi_8265_phase {
 /* The result of one bounded bring-up; the reason is empty on success. */
 struct wifi_8265_bringup {
     k_u32_t steps;
+    k_u32_t apmg_ps;
+    k_u32_t apmg_clk_ctrl;
+    k_u32_t apmg_clk_en;
     k_u32_t hw_rev;
     k_u32_t hw_if_config;
     k_u32_t eeprom;
     k_u32_t eeprom_gp;
     k_u32_t otp_gp;
     k_u32_t gp_cntrl;
-    char reason[96];
+    char reason[128];
 };
 
 /* A short name for each step of the bring-up, for the shell. */
@@ -119,7 +122,7 @@ struct wifi_8265_state {
     k_u32_t bringup;
     enum wifi_8265_phase phase;
     int error;
-    char reason[96];
+    char reason[128];
 };
 
 /* The state of the card: never NULL, and DOWN on a machine without one. */

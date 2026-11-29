@@ -120,7 +120,7 @@ static void test_power_timeout(void)
     io = (struct iwl8265_wait_io){power_read, power_write, power_ticks, &fake};
 
     KT_CHECK_INT_EQ(wifi_8265_power_sequence(&io, &hw_config, &gp), KERR_IO);
-    KT_CHECK_INT_EQ(fake.ticks, 21u);
+    KT_CHECK_INT_EQ(fake.ticks, 56u);
     KT_CHECK_INT_EQ(fake.write_count, 7u);
 }
 

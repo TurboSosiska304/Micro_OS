@@ -58,6 +58,18 @@
 #define V_PRPH_RFH_Q0_FRBDCB_WIDX_TRG 0x1C80u
 #define V_PRPH_RFH_Q0_FRBDCB_RIDX 0xA080C0u
 
+#define V_HBUS_TARG_PRPH_WADDR 0x444u
+#define V_HBUS_TARG_PRPH_RADDR 0x448u
+#define V_HBUS_TARG_PRPH_WDAT 0x44Cu
+#define V_HBUS_TARG_PRPH_RDAT 0x450u
+
+#define V_APMG_PS_CTRL_REG 0x300Cu
+#define V_APMG_CLK_CTRL_REG 0x3000u
+#define V_APMG_CLK_EN_REG 0x3004u
+#define V_APMG_CLK_DMA_RQT 0x00000200u
+#define V_APMG_PS_MSK_PWR_SRC 0x03000000u
+#define V_APMG_PS_VAL_PWR_SRC_VMAIN 0x00000000u
+
 #define V_SRAM_SIZE (256u * 1024u)
 #define V_CSR_WORDS 0x800u
 
@@ -69,6 +81,11 @@ struct virtual_8265 {
     k_u32_t prph_fh_load;
     k_u32_t prph_ridx;
     k_u32_t prph_widx;
+    k_u32_t prph_waddr;
+    k_u32_t prph_raddr;
+    k_u32_t apmg_ps;
+    k_u32_t apmg_clk_ctrl;
+    k_u32_t apmg_clk_en;
     k_u8_t sram[V_SRAM_SIZE];
     k_u32_t sram_loaded;
     k_u32_t dma_chunks;
@@ -78,6 +95,8 @@ struct virtual_8265 {
     /* A card that never grants MAC access: CLOCK_READY stays low and every
      * NVM word keeps the 0x555555d5 pattern of an unread window. */
     bool mac_access_denied;
+    /* When true, CLOCK_READY is granted only after APMG power/clock config. */
+    bool require_apmg;
     k_u64_t now_ms;
     /* RX ring pointers the loader programmed. */
     k_u64_t rbd_phys;
@@ -147,10 +166,17 @@ static void v_answer_garbage(struct virtual_8265 *v)
     v->csr[V_CSR_OTP_GP_REG / 4u] = 0x555555d5u;
 }
 
+static bool v_apmg_ready(struct virtual_8265 *v);
+static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off);
+static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value);
+
 static k_u32_t v_csr_read(struct virtual_8265 *v, k_u32_t off)
 {
     if (off >= V_CSR_WORDS * 4u || (off & 3u) != 0u) {
         return 0u;
+    }
+    if (off == V_HBUS_TARG_PRPH_RDAT) {
+        return v_prph_read(v, v->prph_raddr & 0x000FFFFFu);
     }
     return v->csr[off / 4u];
 }
@@ -212,6 +238,14 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
 
     v->csr[off / 4u] = value;
 
+    if (off == V_HBUS_TARG_PRPH_WADDR || off == V_HBUS_TARG_PRPH_RADDR) {
+        v->prph_waddr = value & 0x000FFFFFu;
+        v->prph_raddr = value & 0x000FFFFFu;
+    }
+    if (off == V_HBUS_TARG_PRPH_WDAT) {
+        v_prph_write(v, v->prph_waddr & 0x000FFFFFu, value);
+    }
+
     if (off == 0x044u) {
         /* CTXT_INFO_BA high half: image and context are in place. */
         if (v->sram_loaded > 0u) {
@@ -225,13 +259,13 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         if ((value & V_RESET_SW_RESET) != 0u) {
             v->csr[V_CSR_GP_CNTRL / 4u] &= ~V_CSR_GP_CLOCK_READY;
         } else if ((v->csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u &&
-                   !v->mac_access_denied) {
+                   !v->mac_access_denied && v_apmg_ready(v)) {
             v->csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_CLOCK_READY;
         }
     }
 
     if (off == V_CSR_GP_CNTRL) {
-        if ((value & V_CSR_GP_MAC_ACCESS_REQ) != 0u && !v->mac_access_denied) {
+        if ((value & V_CSR_GP_MAC_ACCESS_REQ) != 0u && !v->mac_access_denied && v_apmg_ready(v)) {
             v->csr[off / 4u] |= V_CSR_GP_CLOCK_READY;
         } else {
             v->csr[off / 4u] &= ~V_CSR_GP_CLOCK_READY;
@@ -269,11 +303,27 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
     }
 }
 
+static bool v_apmg_ready(struct virtual_8265 *v)
+{
+    if (!v->require_apmg) {
+        return true;
+    }
+    if ((v->apmg_ps & V_APMG_PS_MSK_PWR_SRC) != V_APMG_PS_VAL_PWR_SRC_VMAIN) {
+        return false;
+    }
+    return (v->apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u ||
+           (v->apmg_clk_ctrl & V_APMG_CLK_DMA_RQT) != 0u;
+}
+
 static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off)
 {
     switch (off) {
-    case V_PRPH_RELEASE_CPU_RESET:
-        return v->prph_release;
+    case V_PRPH_RELEASE_CPU_RESET: /* same address as APMG_PS_CTRL_REG (0x300C) */
+        return v->apmg_ps;
+    case V_APMG_CLK_CTRL_REG:
+        return v->apmg_clk_ctrl;
+    case V_APMG_CLK_EN_REG:
+        return v->apmg_clk_en;
     case V_PRPH_FH_UCODE_LOAD_STATUS:
         return v->prph_fh_load;
     case V_PRPH_RFH_Q0_FRBDCB_RIDX:
@@ -288,8 +338,15 @@ static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off)
 static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
 {
     switch (off) {
-    case V_PRPH_RELEASE_CPU_RESET:
+    case V_PRPH_RELEASE_CPU_RESET: /* same address as APMG_PS_CTRL_REG (0x300C) */
+        v->apmg_ps = value;
         v->prph_release = value;
+        break;
+    case V_APMG_CLK_CTRL_REG:
+        v->apmg_clk_ctrl = value;
+        break;
+    case V_APMG_CLK_EN_REG:
+        v->apmg_clk_en = value;
         break;
     case V_PRPH_FH_UCODE_LOAD_STATUS:
         v->prph_fh_load = value;
@@ -476,7 +533,7 @@ static const char *sm_name(enum iwl8265_sm_state state)
 
 struct iwl8265_sm {
     enum iwl8265_sm_state state;
-    char reason[96];
+    char reason[128];
     k_u32_t transitions;
 };
 
@@ -676,7 +733,9 @@ static void test_virtual_mac_access_denied(void)
     memset(&sm, 0, sizeof(sm));
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "MAC access was not granted (CLOCK_READY timeout)");
+    KT_CHECK_STR_EQ(brought.reason,
+                    "MAC access was not granted (CLOCK_READY timeout after APMG config; "
+                    "the card may be disabled by the firmware/ME or powered off)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
     KT_CHECK_INT_EQ(brought.eeprom, 0u);
@@ -684,7 +743,8 @@ static void test_virtual_mac_access_denied(void)
     fw_size = make_runtime_fw(g_fw_buf, 36u);
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
-    KT_CHECK_STR_EQ(sm.reason, "MAC access was not granted (CLOCK_READY timeout)");
+    KT_CHECK_STR_EQ(sm.reason, "MAC access was not granted (CLOCK_READY timeout after APMG config; "
+                               "the card may be disabled by the firmware/ME or powered off)");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
     KT_CHECK_INT_EQ(v.sram_loaded, 0u);
@@ -738,6 +798,41 @@ static void test_virtual_bringup_ok(void)
     KT_CHECK((brought.gp_cntrl & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
 }
 
+static void test_virtual_apmg_clock_ok(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: APMG configured and clock comes - bring-up succeeds");
+
+    v_reset(&v);
+    v.require_apmg = true;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) != 0u);
+    KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
+    KT_CHECK((brought.apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u);
+}
+
+static void test_virtual_apmg_clock_never_comes(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: clock never comes after APMG config - fail with reason");
+
+    v_reset(&v);
+    v.require_apmg = true;
+    v.mac_access_denied = true;
+    v_answer_garbage(&v);
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
+    KT_CHECK(strstr(brought.reason, "CLOCK_READY timeout") != NULL);
+    KT_CHECK(strstr(brought.reason, "firmware/ME or powered off") != NULL);
+}
+
 static void test_state_machine_names(void)
 {
     ktest_begin("wifi: state machine names and transitions match stage 2 contract");
@@ -760,5 +855,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_mac_access_denied();
     test_virtual_eeprom_garbage_after_access();
     test_virtual_bringup_ok();
+    test_virtual_apmg_clock_ok();
+    test_virtual_apmg_clock_never_comes();
     test_state_machine_names();
 }
