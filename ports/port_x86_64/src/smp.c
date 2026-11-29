@@ -160,6 +160,10 @@ static k_u64_t g_ap_stack_top[KERNEL_CPUS_MAX];
 /* The cores the firmware listed that never reached C. */
 static k_u32_t g_failures;
 
+/* The bring-up runs once. A second call would send INIT/SIPI to cores that are
+ * already in the scheduler and corrupt the machine (seen on a real reboot). */
+static bool g_smp_init_done;
+
 /* The lock of the lines of the `smp` command. The console of this port is one
  * resource guarded per core, not per machine (k_port_write turns the
  * interrupts of the caller off), so two cores that print at once put the
@@ -300,10 +304,18 @@ static bool ap_signature_ok(void)
  */
 void port_x86_64_ap_trampoline_install(void)
 {
+    static bool installed;
+
     const k_u8_t *image = port_x86_64_ap_trampoline_image;
     k_size_t bytes = (k_size_t)(port_x86_64_ap_trampoline_image_end - image);
     char line[AP_LOG_LINE_MAX];
     int n;
+
+    if (installed) {
+        return;
+    }
+
+    installed = true;
 
     /* The blob also carries the zeroed parameter block on the next page. */
     if (bytes == 0u || bytes > 8192u) {
@@ -490,6 +502,13 @@ void port_x86_64_smp_init(void)
     k_u32_t count;
     k_u32_t cpu;
     k_u32_t started = 1;
+
+    if (g_smp_init_done) {
+        kwarn("x86-64: smp init called again, ignored");
+        return;
+    }
+
+    g_smp_init_done = true;
 
     available = port_x86_64_cpu_available();
     count = (available < KERNEL_CPUS_MAX) ? available : KERNEL_CPUS_MAX;
