@@ -528,6 +528,18 @@ static struct pagecache_page *page_lookup_or_load(struct vfs_file *file, k_u32_t
         }
     }
 
+    /*
+     * Eviction may have dropped g_lock; another task may have loaded this
+     * page meanwhile. Re-check before doing I/O and before inserting.
+     */
+    p = page_get_locked(fs_key, file->inode, page_index);
+    if (p != NULL) {
+        g_hits++;
+        lru_move_front(p);
+        page_free(victim);
+        return p;
+    }
+
     memset(victim->data, 0, PC_PAGE_SIZE);
     victim->fs_key = fs_key;
     victim->fs = file->fs;
@@ -552,6 +564,14 @@ static struct pagecache_page *page_lookup_or_load(struct vfs_file *file, k_u32_t
         page_free(victim);
         *out_err = KERR_NOTSUP;
         return NULL;
+    }
+
+    p = page_get_locked(fs_key, file->inode, page_index);
+    if (p != NULL) {
+        g_hits++;
+        lru_move_front(p);
+        page_free(victim);
+        return p;
     }
 
     victim->flags = PC_VALID;
@@ -746,20 +766,27 @@ k_ssize_t pagecache_write(struct vfs_file *file, const void *buf, k_size_t size)
                         }
                     }
                 }
-                memset(victim->data, 0, PC_PAGE_SIZE);
-                victim->fs_key = pagecache_fs_key(file);
-                victim->fs = file->fs;
-                victim->ops = file->ops;
-                victim->inode = file->inode;
-                victim->page_index = page_index;
-                victim->valid = 0;
-                victim->flags = PC_VALID;
-                victim->refcount = 0;
-                victim->hash_next = NULL;
-                bucket_insert(victim);
-                lru_push_front(victim);
-                g_pages++;
-                p = victim;
+                p = page_get_locked(pagecache_fs_key(file), file->inode, page_index);
+                if (p != NULL) {
+                    g_hits++;
+                    lru_move_front(p);
+                    page_free(victim);
+                } else {
+                    memset(victim->data, 0, PC_PAGE_SIZE);
+                    victim->fs_key = pagecache_fs_key(file);
+                    victim->fs = file->fs;
+                    victim->ops = file->ops;
+                    victim->inode = file->inode;
+                    victim->page_index = page_index;
+                    victim->valid = 0;
+                    victim->flags = PC_VALID;
+                    victim->refcount = 0;
+                    victim->hash_next = NULL;
+                    bucket_insert(victim);
+                    lru_push_front(victim);
+                    g_pages++;
+                    p = victim;
+                }
             }
         } else {
             g_hits++;
