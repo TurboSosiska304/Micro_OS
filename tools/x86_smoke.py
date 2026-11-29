@@ -107,6 +107,9 @@ COMMANDS = [
     "exec /bin/hello",
     "chmod 0755 /bin/hello",
     "chown 0 /bin/hello",
+    # A name of PATH that is not one of the ten prefers-program builtins runs
+    # as a program without exec: the shell asks PATH for it.
+    "hello",
     "exec /bin/hello",
     "exec /bin/hello one two",
     # The test of the streams: ungetc, fread and a relative seek.
@@ -2219,7 +2222,7 @@ def check(output: str) -> list:
     )
     expect(
         "a program of /bin outside the ten runs by name without exec",
-        "PROGRAM: hello from /bin" in answer("hello", 1),
+        "PROGRAM: hello from /bin" in answer("hello"),
     )
     expect(
         "the program of the shell writes to the console",
