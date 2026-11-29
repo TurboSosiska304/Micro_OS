@@ -62,6 +62,7 @@ void test_ui_windows(void);
 void test_ui_palette(void);
 void test_ui_term(void);
 void test_ui_wm(void);
+void test_wm_coalesce(void);
 void test_fb_ops(void);
 void test_input_debounce(void);
 void test_input_hid(void);

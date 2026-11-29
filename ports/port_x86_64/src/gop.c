@@ -611,15 +611,37 @@ const struct port_x86_64_screen *port_x86_64_gop_screen(void)
 
     /*
      * The shadow: the picture in the format of the renderer, when the frame is
-     * not in it. The block is the heap's and lives as long as the machine
-     * does; a machine whose heap has no 4 MiB keeps the text mode of the VGA,
-     * which is a screen and not a crash.
+     * not in it. A 32 bpp GOP gets a 32 bpp shadow (XRGB8888) so the console,
+     * the WM and /dev/fb0 speak the same pixel format as the firmware and the
+     * Intel plane: a 16 bpp shadow on a 32 bpp screen forces a per-pixel
+     * conversion on every present and blocks the device present path. The
+     * block is the heap's and lives as long as the machine does; a machine
+     * whose heap has no room for a 32 bpp shadow falls back to 16 bpp.
      */
     s_shadow = NULL;
     s_shadow_pixels = s_width;
+    s_shadow_format = FB_FORMAT_RGB565;
 
     if (!s_direct) {
-        s_shadow = k_port_alloc((k_size_t)s_width * (k_size_t)s_height * sizeof(k_u16_t), false);
+        k_u8_t want_format = FB_FORMAT_RGB565;
+        k_u8_t want_bpp = 16u;
+
+        if (mode.bpp == 32u) {
+            want_format = FB_FORMAT_XRGB8888;
+            want_bpp = 32u;
+        }
+
+        s_shadow = k_port_alloc(
+            (k_size_t)s_width * (k_size_t)s_height * (k_size_t)fb_pixel_bytes(want_format), false);
+
+        if (s_shadow == NULL && want_format != FB_FORMAT_RGB565) {
+            kwarn("screen: no memory for a %u-bpp shadow, falling back to 16 bpp",
+                  (unsigned)want_bpp);
+            want_format = FB_FORMAT_RGB565;
+            want_bpp = 16u;
+            s_shadow =
+                k_port_alloc((k_size_t)s_width * (k_size_t)s_height * sizeof(k_u16_t), false);
+        }
 
         if (s_shadow == NULL) {
             kerror("screen: no memory for the shadow of a picture of %ux%u", (unsigned)s_width,
@@ -627,9 +649,10 @@ const struct port_x86_64_screen *port_x86_64_gop_screen(void)
             return NULL;
         }
 
+        s_shadow_format = want_format;
         base = s_shadow;
-        mode.pitch = (k_u32_t)s_width * 2u;
-        mode.bpp = 16u;
+        mode.pitch = (k_u32_t)s_width * (k_u32_t)fb_pixel_bytes(want_format);
+        mode.bpp = want_bpp;
     } else {
         base = (void *)(uintptr_t)s_frame;
     }

@@ -775,3 +775,51 @@ are research only in this lane: no PLL or DDI register is written.
 
 The QEMU row stays as a baseline: there is no Intel card in QEMU, so no
 device-present speedup is claimed for it.
+
+## WM present coalescing and GOP 32 bpp (2.5.x)
+
+A live test on a ThinkPad X1C6 (Intel UHD 620, 1920x1080, GOP 32 bpp XRGB8888)
+gave exact `wm --trace` numbers:
+
+| Metric | Before | After (expected on same machine) |
+|---|---:|---|
+| `draw` | 17-68 us | 17-68 us (composition unchanged) |
+| `present` average | ~7.3 ms (2,159,873,970 ns / 295 calls) | device path: sub-ms flip/copy; GOP software path: lower than 7.3 ms because the shadow is 32 bpp |
+| `present` worst | 111,126,472 ns (111 ms) | same worst-case bound for software path; device path removes the 2 MiB conversion |
+| present cadence | one present per input event | at most one present per 16 ms, or earlier after 4 ms of quiet input |
+
+The before numbers came from 295 `wm --trace` frames where every mouse event
+woke the compositor and each event produced a `k_blit_present` software copy
+(`rc=1`): the GOP shadow was 16 bpp while the firmware framebuffer was 32 bpp
+XRGB8888, so the Intel present backend refused the format mismatch and the
+kernel fell back to converting and copying 2 MiB.
+
+Two changes address it:
+
+* **Frame coalescing** (`ports/port_x86_64/programs/wm.c`): damage is collected
+  and `flush_pending()` presents no more often than `WM_FRAME_MS` (16 ms). If
+  input goes quiet for `WM_FRAME_QUIET_MS` (4 ms), the frame is flushed early so
+  a single click does not wait for the full budget. A burst of mouse events
+  therefore produces one present instead of one present per event.
+* **32 bpp GOP shadow** (`ports/port_x86_64/src/gop.c`): when the GOP firmware
+  framebuffer is 32 bpp, the shadow is allocated as XRGB8888 from init (with a
+  fallback to 16 bpp only if the 32 bpp allocation fails). `port_x86_64_gop_reformat`
+  still converts 16->32 and 32->16 for the Intel plane-linear path.
+
+Why the reformat did not happen on the GOP path before: `port_x86_64_gop_screen()`
+always created a 16 bpp RGB565 shadow, and `port_x86_64_gop_reformat()` was only
+invoked by the Intel display-enable/probe code. On a plain GOP machine, or before
+Intel display enable made the present backend ready, nothing changed the shadow
+format, so `/dev/fb0` reported 16 bpp and `k_blit_present` returned `rc=1` (kernel
+copy).
+
+What to check on metal:
+
+```text
+gpu display enable --yes
+```
+
+Expected: `present verified (device path, rc=0)`, not `k_blit_present returned
+kernel copy (rc=1)`. Then run `wm --trace` during a window drag and confirm that
+`present` is no longer called once per mouse event and that the average/worst
+present times drop compared to the 7.3 ms / 111 ms baseline.
