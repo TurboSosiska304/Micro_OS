@@ -35,7 +35,7 @@
 
 #define INSTALL_GIB (1024ULL * 1024ULL * 1024ULL)
 #define INSTALL_MIB (1024ULL * 1024ULL)
-#define INSTALL_POINT "/mnt/target"
+#define INSTALL_POINT "/tmp/install"
 #define INSTALL_LABEL "MICROOS_ROOT"
 #define INSTALL_VOLUME_NAME "installvol"
 #define INSTALL_MFS_RECORDS 256u
