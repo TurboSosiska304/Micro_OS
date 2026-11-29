@@ -267,19 +267,28 @@ static k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t 
 }
 
 /*
- * One APMG write and its readback. A door whose write never lands answers
- * with zeroes or garbage; retry a few times so a settling door is not
- * mistaken for a dead one, then report both words on the console.
+ * One APMG write and its readback. Linux v6.12 iwl_trans_pcie_{read,write}_prph
+ * (pcie/trans.c) write (addr & 0x000FFFFF) | (3 << 24) to HBUS_TARG_PRPH_WADDR
+ * then WDAT, or to RADDR then read RDAT; there is no PRPH_WADDR busy wait in
+ * that path. A door whose write never lands answers with zeroes or garbage, so
+ * the readback is the proof that the write reached the peripheral.
  */
 static bool wifi_8265_apmg_write_readback(const struct iwl8265_wait_io *io, k_u32_t reg,
-                                          k_u32_t value, const char *name, k_u32_t *readback)
+                                          k_u32_t value, const char *name, k_u32_t *readback,
+                                          struct wifi_8265_bringup *out)
 {
+    k_u32_t waddr = (reg & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG;
+    k_u32_t before = wifi_8265_prph_read_io(io, reg);
     k_u32_t back = 0u;
     k_u32_t attempt;
 
     for (attempt = 0u; attempt < WIFI_8265_PRPH_READBACK_TRIES; attempt++) {
         wifi_8265_prph_write_io(io, reg, value);
         back = wifi_8265_prph_read_io(io, reg);
+        klog(K_LOG_LEVEL_INFO,
+             "wifi: bring-up %s PRPH WADDR 0x%08x (flag 0x%08x) WDAT 0x%08x readback 0x%08x%s",
+             name, (unsigned)waddr, (unsigned)IWL8265_PRPH_32_FLAG, (unsigned)value, (unsigned)back,
+             back == value ? "" : " MISMATCH");
         if (back == value) {
             break;
         }
@@ -288,14 +297,52 @@ static bool wifi_8265_apmg_write_readback(const struct iwl8265_wait_io *io, k_u3
         }
     }
 
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up %s readback 0x%08x (wrote 0x%08x)", name, (unsigned)back,
-         (unsigned)value);
-
     if (readback != NULL) {
         *readback = back;
     }
 
-    return back == value;
+    if (back != value) {
+        const char *detail = "readback mismatch";
+
+        if (back == 0xFFFFFFFFu) {
+            detail = "door busy/stuck (readback all-ones)";
+        } else if (back == 0xFFFFFFFEu) {
+            detail = "32-bit flag not set (door rejected)";
+        } else if (back == before && before != value) {
+            detail = "data not written (readback unchanged)";
+        } else if (back == 0u && value != 0u) {
+            detail = "readback zero (write not taken)";
+        }
+        kerror("wifi: PRPH door: %s WADDR 0x%08x WDAT 0x%08x readback 0x%08x - %s", name,
+               (unsigned)waddr, (unsigned)value, (unsigned)back, detail);
+        /* reason kept short and stable; the raw values are in the log above */
+        if (out != NULL) {
+            char msg[128];
+            k_size_t i = 0u;
+            const char *pfx = "the PRPH door did not take the write (";
+
+            while (*pfx != '\0' && i + 1u < sizeof(msg)) {
+                msg[i++] = *pfx++;
+            }
+            while (*name != '\0' && i + 1u < sizeof(msg)) {
+                msg[i++] = *name++;
+            }
+            if (i + 1u < sizeof(msg)) {
+                msg[i++] = ' ';
+            }
+            while (*detail != '\0' && i + 1u < sizeof(msg)) {
+                msg[i++] = *detail++;
+            }
+            if (i + 1u < sizeof(msg)) {
+                msg[i++] = ')';
+            }
+            msg[i] = '\0';
+            wifi_8265_bringup_reason(out, msg);
+        }
+        return false;
+    }
+
+    return true;
 }
 
 /* iwl_trans_pcie_release_nic_access: clear the wake bit, on the failure paths
@@ -343,23 +390,21 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
 
     ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
     ps = (ps & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN;
-    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_PS_CTRL_REG, ps, "APMG_PS", &ps)) {
-        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (APMG_PS)");
+    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_PS_CTRL_REG, ps, "APMG_PS", &ps, out)) {
         return KERR_IO;
     }
 
     clk_ctrl = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_CTRL_REG);
     clk_ctrl |= IWL8265_APMG_CLK_VAL_DMA_CLK_RQT;
     if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_CLK_CTRL_REG, clk_ctrl, "CLK_CTRL",
-                                       &clk_ctrl)) {
-        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (CLK_CTRL)");
+                                       &clk_ctrl, out)) {
         return KERR_IO;
     }
 
     clk_en = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_EN_REG);
     clk_en |= IWL8265_APMG_CLK_VAL_DMA_CLK_RQT;
-    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_CLK_EN_REG, clk_en, "CLK_EN", &clk_en)) {
-        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (CLK_EN)");
+    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_CLK_EN_REG, clk_en, "CLK_EN", &clk_en,
+                                       out)) {
         return KERR_IO;
     }
 

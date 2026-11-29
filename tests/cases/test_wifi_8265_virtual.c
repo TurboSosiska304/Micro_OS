@@ -100,6 +100,9 @@ struct virtual_8265 {
     /* Drop this many APMG PRPH writes: the door answers but the word never
      * lands, so the readback must fail before MAC_ACCESS_REQ. */
     k_u32_t apmg_writes_dropped;
+    /* PRPH door fault injection for diagnostics. */
+    bool prph_busy_stuck;
+    bool prph_flag_missing;
     k_u64_t now_ms;
     /* RX ring pointers the loader programmed. */
     k_u64_t rbd_phys;
@@ -320,6 +323,10 @@ static bool v_apmg_ready(struct virtual_8265 *v)
 
 static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off)
 {
+    if (v->prph_busy_stuck &&
+        (off == V_APMG_PS_CTRL_REG || off == V_APMG_CLK_CTRL_REG || off == V_APMG_CLK_EN_REG)) {
+        return 0xFFFFFFFFu;
+    }
     switch (off) {
     case V_PRPH_RELEASE_CPU_RESET: /* same address as APMG_PS_CTRL_REG (0x300C) */
         return v->apmg_ps;
@@ -349,6 +356,22 @@ static bool v_apmg_drop_write(struct virtual_8265 *v)
 
 static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
 {
+    if (v->prph_busy_stuck &&
+        (off == V_APMG_PS_CTRL_REG || off == V_APMG_CLK_CTRL_REG || off == V_APMG_CLK_EN_REG)) {
+        return;
+    }
+    if (v->prph_flag_missing &&
+        (off == V_APMG_PS_CTRL_REG || off == V_APMG_CLK_CTRL_REG || off == V_APMG_CLK_EN_REG)) {
+        /* Door rejects the write: driver sees a distinct sentinel readback. */
+        if (off == V_APMG_PS_CTRL_REG) {
+            v->apmg_ps = 0xFFFFFFFEu;
+        } else if (off == V_APMG_CLK_CTRL_REG) {
+            v->apmg_clk_ctrl = 0xFFFFFFFEu;
+        } else {
+            v->apmg_clk_en = 0xFFFFFFFEu;
+        }
+        return;
+    }
     switch (off) {
     case V_PRPH_RELEASE_CPU_RESET: /* same address as APMG_PS_CTRL_REG (0x300C) */
         if (v_apmg_drop_write(v)) {
@@ -894,6 +917,56 @@ static void test_virtual_apmg_write_retry(void)
     KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
 }
 
+static void test_virtual_apmg_data_not_written(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: PRPH addr written but data not written is reported distinctly");
+
+    v_reset(&v);
+    /* Pre-fill a non-zero value so the readback is 'unchanged', not 'zero'. */
+    v.apmg_ps = 0x00000001u;
+    v.apmg_writes_dropped = 0xFFFFFFFFu;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK(strstr(brought.reason, "PRPH door did not take the write") != NULL);
+    KT_CHECK(strstr(brought.reason, "data not written") != NULL);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
+}
+
+static void test_virtual_apmg_busy_stuck(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: PRPH door busy/stuck is reported distinctly");
+
+    v_reset(&v);
+    v.prph_busy_stuck = true;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK(strstr(brought.reason, "PRPH door did not take the write") != NULL);
+    KT_CHECK(strstr(brought.reason, "door busy/stuck") != NULL);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
+}
+
+static void test_virtual_apmg_flag_missing(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: PRPH 32-bit flag missing is reported distinctly");
+
+    v_reset(&v);
+    v.prph_flag_missing = true;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK(strstr(brought.reason, "PRPH door did not take the write") != NULL);
+    KT_CHECK(strstr(brought.reason, "32-bit flag not set") != NULL);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
+}
+
 static void test_state_machine_names(void)
 {
     ktest_begin("wifi: state machine names and transitions match stage 2 contract");
@@ -920,5 +993,8 @@ void test_wifi_8265_virtual(void)
     test_virtual_apmg_clock_never_comes();
     test_virtual_apmg_write_dropped();
     test_virtual_apmg_write_retry();
+    test_virtual_apmg_data_not_written();
+    test_virtual_apmg_busy_stuck();
+    test_virtual_apmg_flag_missing();
     test_state_machine_names();
 }
