@@ -135,13 +135,15 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_find_identity(const volatile k_u64_t *
                                                         k_size_t excluded_count,
                                                         struct gpu_intel_gtt_run *out);
 
-/* Borrow one run and restore it byte-for-byte; both verify the PTE readback. */
+/* Borrow or install one run and restore it byte-for-byte. `saved` holds one
+ * original PTE per slot in the run; the caller must provide `run->count`
+ * entries. The write is verified by readback and restored on failure. */
 enum gpu_intel_ggtt_result gpu_intel_ggtt_borrow(volatile k_u64_t *entries, k_size_t entry_count,
                                                  const struct gpu_intel_gtt_run *run,
                                                  k_u64_t physical, k_u64_t *saved);
 enum gpu_intel_ggtt_result gpu_intel_ggtt_restore(volatile k_u64_t *entries, k_size_t entry_count,
                                                   const struct gpu_intel_gtt_run *run,
-                                                  k_u64_t saved);
+                                                  const k_u64_t *saved);
 
 /* Install one physical page per PTE. User RAM is not required to be
  * contiguous; every page is validated and the whole run is restored if any

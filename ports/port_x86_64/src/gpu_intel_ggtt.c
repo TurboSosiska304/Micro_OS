@@ -374,6 +374,27 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_find_free(const volatile k_u64_t *entr
         at = end;
     }
 
+    /* A fully identity-mapped or otherwise heterogeneous GGTT has no large run
+     * of identical PTEs. Any contiguous window outside the live surfaces is
+     * still borrowable: we save every original PTE and restore it byte-for-byte. */
+    {
+        k_size_t candidate;
+
+        for (candidate = 1u; candidate + (k_size_t)needed < entry_count; candidate++) {
+            if (gpu_intel_range_overlaps((k_u32_t)candidate, needed, excluded, excluded_count) ||
+                gpu_intel_range_overlaps((k_u32_t)(candidate - 1u), 1u, excluded,
+                                          excluded_count) ||
+                gpu_intel_range_overlaps((k_u32_t)(candidate + needed), 1u, excluded,
+                                          excluded_count)) {
+                continue;
+            }
+            out->start = (k_u32_t)candidate;
+            out->count = needed;
+            out->original = entries[candidate];
+            return GPU_INTEL_GGTT_OK;
+        }
+    }
+
     return GPU_INTEL_GGTT_NO_FREE;
 }
 
@@ -422,8 +443,7 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_borrow(volatile k_u64_t *entries, k_si
     if (entries == NULL || run == NULL || saved == NULL || run->count == 0u ||
         (physical & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u || physical == 0u ||
         (physical & ~GPU_INTEL_GTT_ADDRESS_MASK) != 0u ||
-        (k_u64_t)run->start + (k_u64_t)run->count > (k_u64_t)entry_count ||
-        !gpu_intel_gtt_original_ok(run->original)) {
+        (k_u64_t)run->start + (k_u64_t)run->count > (k_u64_t)entry_count) {
         return GPU_INTEL_GGTT_INVALID;
     }
 
@@ -431,23 +451,20 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_borrow(volatile k_u64_t *entries, k_si
     if ((target & ~GPU_INTEL_GTT_ADDRESS_MASK) != 0u) {
         return GPU_INTEL_GGTT_INVALID;
     }
-    for (i = 0u; i < run->count; i++) {
-        if (entries[run->start + i] != run->original) {
-            return GPU_INTEL_GGTT_INVALID;
-        }
-    }
 
-    *saved = run->original;
+    for (i = 0u; i < run->count; i++) {
+        saved[i] = entries[run->start + i];
+    }
     for (i = 0u; i < run->count; i++) {
         entries[run->start + i] =
-            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
+            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GGTT_PRESENT;
     }
     for (i = 0u; i < run->count; i++) {
         k_u64_t expected =
-            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
+            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GGTT_PRESENT;
 
         if (entries[run->start + i] != expected) {
-            (void)gpu_intel_ggtt_restore(entries, entry_count, run, *saved);
+            (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
             return GPU_INTEL_GGTT_INVALID;
         }
     }
@@ -461,30 +478,30 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_install(volatile k_u64_t *entries, k_s
     k_u32_t i;
 
     if (entries == NULL || run == NULL || physical == NULL || saved == NULL || run->count == 0u ||
-        (k_u64_t)run->start + (k_u64_t)run->count > (k_u64_t)entry_count ||
-        !gpu_intel_gtt_original_ok(run->original)) {
+        (k_u64_t)run->start + (k_u64_t)run->count > (k_u64_t)entry_count) {
         return GPU_INTEL_GGTT_INVALID;
     }
 
     for (i = 0u; i < run->count; i++) {
         k_u64_t page = physical[i];
 
-        if (entries[run->start + i] != run->original || page == 0u ||
-            (page & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u ||
+        if (page == 0u || (page & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u ||
             (page & ~GPU_INTEL_GTT_ADDRESS_MASK) != 0u) {
             return GPU_INTEL_GGTT_INVALID;
         }
     }
 
-    *saved = run->original;
     for (i = 0u; i < run->count; i++) {
-        entries[run->start + i] = physical[i] | GPU_INTEL_GTT_PRESENT;
+        saved[i] = entries[run->start + i];
     }
     for (i = 0u; i < run->count; i++) {
-        k_u64_t expected = physical[i] | GPU_INTEL_GTT_PRESENT;
+        entries[run->start + i] = physical[i] | GPU_INTEL_GGTT_PRESENT;
+    }
+    for (i = 0u; i < run->count; i++) {
+        k_u64_t expected = physical[i] | GPU_INTEL_GGTT_PRESENT;
 
         if (entries[run->start + i] != expected) {
-            (void)gpu_intel_ggtt_restore(entries, entry_count, run, *saved);
+            (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
             return GPU_INTEL_GGTT_INVALID;
         }
     }
@@ -494,18 +511,18 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_install(volatile k_u64_t *entries, k_s
 
 enum gpu_intel_ggtt_result gpu_intel_ggtt_restore(volatile k_u64_t *entries, k_size_t entry_count,
                                                   const struct gpu_intel_gtt_run *run,
-                                                  k_u64_t saved)
+                                                  const k_u64_t *saved)
 {
     k_u32_t i;
     bool ok = true;
 
-    if (entries == NULL || run == NULL || run->count == 0u ||
+    if (entries == NULL || run == NULL || saved == NULL || run->count == 0u ||
         (k_u64_t)run->start + (k_u64_t)run->count > (k_u64_t)entry_count) {
         return GPU_INTEL_GGTT_INVALID;
     }
     for (i = 0u; i < run->count; i++) {
-        entries[run->start + i] = saved;
-        if (entries[run->start + i] != saved) {
+        entries[run->start + i] = saved[i];
+        if (entries[run->start + i] != saved[i]) {
             ok = false;
         }
     }
