@@ -65,3 +65,15 @@ awaited; two active lanes and the rest queued; diagnostics behind a flag;
 a gate that says "answered nothing" must bring a dump; one source of truth per
 fact; a lane commits and pushes after every step. These are not advice: they are
 the price already paid for 2.3 and 2.4.
+
+## Status (feature/bootdisk)
+
+* **L5:** implemented. `install` copies `\EFI\MICROOS\BOOTX64.EFI` and
+  `microos64.bin` into the existing ESP, never touches `\EFI\BOOT\BOOTX64.EFI`
+  or foreign vendor directories, and requires `--nvram=yes|no` with `--confirm`.
+* **L6:** implemented. UEFI loader prefers `\EFI\MICROOS\` boot files and does
+  not load a live ESP-root `disk.img` module for installed boots; disk root
+  selection prefers `MICROOS_ROOT`/non-ESP volumes.
+* **L7:** `tools/x86_install_boot_smoke.py` added; gate run pending/followed by
+  the smoke report.
+* **L8:** owner checklist remains an owner action; not executed by this lane.
