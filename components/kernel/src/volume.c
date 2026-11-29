@@ -364,7 +364,10 @@ int k_volume_identify(const struct k_blockdev *dev, struct k_volume_id *out)
     }
 
     out->format = format;
-    out->kind = strcmp(format, "mfs") == 0 ? K_VOLUME_OURS : K_VOLUME_FOREIGN;
+    out->kind = (strcmp(format, "mfs") == 0 || strcmp(format, "ext2") == 0 ||
+                 strcmp(format, "ext4") == 0)
+                    ? K_VOLUME_OURS
+                    : K_VOLUME_FOREIGN;
 
     return 0;
 }
