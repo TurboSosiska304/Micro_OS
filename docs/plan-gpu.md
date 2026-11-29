@@ -1,0 +1,84 @@
+# The GPU track: 3D by 3.0
+
+* The owner's instruction of 30 November 2026: the GPU work goes **in parallel**
+  with 2.6, 2.7 and 2.8, so that 3.0 can keep the promise of 3D.
+* 3.0 already carries the lane `S1 GPU after software 3D` in
+  [`plan-3.0.md`](plan-3.0.md): the software reference comes first, and a device
+  has to match it. This file is that track in full.
+
+## The one criterion of the track
+
+The track is done when this sentence is true and proven by a gate:
+
+> a program draws a textured, depth-tested scene of at least a thousand
+> triangles at 640x400, the host port and the x86-64 machine of QEMU produce the
+> **same** frame for the same scene, and the frame of QEMU is produced at no
+> less than 15 frames per second.
+
+"Same" means a golden image in `tests/corpus/` and a test that compares the
+frame byte for byte; "15 frames per second" is measured by the gate and printed,
+not estimated.
+
+## Why software, and why now
+
+The machine of this system is `x86-64` in QEMU and the host process; neither
+has a 3D engine the kernel may talk to. `docs/roadmap.md` (K11) says what the
+screen of x86-64 is: a linear framebuffer of RGB565 through Bochs VBE, not a
+GPU, and a driver of a real card is not promised. So the 3D of 3.0 is a
+**software rasterizer** that any port can run, and a device - `virtio-gpu` in
+QEMU, a card on a real machine - is an accelerator that must produce the same
+picture, never a separate path with its own bugs.
+
+The track starts in 2.6 and not in 3.0 because the rasterizer needs three
+things the releases of 2.6-2.8 are building anyway: a frame that can be
+presented without tearing, a userland that can run a program that is a file
+(2.7), and a gate that measures frames instead of guessing.
+
+## Lanes
+
+A lane is done when its gate is green with numbers. A GPU lane never blocks a
+release lane: it lands when it is ready, and the release goes on without it.
+
+| Lane | When | Work | Gate |
+|---|---|---|---|
+| **G1 The frame** | 2.6 | Double buffering in `kernel/fb_ops.h`: a program draws into the back buffer and the port presents it; a fence the program can wait on. The software path stays the reference. | `make x86-fb-smoke`: a full 1280x800 frame presented N times, every present complete, no torn line; the host copy of the frame identical to the device frame. |
+| **G2 The math** | 2.6 | A fixed-point island: `vec3`, `vec4`, `mat4`, the clip of a homogeneous point, no `libm`, no floating point in the kernel. | Host test against `tests/corpus/vectors.txt`: every product, inverse and clip against the fixed numbers of the corpus. |
+| **G3 The rasterizer** | 2.7 | `lib3d` for a user program: triangle setup, edge functions, a z-buffer, flat and Gouraud shading, back-face culling. | Golden images on the host: a cube, a sphere of 960 triangles, a plane; the frame of a fixed scene equals the corpus image. |
+| **G4 The texture** | 2.7 | Textures with point sampling and wrap modes, the near plane cut, perspective-correct interpolation along a scanline. | Golden images of a textured cube at three camera angles; the perspective error of a long quad under one pixel column. |
+| **G5 The program** | 2.8 | `/bin/demo3d`: a scene in a window of `components/ui`, animated by a clock, keys from `/dev/input0`. The program is a file, installed by `pkg`, not a built-in. | `make x86-3d-smoke`: the program runs by name, draws K frames, prints the frames per second, and the frame equals the golden one. |
+| **G6 The reference** | 2.9 | The software rasterizer is the reference of the device: `virtio-gpu` 2D copy and fill through `kernel/fb_ops.h`, and the picture compared with the software one. | A scene drawn twice - software and device - compared byte for byte; a device that disagrees is a failure, not a slower path. |
+
+The order is the dependency: G3 without G1 tears, G4 without G2 has no depth,
+G5 without a program that is a file (2.7 P1/P3) is a built-in, and G6 without
+G3 has nothing to compare against.
+
+## Where the pieces live
+
+* `kernel/fb_ops.h` - the contract of a frame. It grows a present and a fence;
+  it does not grow a triangle. The kernel knows nothing about a rasterizer.
+* `components/gfx3d/` (new, userland) - the rasterizer: fixed-point math, the
+  clip, triangle setup, the z-buffer, the textures. It is a library a program
+  links, and it has no port-specific code.
+* `tests/corpus/gfx3d/` - the scenes and the golden frames. A scene is a small
+  text file (vertices, indices, camera, texture), so a person can add one
+  without a tool.
+* `ports/port_x86_64` and `ports/port_host` - the frame: the framebuffer of the
+  port, the present, the clock the animation reads. The host port presents into
+  a file; that is how a golden image is made on a machine without a screen.
+
+## What is not in this track
+
+* no driver of a real card, no shaders, no OpenGL and no GLES compatibility:
+  a program of this system calls `lib3d`, and the promise is the picture;
+* no 3D on the board: the ESP32 is a compatibility port (ADR 0018), and a
+  software rasterizer of this size does not fit its memory;
+* no GPU in the kernel: the contract passes a frame, and the device behind it
+  is a port, not a piece of the kernel.
+
+## The risk, named
+
+The frame rate of QEMU's TCG is the honest risk of the promise: a scene that is
+smooth on the host may be slow in the emulator. The gate measures frames per
+second and fails below 15; when it fails, the answer is a cheaper rasterizer
+(scanline spans, no per-pixel divide), not a smaller scene and not a quieter
+number.

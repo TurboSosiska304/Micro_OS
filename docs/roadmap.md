@@ -601,7 +601,9 @@ on a VFS without `rename` (see [debts.md](debts.md)).
 * [ ] Later: a 2D engine of the device through the contract of `kernel/fb_ops.h`
       (virtio-gpu 2D in QEMU, the blitter of a real card); a mouse is there and a
       compositor is not; the UEFI GOP of the firmware is the screen of the UEFI
-      boot (ADR 0037)
+      boot (ADR 0037). The track that turns this into the promised 3D of 3.0 -
+      software rasterizer first, the device after it - is
+      [`plan-gpu.md`](plan-gpu.md)
 
 The desktop of 1.7 is not a step of this list of the screen: it is a program
 of the userland. `ports/port_x86_64/src/ps2.c` reads the second port of the
