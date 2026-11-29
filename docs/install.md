@@ -97,25 +97,29 @@ uefi: the disk is 16384 KB
 uefi: the boot services are gone, the kernel takes the machine
 ```
 
-Then the kernel. Six lines of them are the promise of the medium, and they are
-the ones to read when something does not work:
+Then the kernel. The lines to read when something does not work:
 
 ```text
 x86-64: the boot is uefi, the image at 0x600000
 xhci: port 1: a device at speed 4 (super), PORTSC 00021203 -> 00001203
 usb0: usb0p2: a volume of this system (mfs), read-only
-root: the root is mfs on usb0p2
-usb0: the writes of usb0p2 are open: the volume is named in /etc/volumes
-root: usb0p2 is mounted read-write, the volume is named in /etc/volumes
+root: the live image is the read-only root; a writable volume, if one is found, is mounted for persistence
+persist: usb0p2 is mounted at /persist, read-write: /etc, /home and /var/log persist across reboots
 ```
 
-The first says the firmware path worked; the `usb0:` lines say the port found
-the stick and read its table; `root: the root is mfs on usb0p2` says the
-**second partition of your stick is the disk of the machine**; and the last
-says the writes are open, which is why a file you write survives. A machine
-that prints `root: the root is mfs on boot0p1` and `read-only` instead has
-booted the copy of the disk that travels in the ESP: it works and it forgets
-everything at the power (see "When something does not work").
+The first line says the firmware path worked; the `usb0:` lines say the port
+found the stick and read its table. On a **live stick** the root is the
+read-only image of the boot - that is the norm, the same as a live USB in
+Linux - and a separate writable volume of this system is mounted for
+persistence. Settings, `/home` and the log survive a reboot because they live
+on the persistence volume.
+
+A machine that prints
+`root: the live root is read-only; no writable persistence volume was found`
+has no writable volume it may use: it works, but it forgets settings and files
+at the power (see "When something does not work"). When the system is
+**installed on a disk**, the installed volume (`MICROOS_ROOT`) becomes the
+writable root instead of the live image (ADR 0041, plan 2.5/2.6).
 
 The boot ends with the shell:
 
@@ -360,11 +364,11 @@ answer.
 | the firmware does not offer the stick | - | UEFI boot menu (`F12`/`F9`/`F11`); the entry with `UEFI:`; Secure Boot off |
 | `Secure Boot` refusal, or the firmware says the application is not signed | - | turn Secure Boot off in the firmware setup; the loader is signed by the project, not by Microsoft |
 | the screen stays black after the firmware logo | on a serial port: `uefi: the picture is ...`; without one, nothing | the firmware gave no picture this port can draw; read the lines over a serial port if the machine has one (115200 8N1) and send the `uefi:` lines of the boot |
-| `root: the root is mfs on boot0p1` and `read-only` | `usb0: ... another system`, or no `usb0:` line at all | the stick's second partition was not taken for the root: the USB controller did not come up, or the image was written wrong. The machine works read-only; rewrite the stick |
-| `write: /x.txt: input/output error` | `root: boot0p1 ... read-only` | the same: the root is the copy in the ESP. A write there is a write of the memory |
+| `root: the live root is read-only; no writable persistence volume was found` | no `persist:` line; `usb0: ... another system`, or no `usb0:` line at all | the stick's persistence volume was not found or not writable (USB controller did not come up, image written wrong, or volume not named in `/etc/volumes`). The machine works but forgets settings and files at power off; rewrite the stick |
+| `write: /x.txt: input/output error` on the live root | `root: the live image is the read-only root` | normal on a live stick: the system image is read-only. Write to `/home` or `/etc` (redirected to persistence) instead of `/` |
 | typing does nothing | `ps2: the keyboard speaks set 2...` or `usb: keyboard ...` or neither | a laptop's keyboard is PS/2 through its embedded controller; an external one must be on a USB port. Neither line = the port did not find a keyboard: send the two `ps2:`/`usb:` lines of the boot |
-| `shutdown` ends with `this machine has no software switch-off` | `acpi: the FADT ...` or `acpi: the firmware has no FADT` | press the power button; the data is on the stick already |
-| a file is gone after the power | `root: the root is mfs on boot0p1` | the machine booted the image of the ESP (see above); the file was written to the memory |
+| `shutdown` ends with `this machine has no software switch-off` | `acpi: the FADT ...` or `acpi: the firmware has no FADT` | press the power button; the data is on the persistence volume already |
+| settings or a file are gone after the power | no `persist:` line, or `root: ... no writable persistence volume was found` | the machine had no writable persistence volume; fix the stick or the USB controller (see first row) |
 | `date` names a year that is not yours | `date` | the CMOS battery of the machine, or a firmware whose century register is odd; `date set YYYY-MM-DD HH:MM:SS` writes the clock |
 | `exec: kilo: not found in /bin:/bin/ports:/usr/bin` | - | the image predates 1.9; a release of 1.9 or later carries `/bin/ports` |
 | `netinfo: there is no network device` | that line | this image has no network stack; the complete machine of `make x86-all` has it (section 6) |

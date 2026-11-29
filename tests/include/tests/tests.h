@@ -48,6 +48,7 @@ void test_mfs_format(void);
 void test_mfs_journal(void);
 void test_mfs_fault(void);
 void test_mfs_persistence(void);
+void test_persist_live(void);
 void test_mfs_repair(void);
 void test_mfs_many(void);
 void test_mfs_chain(void);

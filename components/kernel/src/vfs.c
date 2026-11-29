@@ -1,5 +1,6 @@
 #include "kernel/vfs.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "kernel/blockdev.h"
@@ -572,6 +573,73 @@ bool vfs_mount_is_read_only(k_size_t index)
 }
 
 /*
+ * The writable persistence of a live read-only root (plan 2.6 D3). When the
+ * root is read-only and a volume is mounted at /persist, the directories that
+ * must survive a power cut - /etc, /home and /var/log - are taken from the
+ * persistence volume instead of the immutable root. The rewrite happens
+ * before the mount lookup so that the longest-prefix match finds /persist.
+ */
+static char g_persist_rewrite[VFS_PATH_MAX];
+
+static bool persist_active(void)
+{
+    k_size_t i;
+    bool root_ro = false;
+    bool persist = false;
+
+    for (i = 0; i < g_count; i++) {
+        if (strcmp(g_mounts[i].point, "/") == 0) {
+            root_ro = !g_mounts[i].rw;
+        }
+        if (strcmp(g_mounts[i].point, "/persist") == 0) {
+            persist = g_mounts[i].rw;
+        }
+    }
+
+    return root_ro && persist;
+}
+
+static const char *persist_redirect(const char *path, char *buf, k_size_t size)
+{
+    static const struct {
+        const char *from;
+        const char *to;
+    } map[] = {
+        {"/etc", "/persist/etc"},
+        {"/home", "/persist/home"},
+        {"/var/log", "/persist/var/log"},
+    };
+    k_size_t i;
+
+    if (path == NULL || buf == NULL || size == 0 || !persist_active()) {
+        return path;
+    }
+
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        k_size_t len = strlen(map[i].from);
+        char tail;
+
+        if (strncmp(path, map[i].from, len) != 0) {
+            continue;
+        }
+
+        tail = path[len];
+
+        if (tail != '\0' && tail != '/') {
+            continue;
+        }
+
+        if (snprintf(buf, size, "%s%s", map[i].to, path + len) >= (int)size) {
+            return path;
+        }
+
+        return buf;
+    }
+
+    return path;
+}
+
+/*
  * Find the filesystem of a path: the mount with the longest matching
  * prefix. The rest of the path belongs to the filesystem.
  */
@@ -584,6 +652,8 @@ static const struct mount *resolve(const char *path, const char **relative)
     if (path == NULL) {
         return NULL;
     }
+
+    path = persist_redirect(path, g_persist_rewrite, sizeof(g_persist_rewrite));
 
     for (i = 0; i < g_count; i++) {
         k_size_t len = strlen(g_mounts[i].point);

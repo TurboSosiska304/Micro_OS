@@ -334,7 +334,7 @@ static const char *volume_superblock(const struct k_blockdev *dev)
     return NULL;
 }
 
-static bool volume_is_microos_root(const struct k_blockdev *dev);
+bool k_volume_is_microos_root(const struct k_blockdev *dev);
 
 int k_volume_identify(const struct k_blockdev *dev, struct k_volume_id *out)
 {
@@ -370,7 +370,7 @@ int k_volume_identify(const struct k_blockdev *dev, struct k_volume_id *out)
     if (strcmp(format, "mfs") == 0) {
         out->kind = K_VOLUME_OURS;
     } else if ((strcmp(format, "ext2") == 0 || strcmp(format, "ext4") == 0) &&
-               volume_is_microos_root(dev)) {
+               k_volume_is_microos_root(dev)) {
         /*
          * A Micro OS install marks its GPT partition MICROOS_ROOT. This is an
          * explicit identity signal (ADR extension): a random ext2 remains
@@ -475,14 +475,14 @@ bool k_volume_named(const struct k_blockdev *dev)
      * so it remains writable when the bus name changes (nvme0p3 -> ahci0p3).
      * This only matches a device that actually carries that GPT label.
      */
-    if (k_volume_list_has(list, "MICROOS_ROOT") && volume_is_microos_root(dev)) {
+    if (k_volume_list_has(list, "MICROOS_ROOT") && k_volume_is_microos_root(dev)) {
         return true;
     }
 
     return false;
 }
 
-static bool volume_is_microos_root(const struct k_blockdev *dev)
+bool k_volume_is_microos_root(const struct k_blockdev *dev)
 {
     struct partition_inventory inv;
     const struct k_blockdev *disk;
