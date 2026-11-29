@@ -122,15 +122,17 @@ jobs:
       # a host configure with the container's IDF_PATH asks ESP-IDF for its
       # components and dies with "idf_component_manager" missing. That was
       # why the ISO and the stick were uploaded by hand in 2.4.0 - and why
-      # the automatic page of 2.4.2 carried only twelve assets.
+      # the automatic page of 2.4.2 carried only twelve assets. Both builds
+      # are part of the gate now: a missing image fails the release instead
+      # of leaving a person to notice it on the page.
       - name: the bootable medium of the x86-64 machine
         env:
           IDF_PATH: ""
         shell: bash
         run: |
-          make x86-iso || echo "the image is not in this bundle: grub or xorriso is missing"
-          make uefi-stick || echo "the stick is not in this bundle: clang or lld-link is missing"
-          ls -l build-x86-iso/microos.iso build-uefi/stick.img 2>/dev/null || true
+          make x86-iso
+          make uefi-stick
+          ls -l build-x86-iso/microos.iso build-uefi/stick.img
 
       # The checks of the image are not part of the release gate - the package
       # of the firmware is not promised to the container - but a release log
