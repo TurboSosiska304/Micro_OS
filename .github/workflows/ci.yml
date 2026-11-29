@@ -150,9 +150,10 @@ jobs:
           idf.py build
 
       # The container of ESP-IDF carries the toolchain of the board and not
-      # the host tools of the other machine.
+      # the host tools of the other machine. ci_apt.sh retries the archive,
+      # which is a minute away from a green job on a bad day.
       - name: the tools of the x86-64 port
-        run: apt-get update -qq && apt-get install -y -qq --no-install-recommends cmake ninja-build build-essential e2fsprogs dosfstools
+        run: tools/ci_apt.sh cmake ninja-build build-essential e2fsprogs dosfstools
 
       - name: the tools of the host
         env:

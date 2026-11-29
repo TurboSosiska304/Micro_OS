@@ -77,15 +77,13 @@ jobs:
       # thing after it. The four packages of the medium are asked for one by
       # one and a missing one is a sentence, not a failure: the medium of the
       # release is then built by the person and uploaded (docs/debts.md, K18).
+      # ci_apt.sh retries the archive: a runner that loses the route to it for
+      # a few minutes used to leave apt with no lists and fail the release
+      # before a byte was built, which is where both runs of 2.4.2 ended.
       - name: the host tools of both machines
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends \
-              cmake ninja-build build-essential e2fsprogs dosfstools
-          for tool in xorriso limine clang lld; do
-              apt-get install -y -qq --no-install-recommends "$tool" || \
-                  echo "the medium of the release lacks $tool on this image"
-          done
+          tools/ci_apt.sh cmake ninja-build build-essential e2fsprogs dosfstools \
+              --optional xorriso limine clang lld
 
       # The steps of Actions run through docker exec and miss the
       # entrypoint of the image, the one that sources export.sh — the
