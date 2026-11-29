@@ -10,6 +10,15 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [2.5.2] - 2026-11-29
+
+The frame goes through the device: the verification buffer comes from the
+process frame arena, the GGTT search borrows any window outside the live planes
+with per-page readback and a byte-exact restore, and `present verified (device
+path, rc=0)` is measured on the ThinkPad. The two megabytes of copy per frame are
+gone. The WiFi driver now reports that the PRPH door refuses its write, which is
+our access bug and moves to 2.6.
+
 ## [2.5.1] - 2026-11-29
 
 The GOP shadow is built in the format of the firmware (32 bpp XRGB8888) and the
