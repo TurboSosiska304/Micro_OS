@@ -432,6 +432,10 @@ static int journal_header_read(struct mfs_journal_header *header)
     k_u8_t block[MFS_BLOCK_SIZE];
     int rc;
 
+    /* A device that fails the read leaves the caller's header untouched; the
+     * log of a failed commit prints its fields and must not print the stack. */
+    memset(header, 0, sizeof(*header));
+
     rc = dev_read(g.journal_start, block);
     if (rc != MFS_OK) {
         return rc;
