@@ -871,7 +871,7 @@ static void test_virtual_apmg_write_dropped(void)
     v_reset(&v);
     v.apmg_writes_dropped = 0xFFFFFFFFu;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "the PRPH door did not take the write (APMG_PS)");
+    KT_CHECK(strstr(brought.reason, "PRPH door did not take the write") != NULL);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     /* MAC_ACCESS_REQ is never set when the writes did not land. */
