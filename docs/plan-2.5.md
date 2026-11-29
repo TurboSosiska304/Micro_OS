@@ -71,9 +71,16 @@ the price already paid for 2.3 and 2.4.
 * **L5:** implemented. `install` copies `\EFI\MICROOS\BOOTX64.EFI` and
   `microos64.bin` into the existing ESP, never touches `\EFI\BOOT\BOOTX64.EFI`
   or foreign vendor directories, and requires `--nvram=yes|no` with `--confirm`.
+  The installer prints manual firmware/NVRAM instructions; it does not write
+  efivars from inside Micro OS.
 * **L6:** implemented. UEFI loader prefers `\EFI\MICROOS\` boot files and does
   not load a live ESP-root `disk.img` module for installed boots; disk root
-  selection prefers `MICROOS_ROOT`/non-ESP volumes.
-* **L7:** `tools/x86_install_boot_smoke.py` added; gate run pending/followed by
-  the smoke report.
+  selection prefers `MICROOS_ROOT`/non-ESP volumes. VFS mount limit raised to 8;
+  ext2/ext4 recognized as Micro OS volumes and a `MICROOS_ROOT` GPT label is an
+  accepted write-gate identity so the installed root can mount rw across bus
+  name changes.
+* **L7:** `tools/x86_install_boot_smoke.py` passes **24/24** (8 GiB GPT, ESP +
+  foreign partition with known SHA-256, free gap, install with `--nvram=no`,
+  boot installed writable root, smoke subset, persistence across reset, foreign
+  partition unchanged).
 * **L8:** owner checklist remains an owner action; not executed by this lane.
