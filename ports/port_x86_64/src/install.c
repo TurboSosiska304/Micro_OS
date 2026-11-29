@@ -691,6 +691,8 @@ static int install_main(int argc, char **argv)
             dry_run = false;
         } else if (streq(argv[i], "--nvram") && i + 1 < argc) {
             nvram = argv[++i];
+        } else if (strncmp(argv[i], "--nvram=", 8) == 0) {
+            nvram = argv[i] + 8;
         } else if (streq(argv[i], "--dry-run")) {
             dry_run = true;
         } else if (streq(argv[i], "--verify")) {
