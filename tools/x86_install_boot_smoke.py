@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import os
 import re
+import select
 import shutil
 import signal
 import socket
