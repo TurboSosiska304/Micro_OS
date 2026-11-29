@@ -1,8 +1,8 @@
 /*
  * Micro OS — the x86-64 port: attach and bounded power probe of the Intel 8265.
  *
- * Facts from drivers/net/wireless/intel/iwlwifi/iwl-csr.h, iwl-prph.h and
- * pcie/trans.c (GPL-2.0, Linux v6.12); code written here (MIT).
+ * Facts from drivers/net/wireless/intel/iwlwifi/iwl-csr.h, iwl-prph.h,
+ * iwl-io.c and pcie/trans.c (GPL-2.0, Linux v6.12); code written here (MIT).
  *
  * The card is a PCI function (8086:24fd) with a register window of at least
  * 8 KiB in BAR0. This file owns the machine half of the probe: the walk of the
@@ -14,11 +14,11 @@
  * write is made. The one reset on this path is the MAC reset of CSR_RESET,
  * which iwlwifi performs on the 8000 family through SW_RESET.
  *
- * The 8265 has apmg_not_supported set in its Linux configuration, so the APMG
- * peripheral registers are not touched. The clocks are brought up through the
- * CSR/GP_CNTRL wake handshake of __iwl_trans_pcie_grab_nic_access: a card that
- * does not answer MAC_ACCESS_REQ with MAC_CLOCK_READY is failed at that step
- * and its registers are never presented as firmware data.
+ * Bring-up follows the iwlwifi APM order for this family: configure APMG
+ * power source and clocks before requesting MAC access, then wait for
+ * MAC_CLOCK_READY, reset the MAC, wait for the clock again and only then read
+ * identity/NVM status words. A card that never answers CLOCK_READY is failed
+ * at that step and its registers are never presented as firmware data.
  *
  * QEMU has no model of this card: the walk finds nothing and the two calls
  * return quietly. A machine with the card passed through is the only case
@@ -60,8 +60,7 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define WIFI_8265_LARGE_PAGE_MASK 0x1FFFFFull
 #define WIFI_8265_D0_SETTLE_MS 10u
 #define WIFI_8265_HW_READY_MS 50u
-#define WIFI_8265_MAC_ACCESS_MS 15u
-#define WIFI_8265_CLOCK_READY_MS 25u
+#define WIFI_8265_CLOCK_READY_MS 50u
 #define WIFI_8265_RESET_SETTLE_MS 2u
 
 static struct wifi_8265_state g_state;
@@ -206,6 +205,9 @@ static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const 
         return false;
     }
 
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up wait %s: 0x%08x after %u ms", name, (unsigned)last,
+         (unsigned)spent);
+
     if (value != NULL) {
         *value = last;
     }
@@ -239,6 +241,22 @@ static void wifi_8265_bringup_reason(struct wifi_8265_bringup *out, const char *
     out->reason[i] = '\0';
 }
 
+/* PRPH access through the HBUS door: CSR writes, so they work through the
+ * injectable io the same way the port and the virtual stand do. */
+static void wifi_8265_prph_write_io(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value)
+{
+    wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WADDR,
+                         (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_DWORD);
+    wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WDAT, value);
+}
+
+static k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset)
+{
+    wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_RADDR,
+                         (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_DWORD);
+    return io->read(IWL8265_HBUS_TARG_PRPH_RDAT, io->opaque);
+}
+
 /* iwl_trans_pcie_release_nic_access: clear the wake bit, on the failure paths
  * too, so a refused card is not left awake behind our back. */
 static void wifi_8265_bringup_release(const struct iwl8265_wait_io *io)
@@ -250,20 +268,51 @@ static void wifi_8265_bringup_release(const struct iwl8265_wait_io *io)
 
 /*
  * APM, the MAC reset and the sanity read, before a single identity word is
- * trusted. The facts are iwl-csr.h and pcie/trans.c of Linux v6.12:
- * MAC_ACCESS_REQ wakes the MAC, MAC_CLOCK_READY with GOING_TO_SLEEP clear says
- * it is running, and CSR_RESET_REG_FLAG_SW_RESET resets an 8000-family MAC.
+ * trusted. Facts from iwl-csr.h, iwl-prph.h and pcie/trans.c of Linux v6.12:
+ * iwl_pcie_apm_init/apm_config configure power and clocks before the MAC is
+ * asked for clock; MAC_ACCESS_REQ wakes the MAC and CLOCK_READY|!GOING_TO_SLEEP
+ * says it is running; CSR_RESET_REG_FLAG_SW_RESET resets an 8000-family MAC.
  * iwl-csr.h warns that CSR_EEPROM and CSR_OTP answer only while the device is
  * awake, so the words are read before MAC_ACCESS_REQ is released.
  */
 int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
 {
     k_u32_t value;
+    k_u32_t ps;
+    k_u32_t clk_en;
+    k_u32_t clk_ctrl;
 
     if (io == NULL || io->read == NULL || io->write == NULL || io->ticks == NULL || out == NULL) {
         return KERR_INVAL;
     }
     *out = (struct wifi_8265_bringup){0};
+
+    /*
+     * APMG power/clocks before MAC_ACCESS_REQ (iwl_pcie_set_pwr +
+     * iwl_pcie_apm_init clock enable facts, iwl-prph.h/pcie/trans.c v6.12).
+     * PRPH writes go through the HBUS door (CSR registers) so they are
+     * issued even when the MAC clock is not ready yet.
+     */
+    ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
+    ps = (ps & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN;
+    wifi_8265_prph_write_io(io, IWL8265_APMG_PS_CTRL_REG, ps);
+    ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
+
+    clk_ctrl = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_CTRL_REG);
+    clk_ctrl |= IWL8265_APMG_CLK_VAL_DMA_CLK_RQT;
+    wifi_8265_prph_write_io(io, IWL8265_APMG_CLK_CTRL_REG, clk_ctrl);
+    clk_ctrl = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_CTRL_REG);
+
+    clk_en = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_EN_REG);
+    clk_en |= IWL8265_APMG_CLK_VAL_DMA_CLK_RQT;
+    wifi_8265_prph_write_io(io, IWL8265_APMG_CLK_EN_REG, clk_en);
+    clk_en = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_EN_REG);
+
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG: PS_CTRL 0x%08x, CLK_CTRL 0x%08x, CLK_EN 0x%08x",
+         (unsigned)ps, (unsigned)clk_ctrl, (unsigned)clk_en);
+    out->apmg_ps = ps;
+    out->apmg_clk_ctrl = clk_ctrl;
+    out->apmg_clk_en = clk_en;
 
     /* __iwl_trans_pcie_grab_nic_access: set the wake bit, then wait for the
      * clock with a bounded poll. A card that never answers owns no MAC. */
@@ -271,8 +320,11 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
     wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value | IWL8265_GP_MAC_ACCESS_REQ);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after APM",
                         IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP, IWL8265_GP_CLOCK_READY,
-                        WIFI_8265_MAC_ACCESS_MS, &value)) {
-        wifi_8265_bringup_reason(out, "MAC access was not granted (CLOCK_READY timeout)");
+                        WIFI_8265_CLOCK_READY_MS, &value)) {
+        wifi_8265_bringup_reason(
+            out, "MAC access was not granted (CLOCK_READY timeout after APMG config; "
+                 "the card may be disabled by the firmware/ME or powered off)");
+        wifi_8265_bringup_release(io);
         return KERR_IO;
     }
     out->steps |= WIFI_8265_STEP_APM;
@@ -529,7 +581,7 @@ int wifi_8265_power_sequence(const struct iwl8265_wait_io *io, k_u32_t *hw_confi
     wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value | IWL8265_GP_MAC_ACCESS_REQ);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC_CLOCK_READY",
                         IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP, IWL8265_GP_CLOCK_READY,
-                        WIFI_8265_MAC_ACCESS_MS, &value)) {
+                        WIFI_8265_CLOCK_READY_MS, &value)) {
         return KERR_IO;
     }
 
