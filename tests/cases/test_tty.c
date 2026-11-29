@@ -38,6 +38,13 @@ struct script {
 static struct script g_script;
 static struct k_terminal g_terminal;
 
+/* The tasks of the Ctrl+C case must not consume their marks while the case
+ * reads them. An ignored signal is cleared by the task's own check when it
+ * wakes on a tick, so on a loaded runner the mark was gone before the
+ * assertion could see it. The case opens the gate again before it ends
+ * those tasks with SIGTERM. */
+static k_u32_t g_tty_check_signals = 1u;
+
 static int script_get(void *ctx)
 {
     struct script *script = (struct script *)ctx;
@@ -307,7 +314,9 @@ static void tty_idle_task(void *arg)
         k_sched_sleep_ms(1000);
         /* A kernel task answers a terminating mark when it comes back to the
          * kernel, as a program does on its next system call. */
-        task_signal_check(task_self(), 0, false);
+        if (__atomic_load_n(&g_tty_check_signals, __ATOMIC_RELAXED) != 0u) {
+            task_signal_check(task_self(), 0, false);
+        }
     }
 }
 
@@ -320,6 +329,7 @@ static void test_tty_pgrp_ctrlc(void)
 
     ktest_begin("tty: Ctrl+C sends SIGINT to the foreground process group");
 
+    __atomic_store_n(&g_tty_check_signals, 0u, __ATOMIC_RELAXED);
     t1 = task_create("tty1", tty_idle_task, NULL, TASK_PRIO_DEFAULT);
     t2 = task_create("tty2", tty_idle_task, NULL, TASK_PRIO_DEFAULT);
     KT_CHECK(t1 != NULL);
@@ -378,6 +388,7 @@ static void test_tty_pgrp_ctrlc(void)
     k_tty_close();
     drop_terminal();
 
+    __atomic_store_n(&g_tty_check_signals, 1u, __ATOMIC_RELAXED);
     KT_CHECK_INT_EQ(task_signal_send(t1->pid, K_SIGTERM), 0);
     KT_CHECK_INT_EQ(task_signal_send(t2->pid, K_SIGTERM), 0);
     KT_CHECK_INT_EQ(task_wait(t1->pid, NULL, 2000), 0);
