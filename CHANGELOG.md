@@ -10,6 +10,16 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [2.5.0] - 2026-11-29
+
+The machine boots from the disk it installed: the loader and the kernel land in
+the ESP, the installed volume is the writable root, a file written after the
+first boot survives a reset, and the partition of another system stays
+byte-identical (24/24 on an 8 GiB image). The release job of CI is green again
+and a tag produces its page with 16 assets by itself. The page cache moves to
+2.6: the third attempt hangs `ata_sync` on the baseline and the disk layer is
+the next suspect.
+
 ## [2.4.2] - 2026-11-29
 
 The frame goes through the device (fb follows the plane format), the WiFi
