@@ -56,7 +56,10 @@ a lane.
 * No `execve` of a userland program format beyond what the tree already carries;
   that is 2.7.
 * No HTTP server rewrite, MQTT, NTP time zone or telnet sessions; that is 2.8.
-* No deep sleep, microphone, IR driver work or factory reset; that is 2.9.
+* No sleep and wake, and no board hardware work: 2.9 is the machine at rest on
+  the machines the tree runs, and the microphone, the IR driver and the
+  enclosure modes belong to 4.0, where the promise of the board is decided
+  (ADR 0018, section 6).
 * No MMU address spaces, SMEP/SMAP return, guard page or 3D GPU; that is 3.0.
 * No BIOS/MBR install, no encryption, no LVM, no swap.
 * No claim that WiFi associates: 2.6 proves the bring-up order and the diagnosis,
