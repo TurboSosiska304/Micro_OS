@@ -536,6 +536,60 @@ k_u64_t port_x86_64_frame_alloc(void)
     return address;
 }
 
+k_u64_t port_x86_64_frame_alloc_contiguous(k_size_t count)
+{
+    k_size_t start;
+    k_size_t index;
+    k_u64_t base = 0;
+
+    if (count == 0 || count > USER_FRAME_COUNT) {
+        return 0;
+    }
+
+    k_port_enter_critical();
+
+    for (start = 0; start + count <= USER_FRAME_COUNT; start++) {
+        bool free_run = true;
+
+        for (index = 0; index < count; index++) {
+            if (g_frame_ref[start + index] != 0) {
+                start += index;
+                free_run = false;
+                break;
+            }
+        }
+
+        if (!free_run) {
+            continue;
+        }
+
+        base = PORT_X86_64_USER_PHYS + (k_u64_t)start * PAGE_SIZE;
+        for (index = 0; index < count; index++) {
+            g_frame_ref[start + index] = 1;
+        }
+        break;
+    }
+
+    k_port_exit_critical();
+
+    if (base != 0) {
+        for (index = 0; index < count; index++) {
+            memset((void *)(uintptr_t)(base + (k_u64_t)index * PAGE_SIZE), 0, PAGE_SIZE);
+        }
+    }
+
+    return base;
+}
+
+void port_x86_64_frame_release_contiguous(k_u64_t paddr, k_size_t count)
+{
+    k_size_t index;
+
+    for (index = 0; index < count; index++) {
+        port_x86_64_frame_release(paddr + (k_u64_t)index * PAGE_SIZE);
+    }
+}
+
 void port_x86_64_frame_release(k_u64_t address)
 {
 #if PORT_FRAME_DIAG

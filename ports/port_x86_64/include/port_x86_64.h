@@ -435,6 +435,17 @@ void port_x86_64_paging_space_destroy(k_u64_t cr3);
 k_u64_t port_x86_64_frame_alloc(void);
 void port_x86_64_frame_release(k_u64_t paddr);
 
+/*
+ * A contiguous run of `count` pages from the same arena, already zeroed, or
+ * zero when no run fits. Used for device-present buffers: identity-mapped in
+ * the low gigabyte, so the physical base is a kernel-accessible contiguous
+ * virtual buffer, and each page can be frame_held for a scanner. Release each
+ * page individually with port_x86_64_frame_release, or the whole run with
+ * port_x86_64_frame_release_contiguous.
+ */
+k_u64_t port_x86_64_frame_alloc_contiguous(k_size_t count);
+void port_x86_64_frame_release_contiguous(k_u64_t paddr, k_size_t count);
+
 /* Hold one frame of the program arena for a device which reads it after the
  * program may unmap or exit. The matching release is safe only after the
  * device has stopped using the frame. False means the address is not an arena

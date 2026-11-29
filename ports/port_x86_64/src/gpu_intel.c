@@ -1278,6 +1278,7 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
     struct k_fb_surface screen;
     struct k_fb_surface src;
     void *allocation = NULL;
+    k_size_t allocation_pages = 0;
     k_u8_t *page = NULL;
     k_size_t bytes;
     k_u8_t pixel_bytes;
@@ -1385,18 +1386,28 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
 
     pixel_bytes = fb_pixel_bytes(screen.format);
     bytes = (k_size_t)screen.pitch * (k_size_t)screen.height * (k_size_t)pixel_bytes;
-    allocation = kmm_alloc(bytes + GPU_INTEL_GTT_PAGE_SIZE - 1u, KMM_PRIORITY_KERNEL);
-    if (allocation == NULL) {
-        kshell_printf("gpu: display enable: no RAM for present verification buffer\n");
-        if (s_linear.active) {
-            k_logfile_flush();
-            (void)gpu_intel_plane_linear_restore(info);
-        }
-        return -1;
-    }
+    {
+        k_size_t page_count = (bytes + GPU_INTEL_GTT_PAGE_SIZE - 1u) / GPU_INTEL_GTT_PAGE_SIZE;
+        k_u64_t frame_base = port_x86_64_frame_alloc_contiguous(page_count);
 
-    page = (k_u8_t *)(((uintptr_t)allocation + GPU_INTEL_GTT_PAGE_SIZE - 1u) &
-                      ~(uintptr_t)(GPU_INTEL_GTT_PAGE_SIZE - 1u));
+        if (frame_base == 0) {
+            kshell_printf("gpu: display enable: no RAM for present verification buffer\n");
+            if (s_linear.active) {
+                k_logfile_flush();
+                (void)gpu_intel_plane_linear_restore(info);
+            }
+            return -1;
+        }
+
+        /* The user frame arena is identity-mapped in the low gigabyte and is the
+         * only range frame_hold accepts for a device present. The kernel heap sits
+         * below 32 MiB and is not a scanner-held resource (ADR 0041 keeps memory
+         * ownership explicit); allocating the verification buffer here makes the
+         * device path reachable instead of returning the kernel-copy fallback. */
+        allocation = (void *)(uintptr_t)frame_base;
+        allocation_pages = page_count;
+        page = (k_u8_t *)(uintptr_t)frame_base;
+    }
     memcpy(page, (const void *)(uintptr_t)screen.base, bytes);
 
     src = screen;
@@ -1436,6 +1447,7 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
         }
         /* Keep allocation alive: the present backend may still hold GGTT mappings. */
         (void)allocation;
+        (void)allocation_pages;
         return -1;
     }
 
@@ -1456,7 +1468,7 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
         k_logfile_flush();
         memset(&s_linear, 0, sizeof(s_linear));
     }
-    kmm_free(allocation);
+    port_x86_64_frame_release_contiguous((k_u64_t)(uintptr_t)allocation, allocation_pages);
     kshell_printf("gpu: display enable: verification slot released, plane remains linear\n");
     kshell_printf("gpu: owner checklist: if the laptop shows a black screen, reboot restores the "
                   "firmware plane\n");

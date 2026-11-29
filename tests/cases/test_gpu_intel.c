@@ -15,6 +15,7 @@
 #include "port_x86_64_pci.h"
 #include "port_x86_64_screen.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "kernel/fb.h"
@@ -168,6 +169,32 @@ void port_x86_64_frame_release(k_u64_t address) __attribute__((weak));
 void port_x86_64_frame_release(k_u64_t address)
 {
     (void)address;
+}
+
+k_u64_t port_x86_64_frame_alloc_contiguous(k_size_t count) __attribute__((weak));
+
+k_u64_t port_x86_64_frame_alloc_contiguous(k_size_t count)
+{
+    void *p = NULL;
+    size_t bytes;
+
+    if (count == 0 || count > (size_t)-1 / 4096u) {
+        return 0;
+    }
+    bytes = (size_t)count * 4096u;
+    if (posix_memalign(&p, 4096u, bytes) != 0) {
+        return 0;
+    }
+    memset(p, 0, bytes);
+    return (k_u64_t)(uintptr_t)p;
+}
+
+void port_x86_64_frame_release_contiguous(k_u64_t paddr, k_size_t count) __attribute__((weak));
+
+void port_x86_64_frame_release_contiguous(k_u64_t paddr, k_size_t count)
+{
+    (void)count;
+    free((void *)(uintptr_t)paddr);
 }
 
 void reset_gpu_pci_stub(void);
