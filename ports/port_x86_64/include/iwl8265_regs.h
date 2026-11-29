@@ -15,7 +15,9 @@
  * The EEPROM and OTP registers are only read as status and control words.
  * The command bit of CSR_EEPROM_REG and every write to an OTP or NVM are
  * deliberately absent: the identity of the card is in CSR_HW_REV and it is
- * read without asking the non-volatile memory for anything.
+ * read without asking the non-volatile memory for anything. iwl-csr.h notes
+ * that these words answer only while the device is awake, so bring-up grants
+ * MAC access before reading them.
  */
 /* clang-format off */
 /*
@@ -58,6 +60,23 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define IWL8265_GP_INIT_DONE 0x00000004u      /* bit 2 */
 #define IWL8265_GP_MAC_ACCESS_REQ 0x00000008u /* bit 3 */
 #define IWL8265_GP_GOING_TO_SLEEP 0x00000010u /* bit 4 */
+
+/* CSR_RESET_REG_FLAG_SW_RESET of iwl-csr.h; the MAC reset of an 8000 card. */
+#define IWL8265_RESET_SW_RESET 0x00000080u
+#define IWL8265_RESET_FORCE_NMI 0x00000002u
+
+/*
+ * The answer of a window that is not awake. iwl-csr.h warns that CSR_EEPROM
+ * and CSR_OTP need the device awake: a row of 0x55 bytes, all zeroes or all
+ * ones is a bus that did not reach the card, never a firmware fact.
+ */
+static inline bool iwl8265_garbage_word(k_u32_t value)
+{
+    k_u32_t bytes55 = ((value & 0xFFu) == 0x55u) + (((value >> 8) & 0xFFu) == 0x55u) +
+                      (((value >> 16) & 0xFFu) == 0x55u) + (((value >> 24) & 0xFFu) == 0x55u);
+
+    return value == 0u || value == 0xFFFFFFFFu || value == 0x5A5A5A5Au || bytes55 >= 3u;
+}
 
 /* Bits of the two chicken registers and the PCIe link power register. */
 #define IWL8265_GIO_CHICKEN_L1A_NO_L0S_RX 0x00800000u /* bit 23 */

@@ -34,6 +34,13 @@ remain data, not code; Intel's `LICENCE.iwlwifi_firmware` stays with the blob.
 * The 8265 state machine is `DOWN -> POWER_UP -> FW_LOADING -> ALIVE -> READY`
   plus `FAILED`/`SKIP`. Each transition logs one line; `wifi info` prints state
   and failure reason.
+* Bring-up is ordered PCI -> APM -> MAC reset -> ready -> EEPROM. The APM step
+  sets `CSR_GP_CNTRL_REG_FLAG_MAC_ACCESS_REQ` and waits for `MAC_CLOCK_READY`
+  (with `GOING_TO_SLEEP` clear) before any identity or NVM status word is read;
+  `CSR_RESET_REG_FLAG_SW_RESET` resets the MAC in between. `wifi info` prints
+  each step as `ok` or `--`. If a word still answers `0x555555d5`, the driver
+  reports "the card answers garbage; MAC access was not granted" and never
+  parses firmware, so a dead MAC is not mistaken for firmware API 0.
 
 ## What remains for hardware
 
@@ -45,7 +52,10 @@ remain data, not code; Intel's `LICENCE.iwlwifi_firmware` stays with the blob.
 
 1. Install `iwlwifi-8265-36.ucode` and `LICENCE.iwlwifi_firmware` in
    `/etc/firmware`; boot with serial logging.
-2. Run `wifi info`; confirm `8086:24fd`, sane `CSR_HW_REV`, phase `POWER_UP`.
+2. Run `wifi info`; confirm `8086:24fd`, all five bring-up steps `ok`, sane
+   `CSR_HW_REV`, phase `POWER_UP`.
 3. Run `wifi start --yes`; expect state log lines to `ALIVE`/`READY`.
-4. If it fails, capture the timeout/error line and `wifi info` reason; do not
-   report success without an ALIVE line.
+4. If a step shows `--`, that is where the card stopped; capture the line and
+   the `wifi info` reason. An EEPROM of `0x555555d5` means MAC access was not
+   granted, not that the firmware file is wrong. Do not report success without
+   an ALIVE line.

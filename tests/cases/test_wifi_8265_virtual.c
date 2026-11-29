@@ -15,8 +15,10 @@
 
 #include <string.h>
 
+#include "kernel/errno.h"
 #include "kernel/log.h"
 #include "kernel/port.h"
+#include "port_x86_64_wifi.h"
 #include "wifi/iwl8265_fw.h"
 #include "wifi/iwl8265_loader.h"
 
@@ -24,9 +26,15 @@
 #define V_CSR_INT 0x008u
 #define V_CSR_INT_MASK 0x00Cu
 #define V_CSR_FH_INT_STATUS 0x010u
+#define V_CSR_RESET 0x020u
 #define V_CSR_GP_CNTRL 0x024u
 #define V_CSR_HW_REV 0x028u
+#define V_CSR_EEPROM_REG 0x02Cu
+#define V_CSR_EEPROM_GP 0x030u
+#define V_CSR_OTP_GP_REG 0x034u
 #define V_CSR_HW_IF_CONFIG 0x000u
+
+#define V_RESET_SW_RESET 0x00000080u
 
 #define V_CSR_INT_FH_TX (1u << 27)
 #define V_CSR_INT_FH_RX (1u << 31)
@@ -67,6 +75,9 @@ struct virtual_8265 {
     k_u32_t crc;
     bool alive_posted;
     bool suppress_alive;
+    /* A card that never grants MAC access: CLOCK_READY stays low and every
+     * NVM word keeps the 0x555555d5 pattern of an unread window. */
+    bool mac_access_denied;
     k_u64_t now_ms;
     /* RX ring pointers the loader programmed. */
     k_u64_t rbd_phys;
@@ -121,7 +132,19 @@ static void v_reset(struct virtual_8265 *v)
 {
     memset(v, 0, sizeof(*v));
     v->csr[V_CSR_HW_REV / 4u] = 0x000024fdu; /* 8265, step A */
+    v->csr[V_CSR_HW_IF_CONFIG / 4u] = IWL8265_HW_IF_NIC_READY;
+    v->csr[V_CSR_EEPROM_REG / 4u] = 0x00000003u;
+    v->csr[V_CSR_EEPROM_GP / 4u] = 0x00000007u;
+    v->csr[V_CSR_OTP_GP_REG / 4u] = IWL8265_OTP_GP_DEVICE_SELECT;
     v->csr[V_CSR_GP_CNTRL / 4u] = V_CSR_GP_CLOCK_READY;
+}
+
+/* The signature of a window whose MAC was never woken. */
+static void v_answer_garbage(struct virtual_8265 *v)
+{
+    v->csr[V_CSR_EEPROM_REG / 4u] = 0x555555d5u;
+    v->csr[V_CSR_EEPROM_GP / 4u] = 0x555555d5u;
+    v->csr[V_CSR_OTP_GP_REG / 4u] = 0x555555d5u;
 }
 
 static k_u32_t v_csr_read(struct virtual_8265 *v, k_u32_t off)
@@ -196,8 +219,19 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         }
     }
 
+    /* CSR_RESET drops the clock while SW_RESET is held; clearing it brings
+     * the clock back only if the host still holds MAC_ACCESS_EN. */
+    if (off == V_CSR_RESET) {
+        if ((value & V_RESET_SW_RESET) != 0u) {
+            v->csr[V_CSR_GP_CNTRL / 4u] &= ~V_CSR_GP_CLOCK_READY;
+        } else if ((v->csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u &&
+                   !v->mac_access_denied) {
+            v->csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_CLOCK_READY;
+        }
+    }
+
     if (off == V_CSR_GP_CNTRL) {
-        if ((value & V_CSR_GP_MAC_ACCESS_REQ) != 0u) {
+        if ((value & V_CSR_GP_MAC_ACCESS_REQ) != 0u && !v->mac_access_denied) {
             v->csr[off / 4u] |= V_CSR_GP_CLOCK_READY;
         } else {
             v->csr[off / 4u] &= ~V_CSR_GP_CLOCK_READY;
@@ -464,13 +498,47 @@ static void sm_set(struct iwl8265_sm *sm, enum iwl8265_sm_state state, const cha
          reason ? reason : "");
 }
 
+/* The bring-up runs on the same injectable MMIO the port uses, so the test
+ * cannot pass by modelling a different sequence from the driver. */
+static k_u32_t v_wait_read(k_u32_t off, void *opaque)
+{
+    return v_csr_read((struct virtual_8265 *)opaque, off);
+}
+
+static void v_wait_write(k_u32_t off, k_u32_t value, void *opaque)
+{
+    v_csr_write((struct virtual_8265 *)opaque, off, value);
+}
+
+static k_u64_t v_wait_ticks(void *opaque)
+{
+    return op_now_ms(opaque);
+}
+
+static int sm_bringup(struct iwl8265_sm *sm, struct virtual_8265 *v, struct wifi_8265_bringup *out)
+{
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, v};
+    int rc = wifi_8265_bringup(&io, out);
+
+    if (rc != KERR_NONE) {
+        sm_set(sm, IWL_SM_FAILED, out->reason);
+    }
+    return rc;
+}
+
 static int sm_start(struct iwl8265_sm *sm, struct virtual_8265 *v,
                     const struct wifi_iwl8265_load_ops *ops, const k_u8_t *fw, k_size_t fw_size)
 {
     struct wifi_iwl8265_fw parsed;
     struct wifi_iwl8265_alive alive;
+    struct wifi_8265_bringup brought;
     enum wifi_iwl8265_fw_result rc;
     int load_rc;
+
+    /* No firmware is parsed until the card has answered bring-up. */
+    if (sm_bringup(sm, v, &brought) != KERR_NONE) {
+        return -1;
+    }
 
     /* attach -> power up -> fw loading -> alive -> ready */
     sm_set(sm, IWL_SM_POWER_UP, "device attached and powered");
@@ -590,6 +658,86 @@ static void test_virtual_no_alive_timeout(void)
     KT_CHECK(v.sram_loaded > 0u);
 }
 
+static void test_virtual_mac_access_denied(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_iwl8265_load_ops ops;
+    struct iwl8265_sm sm;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    k_size_t fw_size;
+
+    ktest_begin("wifi: a card that denies MAC access fails before its NVM is read");
+
+    v_reset(&v);
+    v.mac_access_denied = true;
+    v_answer_garbage(&v);
+    v_ops(&v, &ops);
+    memset(&sm, 0, sizeof(sm));
+
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK_STR_EQ(brought.reason, "MAC access was not granted (CLOCK_READY timeout)");
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
+    KT_CHECK_INT_EQ(brought.eeprom, 0u);
+
+    fw_size = make_runtime_fw(g_fw_buf, 36u);
+    KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
+    KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
+    KT_CHECK_STR_EQ(sm.reason, "MAC access was not granted (CLOCK_READY timeout)");
+    /* No firmware was parsed or DMA'd into a card we do not own. */
+    KT_CHECK_INT_EQ(v.dma_chunks, 0u);
+    KT_CHECK_INT_EQ(v.sram_loaded, 0u);
+    (void)fw_size;
+}
+
+static void test_virtual_eeprom_garbage_after_access(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_iwl8265_load_ops ops;
+    struct iwl8265_sm sm;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    k_size_t fw_size;
+
+    ktest_begin("wifi: EEPROM 0x555555d5 after APM is garbage, not firmware API 0");
+
+    v_reset(&v);
+    v_answer_garbage(&v);
+    v_ops(&v, &ops);
+    memset(&sm, 0, sizeof(sm));
+
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK_STR_EQ(brought.reason, "the card answers garbage; MAC access was not granted");
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_READY) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
+
+    fw_size = make_runtime_fw(g_fw_buf, 36u);
+    KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
+    KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
+    KT_CHECK_INT_EQ(v.dma_chunks, 0u);
+    (void)fw_size;
+}
+
+static void test_virtual_bringup_ok(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: bring-up grants APM, resets the MAC and validates the EEPROM");
+
+    v_reset(&v);
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
+    KT_CHECK_INT_EQ(brought.steps, WIFI_8265_STEP_APM | WIFI_8265_STEP_RESET |
+                                       WIFI_8265_STEP_READY | WIFI_8265_STEP_EEPROM);
+    KT_CHECK_INT_EQ(brought.hw_rev, 0x000024fdu);
+    /* The wake bit is cleared only after the card's words were read. */
+    KT_CHECK((brought.gp_cntrl & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
+}
+
 static void test_state_machine_names(void)
 {
     ktest_begin("wifi: state machine names and transitions match stage 2 contract");
@@ -609,5 +757,8 @@ void test_wifi_8265_virtual(void)
     test_virtual_bad_tlv();
     test_virtual_short_firmware();
     test_virtual_no_alive_timeout();
+    test_virtual_mac_access_denied();
+    test_virtual_eeprom_garbage_after_access();
+    test_virtual_bringup_ok();
     test_state_machine_names();
 }

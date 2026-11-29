@@ -53,6 +53,48 @@ enum wifi_8265_phase {
 #define WIFI_8265_PHASE_FIRMWARE_READY WIFI_8265_PHASE_FW_LOADING
 
 /*
+ * Bring-up steps in the order the card has to answer them. A bit is set only
+ * when the step has really succeeded, so `wifi info` can show how far the
+ * card got instead of presenting unread registers as firmware facts.
+ */
+#define WIFI_8265_STEP_PCI 0x01u    /* D0, memory decode, BAR0 mapped */
+#define WIFI_8265_STEP_APM 0x02u    /* MAC_ACCESS_REQ answered by CLOCK_READY */
+#define WIFI_8265_STEP_RESET 0x04u  /* CSR_RESET asserted and released */
+#define WIFI_8265_STEP_READY 0x08u  /* the card answers after the reset */
+#define WIFI_8265_STEP_EEPROM 0x10u /* identity and NVM status words are sane */
+
+/* The result of one bounded bring-up; the reason is empty on success. */
+struct wifi_8265_bringup {
+    k_u32_t steps;
+    k_u32_t hw_rev;
+    k_u32_t hw_if_config;
+    k_u32_t eeprom;
+    k_u32_t eeprom_gp;
+    k_u32_t otp_gp;
+    k_u32_t gp_cntrl;
+    char reason[96];
+};
+
+/* A short name for each step of the bring-up, for the shell. */
+static inline const char *wifi_8265_step_name(k_u32_t step)
+{
+    switch (step) {
+    case WIFI_8265_STEP_PCI:
+        return "PCI";
+    case WIFI_8265_STEP_APM:
+        return "APM";
+    case WIFI_8265_STEP_RESET:
+        return "MAC reset";
+    case WIFI_8265_STEP_READY:
+        return "ready";
+    case WIFI_8265_STEP_EEPROM:
+        return "EEPROM";
+    default:
+        return "unknown";
+    }
+}
+
+/*
  * What this port knows of the card. The EEPROM/OTP words are status and
  * control only - no read of the non-volatile memory is issued to fill them.
  */
@@ -74,6 +116,7 @@ struct wifi_8265_state {
     k_u32_t gp_cntrl;
     k_u32_t hw_type;
     k_u32_t hw_step;
+    k_u32_t bringup;
     enum wifi_8265_phase phase;
     int error;
     char reason[96];
@@ -149,12 +192,13 @@ void iwl8265_prph_write(k_u32_t offset, k_u32_t value);
 
 /* --- the two steps of the probe -------------------------------------------- */
 
-/* Find the function, set D0, enable its memory, map BAR0, read its identity
- * and mask every device interrupt. No card: phase NONE and a quiet return. */
+/* Find the function, set D0, enable its memory, map BAR0, grant MAC access,
+ * reset the MAC and only then read a sane identity. No card: phase NONE and a
+ * quiet return. A card that answers garbage ends in FAILED with the reason. */
 int wifi_8265_attach(void);
 
-/* Take ownership and clock the MAC with bounded waits; no firmware, no
- * reset. A timeout sets phase FAILED and returns a negative error. */
+/* Take ownership and clock the MAC with bounded waits; no firmware. A timeout
+ * sets phase FAILED and returns a negative error. */
 int wifi_8265_power_up(void);
 
 /* Register the "wifi" kmod and shell command. */
@@ -163,5 +207,13 @@ void port_x86_64_wifi_init(void);
 /* Run the bounded power sequence against injectable MMIO. This is the same
  * function the port uses; host tests provide a register file and a clock. */
 int wifi_8265_power_sequence(const struct iwl8265_wait_io *io, k_u32_t *hw_config, k_u32_t *gp);
+
+/*
+ * Run APM, the MAC reset and the sanity read against injectable MMIO. The port
+ * calls it with its BAR0 window; a virtual card in the tests calls the same
+ * code, so "MAC access was not granted" is proved on a device that refuses to
+ * wake. No NVM read command and no OTP write are issued here.
+ */
+int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out);
 
 #endif /* MICRO_OS_PORT_X86_64_WIFI_H */

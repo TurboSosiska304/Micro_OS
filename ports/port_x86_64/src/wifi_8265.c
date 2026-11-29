@@ -9,17 +9,16 @@
  * configuration space, the uncached map of BAR0, the MMIO and the power
  * sequence. The register numbers and the pure wait are in iwl8265_regs.h.
  *
- * The probe is deliberately read-only where it can be. The EEPROM and OTP
- * registers are read as status and control words and nothing is written to
- * start an EEPROM read or an OTP/NVM write: CSR_HW_REV answers the identity
- * without the non-volatile memory. No reset is issued on this path either,
- * so a card that is already owned by another component of the machine is
- * left as it was.
+ * The probe never writes the non-volatile memory: the EEPROM and OTP words
+ * are read as status only, no EEPROM read command is issued and no OTP or NVM
+ * write is made. The one reset on this path is the MAC reset of CSR_RESET,
+ * which iwlwifi performs on the 8000 family through SW_RESET.
  *
- * The 8265 is an 8000-family chip with apmg_not_supported set in its Linux
- * configuration, so the APMG peripheral registers are not touched. The
- * clocks are brought up through the CSR/GP_CNTRL sequence of iwl_finish_nic_init
- * and iwl_pcie_set_hw_ready instead, with the timeouts of the driver.
+ * The 8265 has apmg_not_supported set in its Linux configuration, so the APMG
+ * peripheral registers are not touched. The clocks are brought up through the
+ * CSR/GP_CNTRL wake handshake of __iwl_trans_pcie_grab_nic_access: a card that
+ * does not answer MAC_ACCESS_REQ with MAC_CLOCK_READY is failed at that step
+ * and its registers are never presented as firmware data.
  *
  * QEMU has no model of this card: the walk finds nothing and the two calls
  * return quietly. A machine with the card passed through is the only case
@@ -63,6 +62,7 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define WIFI_8265_HW_READY_MS 50u
 #define WIFI_8265_MAC_ACCESS_MS 15u
 #define WIFI_8265_CLOCK_READY_MS 25u
+#define WIFI_8265_RESET_SETTLE_MS 2u
 
 static struct wifi_8265_state g_state;
 static volatile k_u32_t *g_regs;
@@ -187,6 +187,8 @@ static const struct iwl8265_wait_io g_wait_io = {
  * read and the milliseconds spent, so a card that does not answer says
  * exactly where it stopped. The value is kept for the state as well.
  */
+static void wifi_8265_mmio_write(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value);
+
 static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const char *name,
                            k_u32_t mask, k_u32_t expect, k_u32_t budget_ms, k_u32_t *value)
 {
@@ -222,6 +224,110 @@ static void wifi_8265_delay_ms(k_u32_t ms)
     for (guard = 0u; guard < ms * 100000u && wifi_test_ticks() - start < ms; guard++) {
         __asm__ volatile("pause");
     }
+}
+
+/* --- bring-up --------------------------------------------------------------- */
+
+static void wifi_8265_bringup_reason(struct wifi_8265_bringup *out, const char *text)
+{
+    k_size_t i = 0u;
+
+    while (i + 1u < sizeof(out->reason) && text[i] != '\0') {
+        out->reason[i] = text[i];
+        i++;
+    }
+    out->reason[i] = '\0';
+}
+
+/* iwl_trans_pcie_release_nic_access: clear the wake bit, on the failure paths
+ * too, so a refused card is not left awake behind our back. */
+static void wifi_8265_bringup_release(const struct iwl8265_wait_io *io)
+{
+    k_u32_t value = io->read(IWL8265_CSR_GP_CNTRL, io->opaque);
+
+    wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value & ~IWL8265_GP_MAC_ACCESS_REQ);
+}
+
+/*
+ * APM, the MAC reset and the sanity read, before a single identity word is
+ * trusted. The facts are iwl-csr.h and pcie/trans.c of Linux v6.12:
+ * MAC_ACCESS_REQ wakes the MAC, MAC_CLOCK_READY with GOING_TO_SLEEP clear says
+ * it is running, and CSR_RESET_REG_FLAG_SW_RESET resets an 8000-family MAC.
+ * iwl-csr.h warns that CSR_EEPROM and CSR_OTP answer only while the device is
+ * awake, so the words are read before MAC_ACCESS_REQ is released.
+ */
+int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
+{
+    k_u32_t value;
+
+    if (io == NULL || io->read == NULL || io->write == NULL || io->ticks == NULL || out == NULL) {
+        return KERR_INVAL;
+    }
+    *out = (struct wifi_8265_bringup){0};
+
+    /* __iwl_trans_pcie_grab_nic_access: set the wake bit, then wait for the
+     * clock with a bounded poll. A card that never answers owns no MAC. */
+    value = io->read(IWL8265_CSR_GP_CNTRL, io->opaque);
+    wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value | IWL8265_GP_MAC_ACCESS_REQ);
+    if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after APM",
+                        IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP, IWL8265_GP_CLOCK_READY,
+                        WIFI_8265_MAC_ACCESS_MS, &value)) {
+        wifi_8265_bringup_reason(out, "MAC access was not granted (CLOCK_READY timeout)");
+        return KERR_IO;
+    }
+    out->steps |= WIFI_8265_STEP_APM;
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up APM: MAC_ACCESS_REQ, CLOCK_READY 0x%08x",
+         (unsigned)value);
+
+    /* iwl_pcie_prepare_card_hw resets this family through CSR_RESET. The
+     * clock drops while the bit is held and comes back when it is cleared. */
+    wifi_8265_mmio_write(io, IWL8265_CSR_RESET, IWL8265_RESET_SW_RESET);
+    wifi_8265_delay_ms(WIFI_8265_RESET_SETTLE_MS);
+    wifi_8265_mmio_write(io, IWL8265_CSR_RESET, 0u);
+    if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset",
+                        IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP, IWL8265_GP_CLOCK_READY,
+                        WIFI_8265_CLOCK_READY_MS, &value)) {
+        wifi_8265_bringup_reason(out,
+                                 "MAC access was not granted (clock did not return after reset)");
+        wifi_8265_bringup_release(io);
+        return KERR_IO;
+    }
+    out->steps |= WIFI_8265_STEP_RESET;
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up MAC reset: CSR_RESET 0x80 -> 0, clock ready");
+
+    out->steps |= WIFI_8265_STEP_READY;
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up ready: CSR_GP_CNTRL 0x%08x", (unsigned)value);
+
+    /* The first trustworthy reads: identity and the NVM status words. No
+     * EEPROM command bit and no OTP write - the words are status only. */
+    out->hw_rev = io->read(IWL8265_CSR_HW_REV, io->opaque);
+    out->hw_if_config = io->read(IWL8265_CSR_HW_IF_CONFIG, io->opaque);
+    out->eeprom = io->read(IWL8265_CSR_EEPROM_REG, io->opaque);
+    out->eeprom_gp = io->read(IWL8265_CSR_EEPROM_GP, io->opaque);
+    out->otp_gp = io->read(IWL8265_CSR_OTP_GP_REG, io->opaque);
+    out->gp_cntrl = value;
+
+    if (iwl8265_garbage_word(out->hw_rev) || iwl8265_garbage_word(out->hw_if_config) ||
+        iwl8265_garbage_word(out->eeprom) || iwl8265_garbage_word(out->eeprom_gp) ||
+        iwl8265_garbage_word(out->otp_gp)) {
+        kerror("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x, EEPROM 0x%08x, EEPROM_GP 0x%08x, "
+               "OTP_GP 0x%08x after MAC access",
+               (unsigned)out->hw_rev, (unsigned)out->hw_if_config, (unsigned)out->eeprom,
+               (unsigned)out->eeprom_gp, (unsigned)out->otp_gp);
+        wifi_8265_bringup_reason(out, "the card answers garbage; MAC access was not granted");
+        wifi_8265_bringup_release(io);
+        return KERR_IO;
+    }
+
+    out->steps |= WIFI_8265_STEP_EEPROM;
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x, OTP_GP 0x%08x",
+         (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->otp_gp);
+
+    /* Clear the wake bit only once every register the card had to answer has
+     * been read; iwl-csr.h warns that the NVM words need the device awake. */
+    wifi_8265_bringup_release(io);
+    out->gp_cntrl = io->read(IWL8265_CSR_GP_CNTRL, io->opaque);
+    return KERR_NONE;
 }
 
 /* --- attach ---------------------------------------------------------------- */
@@ -338,20 +444,31 @@ int wifi_8265_attach(void)
         return wifi_8265_fail(KERR_IO, "BAR0 translation is not present");
     }
 
-    /* A window that answers all ones is a window of nothing. */
-    g_state.hw_rev = iwl8265_csr_read(IWL8265_CSR_HW_REV);
-    g_state.hw_if_config = iwl8265_csr_read(IWL8265_CSR_HW_IF_CONFIG);
+    g_state.bringup |= WIFI_8265_STEP_PCI;
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up PCI: BAR0 0x%08x%08x+0x%x", (unsigned)(phys >> 32),
+         (unsigned)phys, (unsigned)g_state.bar0_size);
 
-    if (g_state.hw_rev == 0xFFFFFFFFu || g_state.hw_if_config == 0xFFFFFFFFu) {
-        g_regs = NULL;
-        return wifi_8265_fail(KERR_IO, "BAR0 answers all ones");
+    /* Wake the MAC and reset it before reading the identity. A card whose
+     * EEPROM still answers 0x555555d5 here is not a card with bad firmware:
+     * it is a card we never got hold of, and it must not reach the loader. */
+    {
+        struct wifi_8265_bringup brought;
+        int error = wifi_8265_bringup(&g_wait_io, &brought);
+
+        g_state.bringup |= brought.steps;
+        if (error != KERR_NONE) {
+            g_regs = NULL;
+            g_window_size = 0u;
+            return wifi_8265_fail(error, brought.reason);
+        }
+
+        g_state.hw_rev = brought.hw_rev;
+        g_state.hw_if_config = brought.hw_if_config;
+        g_state.eeprom = brought.eeprom;
+        g_state.eeprom_gp = brought.eeprom_gp;
+        g_state.otp_gp = brought.otp_gp;
+        g_state.gp_cntrl = brought.gp_cntrl;
     }
-
-    /* Status and control words only: no EEPROM read command, no OTP write. */
-    g_state.eeprom = iwl8265_csr_read(IWL8265_CSR_EEPROM_REG);
-    g_state.eeprom_gp = iwl8265_csr_read(IWL8265_CSR_EEPROM_GP);
-    g_state.otp_gp = iwl8265_csr_read(IWL8265_CSR_OTP_GP_REG);
-    g_state.gp_cntrl = iwl8265_csr_read(IWL8265_CSR_GP_CNTRL);
     g_state.hw_type = iwl8265_decode_hw_type(g_state.hw_rev);
     g_state.hw_step = iwl8265_decode_hw_step(g_state.hw_rev);
 
@@ -362,7 +479,7 @@ int wifi_8265_attach(void)
     iwl8265_csr_write(IWL8265_CSR_FH_INT_STATUS, 0xFFFFFFFFu);
 
     g_state.error = KERR_NONE;
-    wifi_8265_set_phase(WIFI_8265_PHASE_ATTACHED, "PCI function mapped");
+    wifi_8265_set_phase(WIFI_8265_PHASE_ATTACHED, "bring-up complete, card answers");
     kinfo("wifi: Intel 8265 (%04x:%04x rev %02x) at %02x:%02x.%x, CSR_HW_REV 0x%08x",
           (unsigned)g_state.vendor, (unsigned)g_state.device, (unsigned)g_state.revision,
           (unsigned)g_state.bus, (unsigned)g_state.slot, (unsigned)g_state.function,

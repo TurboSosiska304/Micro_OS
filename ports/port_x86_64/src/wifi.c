@@ -97,7 +97,11 @@ static int wifi_mod_init(void)
     int rc = wifi_8265_attach();
 
     if (rc != 0) {
-        wifi_set_kmod(KMOD_FAIL, "PCI attach failed");
+        const struct wifi_8265_state *live = wifi_8265_state();
+
+        /* The bring-up reason names the step that stopped the card; "PCI
+         * attach failed" would hide a dead MAC behind a bus error. */
+        wifi_set_kmod(KMOD_FAIL, live->reason[0] != '\0' ? live->reason : "PCI attach failed");
         return rc;
     }
 
@@ -243,22 +247,49 @@ static const struct wifi_iwl8265_load_ops g_load_ops = {
     wifi_loader_now,
 };
 
+/* Show how far the bring-up got before any register is shown as data. A step
+ * marked "--" is where the card stopped answering. */
+static void wifi_print_bringup(const struct wifi_8265_state *state)
+{
+    static const k_u32_t steps[] = {WIFI_8265_STEP_PCI, WIFI_8265_STEP_APM, WIFI_8265_STEP_RESET,
+                                    WIFI_8265_STEP_READY, WIFI_8265_STEP_EEPROM};
+    k_size_t i;
+
+    for (i = 0u; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        kshell_printf("wifi: bring-up %s: %s\n", wifi_8265_step_name(steps[i]),
+                      (state->bringup & steps[i]) != 0u ? "ok" : "--");
+    }
+}
+
 static void wifi_print_info(void)
 {
     const struct wifi_8265_state *state = wifi_8265_state();
-    const char *version = g_firmware_parsed ? g_firmware.version : "none";
 
     kshell_printf("wifi: ID 8086:24fd rev %02x at %02x:%02x.%x\n", (unsigned)state->revision,
                   (unsigned)state->bus, (unsigned)state->slot, (unsigned)state->function);
-    kshell_printf("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x\n", (unsigned)state->hw_rev,
-                  (unsigned)state->hw_if_config);
-    kshell_printf("wifi: EEPROM 0x%08x, EEPROM_GP 0x%08x, OTP_GP 0x%08x\n", (unsigned)state->eeprom,
-                  (unsigned)state->eeprom_gp, (unsigned)state->otp_gp);
+    wifi_print_bringup(state);
+
+    if ((state->bringup & WIFI_8265_STEP_EEPROM) != 0u) {
+        kshell_printf("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x\n", (unsigned)state->hw_rev,
+                      (unsigned)state->hw_if_config);
+        kshell_printf("wifi: EEPROM 0x%08x, EEPROM_GP 0x%08x, OTP_GP 0x%08x\n",
+                      (unsigned)state->eeprom, (unsigned)state->eeprom_gp, (unsigned)state->otp_gp);
+    } else {
+        kshell_printf("wifi: identity and EEPROM not read; the card did not answer bring-up\n");
+    }
+
     kshell_printf("wifi: BAR0 0x%x%08x+0x%x\n", (unsigned)(state->bar0 >> 32),
                   (unsigned)state->bar0, (unsigned)state->bar0_size);
-    kshell_printf("wifi: firmware API %u build %u, %s\n",
-                  g_firmware_parsed ? (unsigned)g_firmware.api : 0u,
-                  g_firmware_parsed ? (unsigned)g_firmware.build : 0u, version);
+
+    /* "API 0 build 0" is a lie when no firmware was parsed: it reads like a
+     * bad file instead of a card we never got hold of. */
+    if (g_firmware_parsed) {
+        kshell_printf("wifi: firmware API %u build %u, %s\n", (unsigned)g_firmware.api,
+                      (unsigned)g_firmware.build, g_firmware.version);
+    } else {
+        kshell_printf("wifi: firmware not read; no validated card to load it into\n");
+    }
+
     kshell_printf("wifi: state %s, module %s, %s\n", wifi_8265_phase_name(state->phase),
                   kmod_state_name(g_wifi_status),
                   state->reason[0] != '\0' ? state->reason : g_wifi_info);
