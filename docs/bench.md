@@ -823,3 +823,42 @@ Expected: `present verified (device path, rc=0)`, not `k_blit_present returned
 kernel copy (rc=1)`. Then run `wm --trace` during a window drag and confirm that
 `present` is no longer called once per mouse event and that the average/worst
 present times drop compared to the 7.3 ms / 111 ms baseline.
+
+## Why the copy stays, and why the drag jerks (2.5.x follow-up)
+
+The 32 bpp shadow made the copy cheap (688 us then 438 us on metal) but the
+device path still answers `rc=1`. A kernel copy used to be the only line the
+owner saw; now every refusal prints the criterion that failed on the serial
+console and in the log:
+
+```text
+gpu: present refused: fb 32bpp/pitch 7680 vs plane 32bpp/pitch 7680 — <reason>
+```
+
+The reasons cover the probe, display readiness, the panel pipe, the GGTT, the
+plane surface bits, render decompression, rotation, tiling, the plane format,
+the surface size, the byte pitch and the format, both GGTT slots, page
+alignment, each page's bus address and frame ownership, GGTT installation and
+the plane going live. `gpu display enable --yes` repeats the stored reason next
+to `k_blit_present returned kernel copy (rc=1)`, so the fallback no longer hides
+it. On the measured laptop the code-derived reason is the source of the
+verification buffer: it comes from `kmm_alloc`, i.e. from the kernel heap below
+32 MiB, while `port_x86_64_frame_hold()` accepts only the user frame arena at
+64-160 MiB. `present_map()` therefore refuses every page before it can write a
+GGTT PTE. The fix is to let kernel-heap pages, which a program can never take,
+skip the frame hold — the owner's line on metal is the confirmation.
+
+The drag rhythm came from the poll, not from the mouse. The PS/2 mouse is
+IRQ-driven and reports at 80 Hz (12.5 ms) after the wheel detection in
+`ps2.c`; the server is woken by IRQ12 and does not sample it on a timer. The old
+four-millisecond quiet flush fired between two reports and beat against the
+16 ms budget: with a 12.5 ms input period the model gives `dt` of 16, 4, 17,
+12, 17 ... ms, which a hand reads as a jerk. The frame is now presented on the
+16 ms boundary whatever woke the server, so the same input gives `dt =
+16/16/16 ms` with one or two events folded into each frame. `wm --trace` prints
+`dt=min/median/max ms glued=min/median/max` over the last sixteen frames; the
+old line showed only the average cost of a frame and could not show the beat.
+
+Before: `dt` min/median/max about 4/16/17 ms (model of an 80 Hz mouse with the
+quiet flush). After: 16/16/16 ms (model and the host test of the same rule).
+The laptop should show the same steady line, with `glued=1/2/2` during a drag.

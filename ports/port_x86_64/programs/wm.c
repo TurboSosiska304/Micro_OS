@@ -54,13 +54,13 @@
  * into the whole picture. */
 #define WM_DAMAGE_MAX 8
 
-/* The frame budget of the compositor: damage is collected and presented no
- * more often than once per this many milliseconds, so a burst of mouse events
- * becomes one present instead of one present per event. A quiet poll (no more
- * input for a few milliseconds) flushes earlier so a single click does not
- * wait for the full budget. */
+/* The frame budget of the compositor: damage is collected and presented once
+ * per this many milliseconds, so a burst of mouse events becomes one present
+ * instead of one present per event. The PS/2 mouse reports at 80 Hz (12.5 ms)
+ * and wakes the server on IRQ12; the old four-millisecond "quiet" flush beat
+ * against that period and gave a drag a 4/16/17 ms rhythm. A fixed budget
+ * keeps the cadence even and costs a single click at most one budget. */
 #define WM_FRAME_MS 16u
-#define WM_FRAME_QUIET_MS 4u
 
 /* The panel: one line of the bottom of the picture, a button a window. The
  * buttons have six pixels of air at either side of a label, three pixels above
@@ -255,6 +255,43 @@ static unsigned g_events_since_frame;
  * change of the cost without making the port the dominant cost itself. */
 static int g_frame_trace;
 #define WM_TRACE_EVERY 16u
+
+/* The rhythm of the frames and the events folded into each one. The trace
+ * prints the min/median/max of the last WM_TRACE_EVERY frames: an average alone
+ * hides the short frame between two mouse reports and the long one after it. */
+static k_u32_t g_frame_dt_ms[WM_TRACE_EVERY];
+static k_u32_t g_frame_events[WM_TRACE_EVERY];
+static unsigned g_frame_stat_count;
+
+/* Min/median/max of a window of frames. The copy keeps the ring in order. */
+static void frame_statistics(const k_u32_t *values, unsigned count, unsigned *min, unsigned *median,
+                             unsigned *max)
+{
+    k_u32_t sorted[WM_TRACE_EVERY];
+    unsigned index;
+
+    *min = 0u;
+    *median = 0u;
+    *max = 0u;
+    if (count == 0u) {
+        return;
+    }
+    for (index = 0u; index < count; index++) {
+        unsigned at = index;
+
+        sorted[index] = values[index];
+        while (at > 0u && sorted[at - 1u] > sorted[at]) {
+            k_u32_t other = sorted[at - 1u];
+
+            sorted[at - 1u] = sorted[at];
+            sorted[at] = other;
+            at--;
+        }
+    }
+    *min = sorted[0];
+    *median = sorted[count / 2u];
+    *max = sorted[count - 1u];
+}
 
 /* The key of the meter of the frames: a person presses it, does a thing and
  * presses it again, and the two lines say what the thing cost. */
@@ -1043,6 +1080,14 @@ static void flush_pending(bool force)
     started = now_ms();
     draw_started = tsc_now();
 
+    if (g_frames.frames > 0u) {
+        unsigned slot = g_frame_stat_count % WM_TRACE_EVERY;
+
+        g_frame_dt_ms[slot] = (k_u32_t)(started - g_last_flush_ms);
+        g_frame_events[slot] = g_events_since_frame;
+        g_frame_stat_count++;
+    }
+
     for (index = 0; index < g_damage_count; index++) {
         struct ui_rect *rect = &g_damage[index];
 
@@ -1119,11 +1164,26 @@ static void flush_pending(bool force)
 
             if (present_rc != 0 ||
                 (g_frame_trace && (frame_no <= 8u || (frame_no % WM_TRACE_EVERY) == 0u))) {
-                char trace[128];
-                int trace_len = snprintf(
-                    trace, sizeof(trace), "wm: frame %u events=%u draw=%llu us present=%llu us\n",
-                    frame_no, g_events_since_frame, (unsigned long long)(draw_elapsed / 1000ull),
-                    (unsigned long long)(present_elapsed / 1000ull));
+                char trace[192];
+                unsigned count =
+                    g_frame_stat_count < WM_TRACE_EVERY ? g_frame_stat_count : WM_TRACE_EVERY;
+                unsigned dt_min;
+                unsigned dt_med;
+                unsigned dt_max;
+                unsigned ev_min;
+                unsigned ev_med;
+                unsigned ev_max;
+                int trace_len;
+
+                frame_statistics(g_frame_dt_ms, count, &dt_min, &dt_med, &dt_max);
+                frame_statistics(g_frame_events, count, &ev_min, &ev_med, &ev_max);
+                trace_len = snprintf(trace, sizeof(trace),
+                                     "wm: frame %u events=%u draw=%llu us present=%llu us "
+                                     "dt=%u/%u/%u ms glued=%u/%u/%u\n",
+                                     frame_no, g_events_since_frame,
+                                     (unsigned long long)(draw_elapsed / 1000ull),
+                                     (unsigned long long)(present_elapsed / 1000ull), dt_min,
+                                     dt_med, dt_max, ev_min, ev_med, ev_max);
 
                 if (trace_len > 0) {
                     (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
@@ -2454,12 +2514,7 @@ int main(int argc, char *const argv[], char *const envp[])
                 unsigned long since = now_ms() - g_last_flush_ms;
                 int remaining = (int)WM_FRAME_MS - (int)since;
 
-                if (remaining <= 0) {
-                    timeout_ms = 0;
-                } else {
-                    timeout_ms =
-                        remaining < (int)WM_FRAME_QUIET_MS ? remaining : (int)WM_FRAME_QUIET_MS;
-                }
+                timeout_ms = remaining > 0 ? remaining : 0;
             }
 
             ready = poll(entries, (nfds_t)count, timeout_ms);
@@ -2483,11 +2538,10 @@ int main(int argc, char *const argv[], char *const envp[])
         clock_tick();
 
         children_reap();
-        if (g_damage_count > 0 && ready == 0) {
-            flush_pending(true);
-        } else {
-            flush_pending(false);
-        }
+        /* No early flush on a quiet poll: the next 16 ms boundary is the
+         * frame. A short frame here and a long one after it is what a person
+         * reads as a jerk, not as a faster desktop. */
+        flush_pending(false);
 
         /* The desktop ends with its last window: the screen goes back to the
          * grid of the shell, which is where a person started from. */
