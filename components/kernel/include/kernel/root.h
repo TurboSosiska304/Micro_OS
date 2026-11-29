@@ -22,6 +22,8 @@
 
 #include "kernel/types.h"
 
+struct k_blockdev;
+
 /* The point of the root of the tree. */
 #define K_ROOT_POINT "/"
 
