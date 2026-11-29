@@ -381,9 +381,12 @@ static void test_smp_claim(void)
  * below are the failure itself, applied for the one call that has to see it.
  *
  * The suite is sequential and no worker of the tests above is alive at this
- * point, so the two fields are the test's alone for the moment of the call;
- * the scheduler lock is not taken around it because k_sched_validate() takes
- * it itself and it is not recursive.
+ * point, but the tick threads of both cores are, and they may look at the
+ * current field between the two writes. The test therefore holds the
+ * scheduler lock for the whole corruption and its validation. The lock of the
+ * host port is recursive, so the nested take inside k_sched_validate() is
+ * correct; without the outer take TSan named the restore at line 428 as a
+ * race with the tick.
  */
 static void test_smp_double_claim(void)
 {
@@ -405,6 +408,7 @@ static void test_smp_double_claim(void)
 
     port_host_set_sink(sink);
 
+    k_cpu_lock();
     saved0 = core0->current;
     saved1 = core1->current;
 
@@ -430,6 +434,7 @@ static void test_smp_double_claim(void)
 
         KT_CHECK_INT_EQ(k_sched_validate(), 0);
     }
+    k_cpu_unlock();
 
     port_host_set_sink(NULL);
 }

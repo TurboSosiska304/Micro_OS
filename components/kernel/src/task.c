@@ -782,6 +782,22 @@ static struct task *task_alloc_slot(const char *name, task_entry_fn entry, void 
     return t;
 }
 
+/*
+ * The only place that clears a slot of the task table. The caller holds the
+ * critical section and owns the slot: either it never published the task (a
+ * spawn the port refused) or it is the reaper of a task that published itself
+ * as a zombie first and can no longer touch its own record. Nobody else may
+ * zero a slot - the watchdog and /proc read it, and a clear from a second
+ * path is the race that used to be named at task.c:1094.
+ */
+static void task_slot_clear_locked(struct task *t)
+{
+    memset(t, 0, sizeof(*t));
+    if (g_used > 0) {
+        g_used--;
+    }
+}
+
 static void task_free_slot(struct task *t)
 {
     if (t == NULL) {
@@ -795,10 +811,7 @@ static void task_free_slot(struct task *t)
     kfile_table_close(t);
 
     k_port_enter_critical();
-    memset(t, 0, sizeof(*t));
-    if (g_used > 0) {
-        g_used--;
-    }
+    task_slot_clear_locked(t);
     k_port_exit_critical();
 }
 
@@ -1091,10 +1104,13 @@ int task_reap(k_u32_t pid)
     for (i = 0; i < TASK_MAX_TASKS; i++) {
         if (g_tasks[i].in_use && g_tasks[i].pid == pid &&
             (g_tasks[i].state == TASK_STATE_ZOMBIE || g_tasks[i].state == TASK_STATE_DEAD)) {
-            memset(&g_tasks[i], 0, sizeof(g_tasks[i]));
-            if (g_used > 0) {
-                g_used--;
-            }
+            /*
+             * The exit path finished with this record before it published the
+             * zombie state, and nothing touches it after that point but this
+             * reaper. Clearing under the same critical section as every other
+             * reader and writer keeps the slot ours for the whole operation.
+             */
+            task_slot_clear_locked(&g_tasks[i]);
             rc = 0;
             break;
         }

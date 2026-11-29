@@ -39,6 +39,39 @@ static bool g_initialised;
 static k_u32_t g_next_cpu;
 
 /*
+ * The clock and the size of the sleeper table are also read by the hang
+ * watchdog without the scheduler lock (`*_raw` below), from the tick of
+ * another core and from an NMI. Every access therefore goes through atomic
+ * builtins: a plain increment against an atomic load is a data race even
+ * though the writer holds the scheduler lock. The array itself stays a plain
+ * scheduler-owned table; the raw reader is a best-effort sample.
+ */
+static k_u32_t ticks_get(void)
+{
+    return __atomic_load_n(&g_ticks, __ATOMIC_RELAXED);
+}
+
+static void ticks_set(k_u32_t value)
+{
+    __atomic_store_n(&g_ticks, value, __ATOMIC_RELAXED);
+}
+
+static void ticks_inc(void)
+{
+    __atomic_add_fetch(&g_ticks, 1u, __ATOMIC_RELAXED);
+}
+
+static k_size_t sleeping_count_get(void)
+{
+    return (k_size_t)__atomic_load_n(&g_sleeping_count, __ATOMIC_RELAXED);
+}
+
+static void sleeping_count_set(k_size_t value)
+{
+    __atomic_store_n(&g_sleeping_count, (k_size_t)value, __ATOMIC_RELAXED);
+}
+
+/*
  * The cores the scheduler has handed a task to and not told yet, one bit each,
  * and the count of the hand-overs since the boot.
  *
@@ -226,11 +259,13 @@ static void sleep_remove_locked(struct task *t)
 {
     k_size_t i;
 
-    for (i = 0; i < g_sleeping_count; i++) {
+    for (i = 0; i < sleeping_count_get(); i++) {
         if (g_sleeping[i] == t) {
-            g_sleeping_count--;
-            g_sleeping[i] = g_sleeping[g_sleeping_count];
-            g_sleeping[g_sleeping_count] = NULL;
+            k_size_t last = sleeping_count_get() - 1u;
+
+            g_sleeping[i] = g_sleeping[last];
+            g_sleeping[last] = NULL;
+            sleeping_count_set(last);
             return;
         }
     }
@@ -328,8 +363,8 @@ void k_sched_init(void)
     k_cpu_init();
     memset(g_queues, 0, sizeof(g_queues));
     memset(g_sleeping, 0, sizeof(g_sleeping));
-    g_sleeping_count = 0;
-    g_ticks = 0;
+    sleeping_count_set(0u);
+    ticks_set(0u);
     g_next_cpu = 0;
     g_initialised = true;
     sched_unlock();
@@ -356,12 +391,12 @@ void k_sched_tick(void)
      * the plain one: the machine has a millisecond, a core has its ticks.
      */
     if (self->id == 0u) {
-        g_ticks++;
+        ticks_inc();
     }
     self->ticks++;
 
     /* Wake up the tasks whose timeout has expired. */
-    while (i < g_sleeping_count) {
+    while (i < sleeping_count_get()) {
         struct task *t = g_sleeping[i];
         bool interrupted = task_signal_interrupts(t);
 
@@ -371,9 +406,11 @@ void k_sched_tick(void)
          * handler of a signal that arrived in the first millisecond. An
          * ignored signal and the default SIGCHLD do not wake anybody.
          */
-        if ((t->wake_tick <= g_ticks || interrupted) && t->state == TASK_STATE_SLEEPING) {
-            g_sleeping[i] = g_sleeping[g_sleeping_count - 1];
-            g_sleeping_count--;
+        if ((t->wake_tick <= ticks_get() || interrupted) && t->state == TASK_STATE_SLEEPING) {
+            k_size_t last = sleeping_count_get() - 1u;
+
+            g_sleeping[i] = g_sleeping[last];
+            sleeping_count_set(last);
             t->state = t->wake_state;
             if (t->state == TASK_STATE_READY || t->state == TASK_STATE_RUNNING) {
                 ready_enqueue(t);
@@ -469,7 +506,18 @@ void k_sched_tick(void)
     /* A sleeping task of another core came back above: that core starts it
      * now instead of at its own next tick. */
     k_sched_wake_flush();
+
+    /*
+     * The detector reads the task table and the sleeper table: a slot can be
+     * reaped or a sleeper removed by another core at any moment. Take the
+     * scheduler lock for the check and for the dump it decides to print, so
+     * the snapshot is coherent and the race detector sees the same lock as
+     * the writers of the two tables (task_reap, k_sched_sleep_unless). The
+     * NMI trigger stays lock-free: it may arrive with this very lock held.
+     */
+    sched_lock();
     k_watchdog_check();
+    sched_unlock();
 }
 
 void k_sched_set_quantum(k_u32_t ticks)
@@ -509,7 +557,7 @@ k_u32_t k_sched_ticks(void)
     k_u32_t ticks;
 
     sched_lock();
-    ticks = g_ticks;
+    ticks = ticks_get();
     sched_unlock();
 
     return ticks;
@@ -517,7 +565,7 @@ k_u32_t k_sched_ticks(void)
 
 k_u32_t k_sched_ticks_raw(void)
 {
-    return __atomic_load_n(&g_ticks, __ATOMIC_RELAXED);
+    return ticks_get();
 }
 
 k_u32_t k_sched_cpu_ticks(k_u32_t cpu)
@@ -623,12 +671,15 @@ bool k_sched_sleep_unless(k_u32_t ms, const bool *stop)
      * the rest of the millisecond a tick was counted in.
      */
     deadline_us = k_port_uptime_us() + (k_u64_t)ms * 1000u;
-    self->wake_tick = g_ticks + ms;
+    self->wake_tick = ticks_get() + ms;
     self->cpu_stamp_ms = k_sched_uptime_ms();
     /* A sleeping task is not in the run queue. */
     ready_remove(self);
-    if (g_sleeping_count < TASK_MAX_TASKS) {
-        g_sleeping[g_sleeping_count++] = self;
+    if (sleeping_count_get() < TASK_MAX_TASKS) {
+        k_size_t slot = sleeping_count_get();
+
+        g_sleeping[slot] = self;
+        sleeping_count_set(slot + 1u);
     }
     sched_unlock();
 
@@ -698,12 +749,15 @@ bool k_sched_sleep_unless(k_u32_t ms, const bool *stop)
             sleep_remove_locked(self);
             ready_remove(self);
             self->state = TASK_STATE_SLEEPING;
-            if (g_sleeping_count < TASK_MAX_TASKS) {
-                g_sleeping[g_sleeping_count++] = self;
+            if (sleeping_count_get() < TASK_MAX_TASKS) {
+                k_size_t slot = sleeping_count_get();
+
+                g_sleeping[slot] = self;
+                sleeping_count_set(slot + 1u);
             }
         }
 
-        self->wake_tick = g_ticks + left;
+        self->wake_tick = ticks_get() + left;
 
         sched_unlock();
 
@@ -1011,7 +1065,7 @@ struct task *k_sched_claim_next(void)
         next->runtime_ticks++;
     }
 
-    next->last_run_tick = g_ticks;
+    next->last_run_tick = ticks_get();
     self->current = next;
     __atomic_store_n(&next->cpu, cpu, __ATOMIC_RELAXED);
 
@@ -1054,7 +1108,7 @@ k_size_t k_sched_sleeping_count(void)
     k_size_t count;
 
     sched_lock();
-    count = g_sleeping_count;
+    count = sleeping_count_get();
     sched_unlock();
 
     return count;
@@ -1075,7 +1129,7 @@ k_size_t k_sched_sleepers(struct k_sched_sleeper *out, k_size_t max)
     }
 
     sched_lock();
-    count = K_MIN(max, g_sleeping_count);
+    count = K_MIN(max, sleeping_count_get());
     for (i = 0u; i < count; i++) {
         const struct task *t = g_sleeping[i];
 
@@ -1098,7 +1152,7 @@ k_size_t k_sched_sleepers_raw(struct k_sched_sleeper *out, k_size_t max)
         return 0u;
     }
 
-    count = __atomic_load_n(&g_sleeping_count, __ATOMIC_RELAXED);
+    count = sleeping_count_get();
     if (count > TASK_MAX_TASKS) {
         count = TASK_MAX_TASKS;
     }
@@ -1270,7 +1324,7 @@ void k_sched_task_running(struct task *t)
     self->current = t;
     t->state = TASK_STATE_RUNNING;
     t->runtime_ticks++;
-    t->last_run_tick = g_ticks;
+    t->last_run_tick = ticks_get();
     sched_unlock();
 }
 

@@ -25,6 +25,14 @@
 
 #define MUTEX_DBG_MAX 64
 
+/*
+ * The hang watchdog reads this registry without a lock, from the tick of
+ * another core and from an NMI. Every field is therefore touched with atomic
+ * builtins: a plain read of `name` in the snapshot races with the plain write
+ * in the update of a mutex on another core, and the race detector names the
+ * pair (lock.c:151 against lock.c:130). A torn pointer is harmless here - the
+ * dump either prints the old name or the new one - but a data race is not.
+ */
 struct mutex_dbg_entry {
     const k_mutex_t *key;
     const char *name;
@@ -73,10 +81,10 @@ void k_mutex_debug_init(void)
     }
 
     for (i = 0; i < MUTEX_DBG_MAX; i++) {
-        fresh[i].key = NULL;
-        fresh[i].name = NULL;
-        fresh[i].owner_pid = 0u;
-        fresh[i].depth = 0u;
+        __atomic_store_n(&fresh[i].key, (const k_mutex_t *)NULL, __ATOMIC_RELAXED);
+        __atomic_store_n(&fresh[i].name, (const char *)NULL, __ATOMIC_RELAXED);
+        __atomic_store_n(&fresh[i].owner_pid, 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&fresh[i].depth, 0u, __ATOMIC_RELAXED);
     }
 
     g_mutex_dbg = fresh;
@@ -93,18 +101,18 @@ static void mutex_dbg_register(k_mutex_t *mutex)
 
     k_port_enter_critical();
     for (i = 0; i < g_mutex_dbg_count; i++) {
-        if (g_mutex_dbg[i].key == mutex) {
-            g_mutex_dbg[i].name = mutex->name;
+        if (__atomic_load_n(&g_mutex_dbg[i].key, __ATOMIC_RELAXED) == mutex) {
+            __atomic_store_n(&g_mutex_dbg[i].name, mutex->name, __ATOMIC_RELAXED);
             k_port_exit_critical();
             return;
         }
     }
     if (g_mutex_dbg_count < MUTEX_DBG_MAX) {
         k_u16_t slot = g_mutex_dbg_count;
-        g_mutex_dbg[slot].key = mutex;
-        g_mutex_dbg[slot].name = mutex->name;
-        g_mutex_dbg[slot].owner_pid = 0u;
-        g_mutex_dbg[slot].depth = 0u;
+        __atomic_store_n(&g_mutex_dbg[slot].key, mutex, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_mutex_dbg[slot].name, mutex->name, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_mutex_dbg[slot].owner_pid, 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_mutex_dbg[slot].depth, 0u, __ATOMIC_RELAXED);
         __atomic_store_n(&g_mutex_dbg_count, (k_u16_t)(slot + 1u), __ATOMIC_RELEASE);
     }
     k_port_exit_critical();
@@ -124,10 +132,10 @@ static void mutex_dbg_update(k_mutex_t *mutex, k_u32_t owner_pid, k_u16_t depth)
     }
 
     for (i = 0; i < count; i++) {
-        if (g_mutex_dbg[i].key == mutex) {
+        if (__atomic_load_n(&g_mutex_dbg[i].key, __ATOMIC_RELAXED) == mutex) {
             __atomic_store_n(&g_mutex_dbg[i].owner_pid, owner_pid, __ATOMIC_RELAXED);
             __atomic_store_n(&g_mutex_dbg[i].depth, depth, __ATOMIC_RELAXED);
-            g_mutex_dbg[i].name = mutex->name;
+            __atomic_store_n(&g_mutex_dbg[i].name, mutex->name, __ATOMIC_RELAXED);
             return;
         }
     }
@@ -148,7 +156,7 @@ k_size_t k_mutex_debug_snapshot(struct k_mutex_debug_info *out, k_size_t max)
     }
 
     for (i = 0; i < count && n < max; i++) {
-        out[n].name = g_mutex_dbg[i].name;
+        out[n].name = __atomic_load_n(&g_mutex_dbg[i].name, __ATOMIC_RELAXED);
         out[n].owner_pid = __atomic_load_n(&g_mutex_dbg[i].owner_pid, __ATOMIC_RELAXED);
         out[n].depth = __atomic_load_n(&g_mutex_dbg[i].depth, __ATOMIC_RELAXED);
         n++;
@@ -262,14 +270,28 @@ int k_mutex_destroy(k_mutex_t *mutex)
     k_port_enter_critical();
     if (g_mutex_dbg != NULL) {
         for (i = 0; i < g_mutex_dbg_count; i++) {
-            if (g_mutex_dbg[i].key == mutex) {
-                g_mutex_dbg[i] = g_mutex_dbg[g_mutex_dbg_count - 1u];
-                g_mutex_dbg[g_mutex_dbg_count - 1u].key = NULL;
-                g_mutex_dbg[g_mutex_dbg_count - 1u].name = NULL;
-                g_mutex_dbg[g_mutex_dbg_count - 1u].owner_pid = 0u;
-                g_mutex_dbg[g_mutex_dbg_count - 1u].depth = 0u;
-                __atomic_store_n(&g_mutex_dbg_count, (k_u16_t)(g_mutex_dbg_count - 1u),
-                                 __ATOMIC_RELEASE);
+            if (__atomic_load_n(&g_mutex_dbg[i].key, __ATOMIC_RELAXED) == mutex) {
+                k_u16_t last = (k_u16_t)(g_mutex_dbg_count - 1u);
+                struct mutex_dbg_entry moved;
+
+                /* Copy through locals: a struct assignment would write the
+                 * fields of the registry non-atomically, which the watchdog
+                 * snapshot could observe from another core. */
+                moved.key = __atomic_load_n(&g_mutex_dbg[last].key, __ATOMIC_RELAXED);
+                moved.name = __atomic_load_n(&g_mutex_dbg[last].name, __ATOMIC_RELAXED);
+                moved.owner_pid = __atomic_load_n(&g_mutex_dbg[last].owner_pid, __ATOMIC_RELAXED);
+                moved.depth = __atomic_load_n(&g_mutex_dbg[last].depth, __ATOMIC_RELAXED);
+
+                __atomic_store_n(&g_mutex_dbg[i].key, moved.key, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg[i].name, moved.name, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg[i].owner_pid, moved.owner_pid, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg[i].depth, moved.depth, __ATOMIC_RELAXED);
+
+                __atomic_store_n(&g_mutex_dbg[last].key, (const k_mutex_t *)NULL, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg[last].name, (const char *)NULL, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg[last].owner_pid, 0u, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg[last].depth, 0u, __ATOMIC_RELAXED);
+                __atomic_store_n(&g_mutex_dbg_count, last, __ATOMIC_RELEASE);
                 break;
             }
         }
