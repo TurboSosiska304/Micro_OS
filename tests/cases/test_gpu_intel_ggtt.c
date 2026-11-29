@@ -123,23 +123,127 @@ static void test_free_run_and_exclusions(void)
     KT_CHECK(run.original == (0x000000008000ULL | GPU_INTEL_GTT_PRESENT));
 }
 
-static void test_free_run_requires_guards(void)
+static void test_heterogeneous_scratch_run_is_borrowable(void)
 {
     struct gpu_intel_gtt_run run;
+    struct gpu_intel_gtt_range excluded[2];
+    k_u64_t snapshot[16];
+    k_u64_t saved[3];
+    k_u64_t physical[3];
+    k_u32_t i;
     enum gpu_intel_ggtt_result rc;
 
-    ktest_begin("gpu-intel: an unguarded scratch run is not a free GGTT run");
+    ktest_begin("gpu-intel: a heterogeneous scratch window is borrowed and restored exactly");
+
+    /* No identical scratch run exists: every PTE has a different value. */
+    for (i = 0u; i < 16u; i++) {
+        g_entries[i] = (0x000000008000ULL + (k_u64_t)i * 0x10u) | GPU_INTEL_GTT_PRESENT;
+        snapshot[i] = g_entries[i];
+    }
+    /* Live plane 6..7 and live cursor 12 must stay untouched. */
+    excluded[0] = (struct gpu_intel_gtt_range){6u, 2u};
+    excluded[1] = (struct gpu_intel_gtt_range){12u, 1u};
+
+    rc = gpu_intel_ggtt_find_free(g_entries, 16u, 3u, excluded, 2u, &run);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    if (rc != GPU_INTEL_GGTT_OK) {
+        return;
+    }
+    KT_CHECK_INT_EQ(run.count, 3);
+    KT_CHECK(run.start > 0u);
+    KT_CHECK(run.start + run.count < 16u);
+
+    physical[0] = 0x000000100000ULL;
+    physical[1] = 0x000000180000ULL;
+    physical[2] = 0x000000120000ULL;
+    rc = gpu_intel_ggtt_install(g_entries, 16u, &run, physical, saved);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    if (rc != GPU_INTEL_GGTT_OK) {
+        return;
+    }
+    for (i = 0u; i < 3u; i++) {
+        KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GTT_PRESENT));
+    }
+    for (i = 0u; i < 16u; i++) {
+        if (i < run.start || i >= run.start + run.count) {
+            KT_CHECK(g_entries[i] == snapshot[i]);
+        }
+    }
+    KT_CHECK(g_entries[run.start - 1u] == snapshot[run.start - 1u]);
+    KT_CHECK(g_entries[run.start + run.count] == snapshot[run.start + run.count]);
+    for (i = 6u; i < 8u; i++) {
+        KT_CHECK(g_entries[i] == snapshot[i]);
+    }
+    KT_CHECK(g_entries[12u] == snapshot[12u]);
+
+    rc = gpu_intel_ggtt_restore(g_entries, 16u, &run, saved);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    for (i = 0u; i < 16u; i++) {
+        KT_CHECK(g_entries[i] == snapshot[i]);
+    }
+}
+
+static void test_unguarded_unmapped_run_is_borrowable(void)
+{
+    struct gpu_intel_gtt_run run;
+    k_u64_t snapshot[4];
+    k_u64_t saved[2];
+    k_u32_t i;
+    enum gpu_intel_ggtt_result rc;
+
+    ktest_begin("gpu-intel: an unmapped window with no identical guards is borrowable");
 
     g_entries[0] = 0x000000009000ULL | GPU_INTEL_GTT_PRESENT;
-    g_entries[1] = 0x000000008000ULL | GPU_INTEL_GTT_PRESENT;
-    g_entries[2] = 0x000000008000ULL | GPU_INTEL_GTT_PRESENT;
-    g_entries[3] = 0x000000009000ULL | GPU_INTEL_GTT_PRESENT;
-    rc = gpu_intel_ggtt_find_free(g_entries, 4u, 1u, NULL, 0u, &run);
-    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_NO_FREE);
-
     g_entries[1] = 0u;
     g_entries[2] = 0u;
-    rc = gpu_intel_ggtt_find_free(g_entries, 4u, 1u, NULL, 0u, &run);
+    g_entries[3] = 0x000000009000ULL | GPU_INTEL_GTT_PRESENT;
+    for (i = 0u; i < 4u; i++) {
+        snapshot[i] = g_entries[i];
+    }
+
+    rc = gpu_intel_ggtt_find_free(g_entries, 4u, 2u, NULL, 0u, &run);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    if (rc != GPU_INTEL_GGTT_OK) {
+        return;
+    }
+
+    rc = gpu_intel_ggtt_borrow(g_entries, 4u, &run, 0x000000100000ULL, saved);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    if (rc != GPU_INTEL_GGTT_OK) {
+        return;
+    }
+    KT_CHECK(g_entries[run.start] == (0x000000100000ULL | GPU_INTEL_GTT_PRESENT));
+    KT_CHECK(g_entries[run.start + 1u] == (0x000000101000ULL | GPU_INTEL_GTT_PRESENT));
+    for (i = 0u; i < 4u; i++) {
+        if (i < run.start || i >= run.start + 2u) {
+            KT_CHECK(g_entries[i] == snapshot[i]);
+        }
+    }
+
+    rc = gpu_intel_ggtt_restore(g_entries, 4u, &run, saved);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    for (i = 0u; i < 4u; i++) {
+        KT_CHECK(g_entries[i] == snapshot[i]);
+    }
+}
+
+static void test_no_free_window_when_all_entries_are_live(void)
+{
+    struct gpu_intel_gtt_run run;
+    struct gpu_intel_gtt_range excluded[1];
+    k_u32_t i;
+    enum gpu_intel_ggtt_result rc;
+
+    ktest_begin("gpu-intel: an aperture with no unclaimed window refuses a GGTT run");
+
+    for (i = 0u; i < 16u; i++) {
+        g_entries[i] = 0x000000008000ULL | GPU_INTEL_GTT_PRESENT;
+    }
+    /* One live range covers every PTE, so no run has free guards. */
+    excluded[0] = (struct gpu_intel_gtt_range){0u, 16u};
+    rc = gpu_intel_ggtt_find_free(g_entries, 16u, 1u, excluded, 1u, &run);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_NO_FREE);
+    rc = gpu_intel_ggtt_find_free(g_entries, 16u, 3u, excluded, 1u, &run);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_NO_FREE);
 }
 
@@ -163,7 +267,7 @@ static void test_borrow_and_restore(void)
         return;
     }
 
-    rc = gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, &saved);
+    rc = gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, saved);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
     KT_CHECK(g_entries[run.start] == (0x000000100000ULL | GPU_INTEL_GTT_PRESENT));
     KT_CHECK(g_entries[run.start + 1u] == (0x000000101000ULL | GPU_INTEL_GTT_PRESENT));
@@ -201,7 +305,7 @@ static void test_install_fragmented_pages(void)
     physical[0] = 0x000000100000ULL;
     physical[1] = 0x000000180000ULL;
     physical[2] = 0x000000120000ULL;
-    rc = gpu_intel_ggtt_install(g_entries, 32u, &run, physical, &saved);
+    rc = gpu_intel_ggtt_install(g_entries, 32u, &run, physical, saved);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
     for (i = 0u; i < run.count; i++) {
         KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GTT_PRESENT));
@@ -234,9 +338,10 @@ static void test_unmapped_run_is_free(void)
     KT_CHECK_INT_EQ(run.count, 2);
     KT_CHECK(run.original == 0x2u);
 
-    KT_CHECK_INT_EQ(gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, &saved),
+    KT_CHECK_INT_EQ(gpu_intel_ggtt_borrow(g_entries, 32u, &run, 0x000000100000ULL, saved),
                     GPU_INTEL_GGTT_OK);
-    KT_CHECK(saved == 0x2u);
+    KT_CHECK(saved[0] == 0x2u);
+    KT_CHECK(saved[1] == 0x2u);
     KT_CHECK(g_entries[0] == 0x2u);
     KT_CHECK(g_entries[1] == (0x000000100000ULL | GPU_INTEL_GTT_PRESENT));
     KT_CHECK(g_entries[2] == (0x000000101000ULL | GPU_INTEL_GTT_PRESENT));
@@ -400,13 +505,13 @@ static void test_nonuniform_identity_ggtt_is_borrowable(void)
         return;
     }
     for (i = 0u; i < 4u; i++) {
-        KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GGTT_PRESENT));
+        KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GTT_PRESENT));
     }
 
     rc = gpu_intel_ggtt_restore(g_entries, 32u, &run, saved);
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
     for (i = 0u; i < 32u; i++) {
-        KT_CHECK(g_entries[i] == ((k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE | GPU_INTEL_GGTT_PRESENT));
+        KT_CHECK(g_entries[i] == ((k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE | GPU_INTEL_GTT_PRESENT));
     }
 }
 
@@ -416,7 +521,9 @@ void test_gpu_intel_ggtt(void)
     test_linear_rgb565_frame();
     test_yf_padding_and_fragmentation();
     test_free_run_and_exclusions();
-    test_free_run_requires_guards();
+    test_heterogeneous_scratch_run_is_borrowable();
+    test_unguarded_unmapped_run_is_borrowable();
+    test_no_free_window_when_all_entries_are_live();
     test_borrow_and_restore();
     test_install_fragmented_pages();
     test_unmapped_run_is_free();
