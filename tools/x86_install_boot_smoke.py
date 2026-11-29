@@ -105,13 +105,16 @@ def find_firmware():
 
 class UefiMachine:
     def __init__(self, image: str, code: str, varsfd: str, workdir: str, memory: str = "512",
-                 extra_args: list | None = None):
+                 extra_args: list | None = None, drive_args: list | None = None):
         self.image = image
         self.code = code
         self.varsfd = varsfd
         self.workdir = workdir
         self.memory = memory
         self.extra_args = list(extra_args or [])
+        self.drive_args = list(drive_args) if drive_args is not None else [
+            "-drive", f"file={self.image},format=raw,if=ide,index=0",
+        ]
         self.process: subprocess.Popen | None = None
         self.transcript = ""
         self.pending = ""
@@ -121,9 +124,7 @@ class UefiMachine:
             "qemu-system-x86_64", "-machine", "q35", "-m", self.memory,
             "-drive", f"if=pflash,format=raw,readonly=on,file={self.code}",
             "-drive", f"if=pflash,format=raw,file={self.varsfd}",
-            "-drive", f"file={self.image},format=raw,if=ide,index=0",
-            "-nographic", "-no-reboot",
-        ] + self.extra_args
+        ] + self.drive_args + ["-nographic", "-no-reboot"] + self.extra_args
 
     def open(self, timeout: float) -> str:
         self.process = subprocess.Popen(self.command(), stdin=subprocess.PIPE,
@@ -304,7 +305,7 @@ def run_smoke(args, code, vars_src, work: str) -> int:
 
     # Boot 1: live system on target disk, install to free gap.
     answers = {}
-    with UefiMachine(target, code, vars1, work, extra_args=[
+    with UefiMachine(target, code, vars1, work, drive_args=[
         "-drive", f"file={target},format=raw,if=none,id=nvme0,cache=writeback",
         "-device", "nvme,serial=target,drive=nvme0,logical_block_size=1024,physical_block_size=1024",
     ]) as vm:
