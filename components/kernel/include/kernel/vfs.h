@@ -9,7 +9,7 @@
 
 #include "kernel/types.h"
 
-#define VFS_MAX_MOUNTS 4
+#define VFS_MAX_MOUNTS 8
 #define VFS_MAX_TYPES 4
 #define VFS_TYPE_NAME_MAX 16
 #define VFS_NAME_MAX 32
