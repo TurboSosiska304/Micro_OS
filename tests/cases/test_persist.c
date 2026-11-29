@@ -47,6 +47,7 @@ static void cleanup(void)
 {
     (void)vfs_umount("/persist");
     (void)vfs_umount("/");
+    (void)vfs_unregister_type("ramfs");
     (void)ramfs_vfs_reset();
     (void)k_blockdev_unregister(&g_root);
     mfs_ram_free(&g_memory);
@@ -55,7 +56,7 @@ static void cleanup(void)
 static void setup_ro_root(void)
 {
     cleanup();
-    KT_CHECK_INT_EQ(mfs_ram_init(&g_memory, 128u), 0);
+    KT_CHECK_INT_EQ(mfs_ram_init(&g_memory, 256u), 0);
     mfs_ram_device(&g_memory, &g_root);
     g_root.name = "proot";
     g_gate_read = g_root.ops->read;
@@ -66,11 +67,12 @@ static void setup_ro_root(void)
     g_gate_ops.writes = gated_writes;
     g_root.ops = &g_gate_ops;
     g_gate_open = true;
-    KT_CHECK_INT_EQ(mfs_format(&g_root, 32u), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_format(&g_root, 64), MFS_OK);
     KT_CHECK_INT_EQ(k_blockdev_register(&g_root), 0);
     KT_CHECK_INT_EQ(mfs_vfs_register_type(), 0);
     KT_CHECK_INT_EQ(vfs_mount_type("/", "mfs", "proot"), 0);
     KT_CHECK_INT_EQ(vfs_mkdir_p("/etc"), 0);
+    KT_CHECK_INT_EQ(vfs_mkdir_p("/persist"), 0);
     KT_CHECK_INT_EQ(vfs_mount_root_writes("/", "proot"), KERR_ROFS);
     KT_CHECK(vfs_mount_is_read_only(0));
 }
@@ -143,14 +145,15 @@ static void test_installed_root_no_redirect(void)
     ktest_begin("persist: writable root keeps /etc on root (no redirect)");
 
     cleanup();
-    KT_CHECK_INT_EQ(mfs_ram_init(&g_memory, 128u), 0);
+    KT_CHECK_INT_EQ(mfs_ram_init(&g_memory, 256u), 0);
     mfs_ram_device(&g_memory, &g_root);
     g_root.name = "iroot";
-    KT_CHECK_INT_EQ(mfs_format(&g_root, 32u), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_format(&g_root, 64), MFS_OK);
     KT_CHECK_INT_EQ(k_blockdev_register(&g_root), 0);
     KT_CHECK_INT_EQ(mfs_vfs_register_type(), 0);
     KT_CHECK_INT_EQ(vfs_mount_type("/", "mfs", "iroot"), 0);
     KT_CHECK_INT_EQ(vfs_mkdir_p("/etc"), 0);
+    KT_CHECK_INT_EQ(vfs_mkdir_p("/persist"), 0);
 
     KT_CHECK_INT_EQ(ramfs_vfs_register_type(), 0);
     KT_CHECK_INT_EQ(vfs_mount_type("/persist", "ramfs", NULL), 0);
