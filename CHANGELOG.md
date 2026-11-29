@@ -10,6 +10,15 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [2.4.2] - 2026-11-29
+
+The frame goes through the device (fb follows the plane format), the WiFi
+firmware and its licence travel inside the image, the volume is 1 GiB and
+published as `.xz`, the window server wakes on input instead of a tick, and the
+address space has a reference count with an atomic CR3 claim: the third SMP race
+of the many cores is closed. Ten runs of `x86-smoke` on eight cores pass
+431/431.
+
 ## [2.4.1] - 2026-11-28
 
 The eight cores are back. `g_spaces` in `mm.c` had no lock, so two `exec`s on
