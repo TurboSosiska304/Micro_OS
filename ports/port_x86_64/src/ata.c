@@ -954,11 +954,11 @@ static int ata_sync(void *ctx)
     }
 
     for (attempt = 0; attempt < ATA_ATTEMPTS; attempt++) {
-        kinfo("ata0: flush attempt %u: command=0x%02x port=0x%04x STATUS=0x%02x "
-              "ALT_STATUS=0x%02x budget=%u ms",
-              (unsigned)attempt + 1u, (unsigned)ATA_CMD_FLUSH, (unsigned)(ATA_IO + ATA_COMMAND),
-              (unsigned)port_inb(ATA_IO + ATA_STATUS), (unsigned)port_inb(ATA_CONTROL),
-              ATA_TIMEOUT_MS);
+        kdebug("ata0: flush attempt %u: command=0xe7 port=0x%04x STATUS=0x%02x "
+               "ALT_STATUS=0x%02x budget=%u ms",
+               (unsigned)attempt + 1u, (unsigned)(ATA_IO + ATA_COMMAND),
+               (unsigned)port_inb(ATA_IO + ATA_STATUS), (unsigned)port_inb(ATA_CONTROL),
+               ATA_TIMEOUT_MS);
 
         if (ata_command(ATA_CMD_FLUSH, 0, 0) && ata_wait("flush-done", 0, ATA_CMD_FLUSH)) {
             rc = 0;

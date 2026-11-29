@@ -720,7 +720,7 @@ On x86 the dump can be triggered manually by QEMU NMI or COM1 debug byte
 contain a diagnosis instead of only a timeout. The wait-loop audit is in
 `docs/hangs.md`.
 
-### The page cache hangs `ata_sync` (2.6: code fixed, run pending)
+### The page cache hangs `ata_sync` and breaks cut semantics (2.6, open)
 
 Three attempts (2.2, 2.3, 2.5) were reverted. The 2.5 one had every gate green
 except `x86-cut-smoke`, which hangs on the baseline after a 6 MiB write; a gdb
@@ -728,41 +728,83 @@ sample at the hang shows `ata_sync` under `cache_sync`, and a watchdog dump from
 another run shows one anonymous mutex held by `init`. The stack, `g_lock`,
 `mfs.s_lock` and the owner pid were never captured together.
 
-What the code says, from a read of the disk layer on `release_candidate` (no
-page cache in this tree):
+`feature/atafix` (merged into `release_candidate`) removed the ATA-side hang:
+`ata_sync()` now takes the channel mutex and waits with interrupts on, and every
+wait logs command/budget/STATUS/ALT_STATUS/pid/cpu and dumps held mutex owners
+on a slow or failed flush. The block cache also releases `g_blockdev_lock`
+across write-back in `cache_flush_all_dropped()`, and `mfs_fsync()` runs the
+medium barrier outside `mfs.s_lock`. On the current tree without the page cache
+`x86-cut-smoke` is 105/105.
 
-* `cache_sync()` and `cache_flush()` already left `g_blockdev_lock` before
-  `dev->ops->sync()`/`flush()`. The write-back before that barrier did **not**:
-  `cache_flush_all()` held the lock across every device write, including the
-  one a cut path asks for. The sync and flush paths now use
-  `cache_flush_all_dropped()`, which copies a dirty run into the staging
-  buffer, releases the lock for the medium command, and only clears the dirty
-  bits of boxes whose bytes are still the ones it wrote. In-lock paths give
-  up the staging buffer while that flush is in flight and write one sector at
-  a time.
-* `mfs_sync()` and `mfs_fsync()` held `mfs.s_lock` across the device barrier;
-  `mfs_fsync()` now releases it before `k_blockdev_flush()`. The ordering
-  barriers of the journal (`journal_flush()`, table growth, the data-before-
-  metadata barriers of an append) still hold `s_lock` on purpose - releasing
-  one there would let another task write between two steps of ADR 0059.
-* `ata_sync()` was the only command of the driver that took neither
-  `g_ata_lock` nor left the interrupts on. It could write a FLUSH into a
-  channel a bus master was still using and mask the IRQ that ended that
-  transfer, while the scheduler stopped for up to two budgets of five
-  seconds. Sync and PIO now take the channel mutex; the sync waits with the
-  interrupts on, so the tick and the disk line stay live.
+With `feature/pc3` merged on top of that tree, `x86-cut-smoke` became **59/105**:
+all failures are "the file written before the cut is whole" / "the draft is whole
+or absent" after a power cut in the middle of a write. The hang is gone; the
+cut-semantic contract (ADR 0047: a file being written is a draft until close,
+a cut leaves it whole or absent) is not.
 
-Every wait now writes a line before it starts (register, command, budget) and
-a warning when it gives up (elapsed, `STATUS`, `ALT_STATUS`, `COMMAND`, pid,
-cpu). A flush that lasts more than 100 ms also dumps the held mutexes with
-their owners, which is the snapshot the earlier hangs never had. The host test
-`blockdev-sync-lock` holds a fake device that answers only after another task
-has read through the cached view; it fails (rather than hanging) if a sync
-waits on a device with the cache lock held.
+#### What breaks it (code diagnosis, `feature/pc3`)
 
-Still to check by a run, not by reading: `x86-cut-smoke` on the cache branch
-after a rebase of `feature/pc3` onto this tree, with the new trace in the log;
-whether the page-cache writeback task is the task that needs `mfs.s_lock`;
-and `make test`/`make test-tsan` for the new lock-dropping flush. The code
-answer above does not replace the gdb snapshot - it says where to look when
-the hang repeats.
+1. **Normal VFS writes go into the page cache, not through MFS write/close.**
+   `vfs_read`/`vfs_write` route to `pagecache_read`/`pagecache_write` when the
+   ops have `readpage` and `writepage` (`components/kernel/src/vfs.c`, around
+   the pagecache branches in read/write/truncate/sync/close). `pagecache_write`
+   copies bytes into dirty RAM pages and updates `file->offset/size`; it does not
+   make the file durable and does not preserve the MFS "draft until close"
+   invariant.
+
+2. **Writeback commits metadata per page, not per file close.**
+   `vfs_write_page` (`components/mfs/src/mfs_vfs.c`) calls `mfs_write_at`.
+   `mfs_write_at` (`components/mfs/src/mfs.c`) takes `s_lock`, begins a
+   transaction, runs `mfs_write_locked`, updates the inode size/first_block,
+   clears `MFS_INODE_PENDING`, writes the inode and commits the transaction. Each
+   pagecache writeback therefore makes partial data visible as a committed file
+   update. A cut after such a writeback leaves a file that exists with partial
+   content — exactly "not whole, not absent".
+
+3. **Writeback is asynchronous and unordered with respect to close.**
+   Dirty pages can be written by `pagecache_tick()` (`pagecache.c`), by eviction
+   in `page_evict_one()`, or by explicit sync paths. Tick/eviction can run while
+   the file is still open; they drop `g_lock` around I/O and write contiguous
+   dirty runs. There is no barrier that says "data pages of this draft file reach
+   the medium only as part of the close/commit that publishes it".
+
+4. **`pagecache_sync_file` is not an MFS draft commit.**
+   It writes dirty pages and then calls `ops->sync(fs, inode)`, which in MFS is
+   `mfs_sync()` (global sync), not `mfs_close()`/`mfs_fsync()` of the draft file.
+   It does not carry the PENDING->committed close transaction. `vfs_fsync`
+   delegates to `pagecache_sync_file`, so fsync also lacks the draft-publish
+   semantics.
+
+5. **Close/metadata interaction is fragile under writeback.**
+   `vfs_close_file` refreshes `file->file.size/first_block/pending` from the on-
+   disk inode when pagecache is active and the MFS handle is not dirty, then
+   calls `mfs_close()`. If writeback already committed inode updates through
+   `mfs_write_at`, the MFS handle may no longer be PENDING/dirty in the way
+   `mfs_close_locked()` expects for a draft publish. The close path needs an
+   explicit rule: either pagecache owns the data and close commits one final
+   metadata transaction over the pagecache-visible size, or writeback must never
+   publish metadata for an open draft.
+
+6. **Dropped-lock writeback has the same dirty/visibility hazard the blockdev
+   cache had.** `page_writeback_locked()` clears `PC_DIRTY` before dropping
+   `g_lock` and restoring it on I/O error. `page_writeback_range_locked()` does
+   the same for a run. If a page is dirtied again while I/O is in flight, the
+   current code restores dirty on error; on success it leaves it clean if the
+   page was not marked again in that path. The fifth attempt must prove this with
+   a concurrent writer, as `blockdev-sync-lock` does for the block cache.
+
+#### What the fifth attempt has to prove
+
+* A cut during a write leaves the target file whole or absent on MFS, never
+  partial; `x86-cut-smoke` 105/105.
+* Dirty data for an open MFS draft is not made visible by periodic writeback or
+  eviction before the close/commit that publishes it, or the publish protocol is
+  redesigned so partial publication is impossible.
+* `pagecache_tick`/eviction cannot hold `g_lock` across filesystem I/O that may
+  need MFS/blockdev locks in a conflicting order; the ata hang trace must stay
+  clean.
+* `mfs_write_at`/`writepage` must not commit a draft inode size as a normal
+  published update on every writeback unless the draft protocol is explicitly
+  changed and the cut gate covers it.
+* Sync/fsync/close paths have one clear durability contract; the host tests and
+  `x86-cut-smoke` cover it.
