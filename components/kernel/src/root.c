@@ -364,7 +364,29 @@ const char *k_root_pick_partition(const struct k_blockdev *disk)
 
     rc = partition_inventory(disk, &inv);
     if (rc != 0 || inv.entry_count == 0u) {
-        return NULL;
+        /*
+         * MBR or unrecognised table: the old behaviour picked the first
+         * partition. Keep that, but never pick an ESP.
+         */
+        const char *name = partition_name(disk, 0);
+
+        if (name == NULL) {
+            return NULL;
+        }
+
+        {
+            const struct k_blockdev *part = k_blockdev_find(name);
+
+            if (part != NULL) {
+                k_u8_t kind = partition_type_of(part);
+
+                if (kind == 0xEFu) {
+                    return partition_name(disk, 1);
+                }
+            }
+        }
+
+        return name;
     }
 
     for (i = 0u; i < inv.entry_count; i++) {
