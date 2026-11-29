@@ -243,10 +243,10 @@ static int install_after_gpt_error(const char *step, int rc, const char *disk_na
     return KSHELL_ERROR;
 }
 
-#define INSTALL_ESP_POINT "/mnt/esp"
-#define INSTALL_ESP_DIR "/mnt/esp/EFI/MICROOS"
-#define INSTALL_ESP_LOADER "/mnt/esp/EFI/MICROOS/BOOTX64.EFI"
-#define INSTALL_ESP_KERNEL "/mnt/esp/EFI/MICROOS/microos64.bin"
+#define INSTALL_ESP_POINT "/tmp/esp"
+#define INSTALL_ESP_DIR "/tmp/esp/EFI/MICROOS"
+#define INSTALL_ESP_LOADER "/tmp/esp/EFI/MICROOS/BOOTX64.EFI"
+#define INSTALL_ESP_KERNEL "/tmp/esp/EFI/MICROOS/microos64.bin"
 
 static int install_copy_file(const char *src, const char *dst)
 {
