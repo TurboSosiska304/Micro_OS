@@ -369,14 +369,34 @@ static int meta_read(k_u32_t block, void *buf)
     return dev_read(block, buf);
 }
 
-/* The device hands the changes to the medium, when it holds them back. */
-static int dev_sync(void)
+/*
+ * The device hands the changes to the medium, when it holds them back. The
+ * depth is in the trace on purpose: the ordering barriers of the journal run
+ * with s_lock held, and a wait that does not answer has to say so without a
+ * debugger. The one barrier that can run without it is the one of fsync.
+ */
+static int dev_sync_device(const struct k_blockdev *dev)
 {
-    if (g.dev == NULL || g.dev->ops->sync == NULL) {
+    int rc;
+
+    if (dev == NULL || dev->ops->sync == NULL) {
         return MFS_OK;
     }
 
-    return (g.dev->ops->sync(g.dev->ctx) == 0) ? MFS_OK : MFS_EIO;
+    kdebug("mfs: device sync with s_lock depth=%u", (unsigned)s_lock.depth);
+    rc = dev->ops->sync(dev->ctx);
+
+    if (rc != 0) {
+        kwarn("mfs: device sync failed with s_lock depth=%u", (unsigned)s_lock.depth);
+        return MFS_EIO;
+    }
+
+    return MFS_OK;
+}
+
+static int dev_sync(void)
+{
+    return dev_sync_device(g.dev);
 }
 
 /* --- the journal of a version 4 volume (ADR 0047) --- */
@@ -3174,20 +3194,25 @@ static int mfs_sync_locked(void)
  * only in the device's write-back cache. A device without that guarantee
  * answers MFS_ENOTSUP, and a caller that pretends otherwise lies.
  */
-static int mfs_flush_medium(void)
+static int mfs_flush_medium(const struct k_blockdev *dev)
 {
     int rc;
 
-    if (g.dev == NULL) {
+    if (dev == NULL) {
         return MFS_EINVAL;
     }
 
-    rc = k_blockdev_flush(g.dev);
+    rc = k_blockdev_flush(dev);
     if (rc == KERR_NOTSUP) {
         return MFS_ENOTSUP;
     }
 
-    return rc == 0 ? MFS_OK : MFS_EIO;
+    if (rc != 0) {
+        kwarn("mfs: the medium barrier failed with s_lock depth=%u", (unsigned)s_lock.depth);
+        return MFS_EIO;
+    }
+
+    return MFS_OK;
 }
 
 static int mfs_fsync_locked(struct mfs_file *file)
@@ -4908,6 +4933,7 @@ int mfs_sync(void)
 
 int mfs_fsync(struct mfs_file *file)
 {
+    const struct k_blockdev *dev;
     int rc;
 
     mfs_lock();
@@ -4927,13 +4953,19 @@ int mfs_fsync(struct mfs_file *file)
         mfs_txn_abort();
     }
 
-    /* The inode and the allocation map are one transaction. Only after that
-     * transaction is durable does the device's fsync barrier run. */
-    if (rc == MFS_OK) {
-        rc = mfs_flush_medium();
-    }
-
+    /*
+     * The inode and the allocation map are one transaction. Only after that
+     * transaction is durable does the device's fsync barrier run - and it
+     * runs with s_lock released. The transaction is complete at this point,
+     * so no other task can see half of it; a task that has to write a dirty
+     * page before the disk answers is free to take the filesystem lock.
+     */
+    dev = g.dev;
     mfs_unlock();
+
+    if (rc == MFS_OK) {
+        rc = mfs_flush_medium(dev);
+    }
 
     return rc;
 }
