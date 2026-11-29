@@ -21,8 +21,15 @@
 
 #define WDG_LINE 256
 
-static volatile bool g_triggered;
-static volatile bool g_dumping;
+/*
+ * The watchdog is called from the tick of another core and, on x86, from an
+ * NMI that arrives with arbitrary locks held. It cannot take a lock, so all
+ * three flags are accessed with atomic builtins: `volatile` alone neither
+ * synchronises nor stops the race detector from naming the plain writes of
+ * k_watchdog_init() against the atomic exchange of a trigger.
+ */
+static bool g_triggered;
+static bool g_dumping;
 static k_u32_t g_last_check_ms;
 
 static void wdg_write(const char *text)
@@ -72,14 +79,14 @@ static const char *state_name(k_u8_t state)
 
 void k_watchdog_init(void)
 {
-    g_triggered = false;
-    g_dumping = false;
-    g_last_check_ms = 0u;
+    __atomic_store_n(&g_triggered, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_dumping, false, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_last_check_ms, 0u, __ATOMIC_RELEASE);
 }
 
 bool k_watchdog_triggered(void)
 {
-    return g_triggered;
+    return __atomic_load_n(&g_triggered, __ATOMIC_ACQUIRE);
 }
 
 void k_watchdog_reset(void)
@@ -186,7 +193,7 @@ void k_watchdog_check(void)
     k_u32_t now_ticks;
     k_size_t i;
 
-    if (g_triggered) {
+    if (__atomic_load_n(&g_triggered, __ATOMIC_ACQUIRE)) {
         return;
     }
 
@@ -194,10 +201,10 @@ void k_watchdog_check(void)
     now_ms = (k_u32_t)(now_us / 1000u);
 
     /* Check at most once per second. */
-    if ((k_u32_t)(now_ms - g_last_check_ms) < 1000u) {
+    if ((k_u32_t)(now_ms - __atomic_load_n(&g_last_check_ms, __ATOMIC_ACQUIRE)) < 1000u) {
         return;
     }
-    g_last_check_ms = now_ms;
+    __atomic_store_n(&g_last_check_ms, now_ms, __ATOMIC_RELEASE);
 
     now_ticks = k_sched_ticks_raw();
 
