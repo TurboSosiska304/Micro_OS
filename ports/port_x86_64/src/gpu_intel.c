@@ -678,32 +678,125 @@ static bool gpu_intel_plane_restore(const struct gpu_intel_info *info, k_u32_t c
            gpu_intel_mmio_read(control_offset) == control;
 }
 
+/*
+ * A refusal is a capability answer and the software copy hides it. The reason
+ * is kept in these two buffers and printed where an owner can see it: a
+ * `gpu display enable --yes` on the laptop must name the criterion that failed
+ * instead of reporting only "kernel copy (rc=1)". The latch in k_blit_present
+ * calls the device once per source, so a diagnostic line is not printed on
+ * every frame of a drag.
+ */
+static char s_present_detail[160];
+static char s_present_refusal[256];
+
+static const char *gpu_intel_refusal_text(void)
+{
+    return s_present_refusal[0] != '\0' ? s_present_refusal
+                                        : "no reason recorded (the device backend was not called)";
+}
+
+static void gpu_intel_present_report(const struct gpu_intel_info *info,
+                                     const struct k_fb_surface *dst)
+{
+    (void)snprintf(s_present_refusal, sizeof(s_present_refusal),
+                   "fb %ubpp/pitch %llu vs plane %ubpp/pitch %u — %s",
+                   dst != NULL ? (unsigned)fb_bpp(dst->format) : 0u,
+                   dst != NULL ? (unsigned long long)((k_u64_t)dst->pitch *
+                                                      (k_u64_t)fb_pixel_bytes(dst->format))
+                               : 0ull,
+                   (unsigned)(info->framebuffer.bpp * 8u), (unsigned)info->framebuffer.pitch,
+                   s_present_detail);
+    kwarn("gpu: present refused: %s", s_present_refusal);
+    kshell_printf("gpu: present refused: %s\n", s_present_refusal);
+}
+
+/* The first criterion that fails, in the order present_compatible asks them. */
+static const char *gpu_intel_ready_refusal(const struct gpu_intel_info *info)
+{
+    if (!info->display_ready) {
+        return "the display is not ready";
+    }
+    if (!info->framebuffer_known) {
+        return "the framebuffer is unknown";
+    }
+    if (info->panel_pipe == GPU_INTEL_PANEL_PIPE_UNKNOWN) {
+        return "the panel pipe is unknown";
+    }
+    if (s_gtt_entries == NULL) {
+        return "the GGTT is not mapped";
+    }
+    if (!gpu_intel_flip_laptop(info)) {
+        return "this laptop is not the measured model";
+    }
+    if ((info->plane_surface & ~GPU_INTEL_PLANE_SURFACE_MASK) != 0u) {
+        return "the plane surface address has reserved bits";
+    }
+    if ((info->plane_control & GPU_INTEL_RENDER_DECOMPRESSION) != 0u) {
+        return "the plane has render decompression";
+    }
+    if ((info->plane_control & 3u) != 0u) {
+        return "the plane is rotated";
+    }
+    if (info->framebuffer.tiling != GPU_INTEL_TILE_LINEAR) {
+        return "the plane is not linear";
+    }
+    if (!((info->framebuffer.format == GPU_INTEL_FORMAT_RGB_565 && info->framebuffer.bpp == 2u) ||
+          (info->framebuffer.format == GPU_INTEL_FORMAT_XRGB_8888 &&
+           info->framebuffer.bpp == 4u))) {
+        return "the plane format/bpp are not RGB565/16 or XRGB8888/32";
+    }
+    return NULL;
+}
+
+static const char *gpu_intel_compatible_refusal(const struct gpu_intel_info *info,
+                                                const struct k_fb_surface *dst,
+                                                const struct k_fb_surface *src)
+{
+    k_u8_t expected = info->framebuffer.format == GPU_INTEL_FORMAT_XRGB_8888 ? FB_FORMAT_XRGB8888
+                                                                             : FB_FORMAT_RGB565;
+    const char *reason;
+
+    if (info->common.probe_result != GPU_PROBE_OK) {
+        return "the GPU probe did not succeed";
+    }
+    reason = gpu_intel_ready_refusal(info);
+    if (reason != NULL) {
+        return reason;
+    }
+    if (dst == NULL || src == NULL) {
+        return "the surface is missing";
+    }
+    if (dst->width != info->framebuffer.width || dst->height != info->framebuffer.height) {
+        return "the framebuffer size differs from the plane";
+    }
+    if (src->width != dst->width || src->height != dst->height) {
+        return "the source size differs from the framebuffer";
+    }
+    if ((k_u64_t)dst->pitch * (k_u64_t)info->framebuffer.bpp != info->framebuffer.pitch) {
+        return "the byte pitch differs from the plane stride";
+    }
+    if (src->pitch != dst->pitch) {
+        return "the source pitch differs from the framebuffer";
+    }
+    if (dst->format != expected) {
+        return "the framebuffer format differs from the plane";
+    }
+    if (src->format != expected) {
+        return "the source format differs from the plane";
+    }
+    return NULL;
+}
+
 static bool gpu_intel_present_ready(const struct gpu_intel_info *info)
 {
-    return info->display_ready && info->framebuffer_known &&
-           info->panel_pipe != GPU_INTEL_PANEL_PIPE_UNKNOWN && s_gtt_entries != NULL &&
-           gpu_intel_flip_laptop(info) &&
-           (info->plane_surface & ~GPU_INTEL_PLANE_SURFACE_MASK) == 0u &&
-           (info->plane_control & GPU_INTEL_RENDER_DECOMPRESSION) == 0u &&
-           (info->plane_control & 3u) == 0u && info->framebuffer.tiling == GPU_INTEL_TILE_LINEAR &&
-           ((info->framebuffer.format == GPU_INTEL_FORMAT_RGB_565 && info->framebuffer.bpp == 2u) ||
-            (info->framebuffer.format == GPU_INTEL_FORMAT_XRGB_8888 &&
-             info->framebuffer.bpp == 4u));
+    return gpu_intel_ready_refusal(info) == NULL;
 }
 
 static bool gpu_intel_present_compatible(const struct gpu_intel_info *info,
                                          const struct k_fb_surface *dst,
                                          const struct k_fb_surface *src)
 {
-    k_u8_t expected = info->framebuffer.format == GPU_INTEL_FORMAT_XRGB_8888 ? FB_FORMAT_XRGB8888
-                                                                             : FB_FORMAT_RGB565;
-
-    return info->common.probe_result == GPU_PROBE_OK && gpu_intel_present_ready(info) &&
-           dst != NULL && src != NULL && dst->width == info->framebuffer.width &&
-           dst->height == info->framebuffer.height && src->width == dst->width &&
-           src->height == dst->height &&
-           (k_u64_t)dst->pitch * (k_u64_t)info->framebuffer.bpp == info->framebuffer.pitch &&
-           src->pitch == dst->pitch && dst->format == expected && src->format == expected;
+    return gpu_intel_compatible_refusal(info, dst, src) == NULL;
 }
 
 /* Reserve two guarded runs before the first flip. Both surfaces stay mapped
@@ -769,18 +862,29 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
                 port_x86_64_dma_phys((const k_u8_t *)src->base +
                                      (k_size_t)(count - 1u) * GPU_INTEL_GTT_PAGE_SIZE) !=
                     slot->physical[count - 1u]) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "the mapped GGTT slot has different geometry");
                 return KERR_NOTSUP;
             }
             return 0;
         }
     }
 
-    if (free_slot < 0 || ((k_u64_t)(uintptr_t)src->base & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u) {
+    if (free_slot < 0) {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "both GGTT slots are already mapped");
+        return KERR_NOTSUP;
+    }
+    if (((k_u64_t)(uintptr_t)src->base & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u) {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "the source address is not page-aligned");
         return KERR_NOTSUP;
     }
     slot = &s_flip.slots[free_slot];
     slot->physical = kmm_alloc(count * sizeof(*slot->physical), KMM_PRIORITY_KERNEL);
     if (slot->physical == NULL) {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "no RAM for %u physical addresses", (unsigned)count);
         return KERR_NOMEM;
     }
 
@@ -790,6 +894,22 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
 
         if (physical == 0u || (physical & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u ||
             (physical & ~GPU_INTEL_GTT_ADDRESS_MASK) != 0u || !port_x86_64_frame_hold(physical)) {
+            if (physical == 0u) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "source page %u has no bus address", (unsigned)index);
+            } else if ((physical & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "source page %u has an unaligned bus address 0x%llx",
+                               (unsigned)index, (unsigned long long)physical);
+            } else if ((physical & ~GPU_INTEL_GTT_ADDRESS_MASK) != 0u) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "source page %u is outside the GGTT address range", (unsigned)index);
+            } else {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "no GGTT slot: source page %u is not frame-backed, frame_hold "
+                               "refused 0x%llx (kernel heap is below the user frame arena)",
+                               (unsigned)index, (unsigned long long)physical);
+            }
             goto fail;
         }
         slot->physical[index] = physical;
@@ -805,13 +925,15 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
         slot->identity = true;
     } else {
         if (!s_flip.reserved) {
-            kwarn("gpu: present has no GGTT slot for %u pages and no identity run",
-                  (unsigned)count);
+            (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                           "no GGTT slot for %u pages and no identity run", (unsigned)count);
             goto fail;
         }
         rc = gpu_intel_ggtt_install(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &slot->run,
                                     slot->physical, &saved);
         if (rc != GPU_INTEL_GGTT_OK) {
+            (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                           "GGTT install failed for %u pages (rc=%d)", (unsigned)count, (int)rc);
             goto fail;
         }
     }
@@ -889,19 +1011,12 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
     int slot_index;
     int rc;
 
+    rc = KERR_NOTSUP;
+
     if (!gpu_intel_present_compatible(info, dst, src)) {
-        kwarn("gpu: present incompatible (plane %ux%u fmt %u pitch %u, dst %ux%u fmt %u pitch %u, "
-              "src %ux%u fmt %u pitch %u)",
-              (unsigned)info->framebuffer.width, (unsigned)info->framebuffer.height,
-              (unsigned)info->framebuffer.format, (unsigned)info->framebuffer.pitch,
-              dst != NULL ? (unsigned)dst->width : 0u, dst != NULL ? (unsigned)dst->height : 0u,
-              dst != NULL ? (unsigned)dst->format : 0u, dst != NULL ? (unsigned)dst->pitch : 0u,
-              src != NULL ? (unsigned)src->width : 0u, src != NULL ? (unsigned)src->height : 0u,
-              src != NULL ? (unsigned)src->format : 0u, src != NULL ? (unsigned)src->pitch : 0u);
-        if (s_flip.active >= 0 && !gpu_intel_present_restore(info)) {
-            kerror("gpu: present could not restore the original plane after a refusal");
-        }
-        return KERR_NOTSUP;
+        (void)snprintf(s_present_detail, sizeof(s_present_detail), "%s",
+                       gpu_intel_compatible_refusal(info, dst, src));
+        goto refuse;
     }
     /* A reserved run is the usual path. A machine whose GGTT already maps RAM
      * one-to-one can still present without one; present_map looks for that
@@ -910,10 +1025,7 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
 
     rc = gpu_intel_present_map(info, src);
     if (rc != 0) {
-        if (s_flip.active >= 0 && !gpu_intel_present_restore(info)) {
-            kerror("gpu: present could not restore the original plane after a mapping refusal");
-        }
-        return rc;
+        goto refuse;
     }
     for (slot_index = 0; slot_index < (int)GPU_INTEL_FLIP_SURFACES; slot_index++) {
         if (s_flip.slots[slot_index].mapped &&
@@ -922,6 +1034,8 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
         }
     }
     if (slot_index == (int)GPU_INTEL_FLIP_SURFACES) {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "the source has no mapped GGTT slot");
         goto fail;
     }
 
@@ -934,6 +1048,8 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
         gpu_intel_mmio_read(stride_offset) != info->plane_stride ||
         gpu_intel_mmio_read(surface_offset) != expected_surface ||
         !gpu_intel_present_is_live(info, expected_surface)) {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "the plane registers changed since display enable");
         goto fail;
     }
 
@@ -947,8 +1063,9 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
     k_logfile_flush();
     if (!gpu_intel_plane_program(info, info->plane_control, info->plane_stride, target_surface) ||
         !gpu_intel_wait_frame(info) || !gpu_intel_present_is_live(info, target_surface)) {
-        kwarn("gpu: present did not go live (target 0x%x, active %d)", (unsigned)target_surface,
-              s_flip.active);
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "the plane did not go live (target 0x%x, active %d)",
+                       (unsigned)target_surface, s_flip.active);
         goto fail;
     }
 
@@ -956,13 +1073,16 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
     return 0;
 
 fail:
+    rc = KERR_NOTSUP;
+refuse:
     /* Once a RAM surface has been live, even a failure before the next plane
      * write must restore the original surface: the software fallback copies
      * into that framebuffer, not into the last RAM front buffer. */
     if ((display_touched || s_flip.active >= 0) && !gpu_intel_present_restore(info)) {
         kerror("gpu: present rollback is not live; keeping both GGTT surfaces mapped");
     }
-    return KERR_NOTSUP;
+    gpu_intel_present_report(info, dst);
+    return rc;
 }
 
 static int gpu_intel_present_release(void *context)
@@ -1221,17 +1341,10 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
     }
 
     if (!gpu_intel_present_ready(info)) {
-        const char *reason = "present backend is not ready for this plane";
+        const char *reason = gpu_intel_ready_refusal(info);
 
-        if ((info->plane_control & GPU_INTEL_RENDER_DECOMPRESSION) != 0u) {
-            reason = "plane has render decompression enabled";
-        } else if ((info->plane_control & 3u) != 0u) {
-            reason = "plane rotation is not identity";
-        } else if (info->framebuffer.tiling != GPU_INTEL_TILE_LINEAR) {
-            reason = "plane is not linear";
-        } else if (info->framebuffer.format != GPU_INTEL_FORMAT_RGB_565 &&
-                   info->framebuffer.format != GPU_INTEL_FORMAT_XRGB_8888) {
-            reason = "plane format is not RGB565/XRGB8888";
+        if (reason == NULL) {
+            reason = "present backend is not ready for this plane";
         }
         kshell_printf("gpu: display enable: %s\n", reason);
         if (s_linear.active) {
@@ -1289,6 +1402,10 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
     src = screen;
     src.base = (k_u16_t *)(void *)page;
 
+    /* A refusal of another surface must not be blamed on this one. */
+    s_present_detail[0] = '\0';
+    s_present_refusal[0] = '\0';
+
     rc = k_blit_present(&screen, &src);
     if (rc != 0) {
         const char *why =
@@ -1300,7 +1417,9 @@ static int gpu_intel_display_enable(struct gpu_intel_info *info, bool confirmed)
             kshell_printf("gpu: fb %u bpp vs plane %u bpp: software copy\n",
                           (unsigned)fb_bpp(screen.format), (unsigned)(info->framebuffer.bpp * 8u));
         }
-        kerror("gpu: display enable: present verification failed: %s (rc=%d)", why, rc);
+        kshell_printf("gpu: display enable: present refused: %s\n", gpu_intel_refusal_text());
+        kerror("gpu: display enable: present verification failed: %s (rc=%d): %s", why, rc,
+               gpu_intel_refusal_text());
         kshell_printf("gpu: display enable: %s (rc=%d); restoring plane\n", why, rc);
         k_logfile_flush();
         if (s_linear.active) {
