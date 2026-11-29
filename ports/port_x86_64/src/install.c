@@ -441,6 +441,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
     struct install_volume volume;
     struct install_record rec;
     const char *part_name = NULL;
+    const char *step = "install";
     const struct k_blockdev *part;
     bool writes_open = false;
     bool mounted = false;
@@ -463,30 +464,18 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
     kshell_printf("install: GPT entry \"%s\" appended and verified\n", INSTALL_LABEL);
 
     rc = partition_scan(disk);
-    if (rc < 0) {
-        rc = KERR_IO;
-        goto fail;
-    }
+    if (rc < 0) { step = "partition scan"; rc = KERR_IO; goto fail; }
     rc = partition_inventory(disk, inv);
-    if (rc != 0) {
-        goto fail;
-    }
+    if (rc != 0) { step = "partition inventory"; goto fail; }
     rc = find_new_partition(disk, inv, start_lba, &part_name);
-    if (rc != 0) {
-        goto fail;
-    }
+    if (rc != 0) { step = "find new partition"; goto fail; }
     part = k_blockdev_find(part_name);
-    if (part == NULL) {
-        rc = KERR_NOENT;
-        goto fail;
-    }
+    if (part == NULL) { step = "find blockdev"; rc = KERR_NOENT; goto fail; }
     kshell_printf("install: new partition %s, %llu sector(s)\n", part_name,
                   (unsigned long long)need_sectors);
 
     rc = install_volume_open(part, streq(fs, "ext2") ? part->sector_size : 1024u, &volume);
-    if (rc != 0) {
-        goto fail;
-    }
+    if (rc != 0) { step = "open volume"; goto fail; }
 
     if (streq(fs, "ext2")) {
 #if defined(MICRO_OS_FS_EXT2) && MICRO_OS_FS_EXT2
@@ -507,15 +496,9 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
     kshell_printf("install: %s filesystem created on %s\n", fs, volume.name);
 
     rc = vfs_mkdir_p(INSTALL_POINT);
-    if (rc != 0 && rc != KERR_EXIST) {
-        install_volume_close(&volume);
-        goto fail;
-    }
+    if (rc != 0 && rc != KERR_EXIST) { step = "mkdir mount point"; install_volume_close(&volume); goto fail; }
     rc = vfs_mount_type(INSTALL_POINT, streq(fs, "ext2") ? "ext2" : "mfs", volume.name);
-    if (rc != 0) {
-        install_volume_close(&volume);
-        goto fail;
-    }
+    if (rc != 0) { step = "mount target"; install_volume_close(&volume); goto fail; }
     mounted = true;
 
     rec.volume = part_name;
@@ -524,23 +507,17 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
     rec.start_lba = start_lba;
     rec.sector_count = need_sectors;
     rc = install_tree_create(INSTALL_POINT, &rec);
-    if (rc != 0) {
-        goto fail;
-    }
+    if (rc != 0) { step = "create tree"; goto fail; }
     kshell_printf("install: tree written: /etc/volumes, /etc/install, /dev, /proc, /tmp, /mnt\n");
 
     rc = port_x86_64_install_copy(INSTALL_POINT, &files);
-    if (rc != 0) {
-        goto fail;
-    }
+    if (rc != 0) { step = "copy system"; goto fail; }
     kshell_printf("install: copied %u file(s): the kernel module, /bin and /etc defaults\n",
                   (unsigned)files);
 
     rc = vfs_umount(INSTALL_POINT);
     mounted = false;
-    if (rc != 0) {
-        goto fail;
-    }
+    if (rc != 0) { step = "umount target"; goto fail; }
 
     if (install_esp_copy(disk, esp, nvram) != KSHELL_OK) {
         install_volume_close(&volume);
@@ -589,7 +566,7 @@ fail:
         (void)port_x86_64_install_writes(disk, false);
     }
 
-    return install_after_gpt_error("install", rc, disk->name);
+    return install_after_gpt_error(step, rc, disk->name);
 }
 
 /* The entry L4 appended, found again by its label for a later check. */
