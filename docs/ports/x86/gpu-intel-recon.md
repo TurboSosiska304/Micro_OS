@@ -764,24 +764,41 @@ driver that consumed the slots.
 The old `find_free` looked only for runs of identical *present* PTEs with
 identical guards, the assumption being that unused gen8 slots point at one
 scratch page. A firmware handoff that leaves unused slots unmapped makes that
-search fail even when pages are free. The current code first looks for a run
-of never-mapped PTEs with unmapped guards, and falls back to the scratch case.
-`gpu ggtt-map` is read-only and prints the number of mapped, unmapped and
-identity-mapped pages, the longest runs, and the excluded live ranges; it must
-be run on the laptop to answer who actually owns the slots.
+search fail even when pages are free. The code first looked for a run of
+never-mapped PTEs with unmapped guards, and fell back to the scratch case.
+
+A 29 November 2026 live test on the same ThinkPad showed the next case:
+formats and pitch matched (`fb 32bpp/pitch 7680 vs plane 32bpp/pitch 7680`),
+the surface is 2025 pages, but present still refused with `no GGTT slot for
+2025 pages and no identity run`. The cause is a GGTT that is not a uniform
+scratch pool: identity-mapped or otherwise heterogeneous PTEs give no large
+run of identical values, and the user-frame buffer physical pages do not form
+an identity run at their aperture indices.
+
+The current code adds a third `find_free` pass: any contiguous window outside
+the excluded live planes/cursors, with both guards not excluded, is
+borrowable. `install/borrow/restore` save one original PTE per slot, verify
+the write by readback, and restore the saved originals byte-for-byte on any
+verification failure. `present_map` logs the chosen run and physical range:
+
+```text
+gpu: ggtt: mapped 2025 pages at entries X..Y (phys 0x...0x..., installed, readback verified)
+```
+
+`gpu ggtt-map` remains the read-only census of mapped, unmapped and
+identity-mapped pages, the longest runs, and the excluded live ranges; it
+should be run on the laptop to confirm where the borrowed run sits.
 
 A linear plane does **not** by itself make a RAM buffer scanner-visible:
 `PLANE_SURF` names an offset in the graphics aperture, so the scan engine reads
 through a GGTT PTE even for a linear XRGB8888 surface. The only exception is an
 identity run, where the firmware already maps an aperture page to that physical
-page; the new `find_identity` check takes that path without writing a PTE. If
-`ggtt-map` reports zero identity pages, a flip necessarily needs a slot.
+page; `find_identity` takes that path without writing a PTE.
 
-`gpu display enable` now prints this arithmetic in its dry-run and refuses to
-promise a device flip when there is no guarded run. On this machine it is
-nearly a no-op: the plane is already linear, so `--yes` only verifies one
-present, releases the mapping and leaves the plane unchanged. Mode and
-backlight remain research only in `gpu-intel-mode-backlight-plan.md`.
+Still open: confirm the borrowed run on the ThinkPad (`ggtt-map`), then prove
+the device path with `gpu display enable --yes` and expect `present verified
+(device path, rc=0)`. Mode and backlight remain research only in
+`gpu-intel-mode-backlight-plan.md`.
 
 ## 10. Sources
 

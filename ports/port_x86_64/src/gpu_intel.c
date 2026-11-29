@@ -146,6 +146,7 @@ struct gpu_intel_flip_slot {
     k_u32_t pitch;
     struct gpu_intel_gtt_run run;
     k_u64_t *physical;
+    k_u64_t *saved_gtt;
 };
 
 struct gpu_intel_flip_state {
@@ -457,7 +458,7 @@ static int gpu_intel_ggtt_test(const struct gpu_intel_info *info)
     volatile k_u32_t *aperture = NULL;
     k_u64_t neighbor_before;
     k_u64_t neighbor_after;
-    k_u64_t original;
+    k_u64_t saved_gtt[1];
     k_u32_t pattern = 0x47545431u;
     bool installed = false;
     bool ok = false;
@@ -492,11 +493,11 @@ static int gpu_intel_ggtt_test(const struct gpu_intel_info *info)
         goto out;
     }
 
-    original = s_gtt_entries[run.start];
     neighbor_before = s_gtt_entries[run.start - 1u];
     neighbor_after = s_gtt_entries[run.start + 1u];
+    saved_gtt[0] = s_gtt_entries[run.start];
     rc = gpu_intel_ggtt_borrow(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run, physical,
-                               &original);
+                               saved_gtt);
     if (rc != GPU_INTEL_GGTT_OK) {
         kshell_printf("gpu: GGTT slot %u did not install (rc=%d)\n", (unsigned)run.start, (int)rc);
         goto out;
@@ -531,7 +532,7 @@ static int gpu_intel_ggtt_test(const struct gpu_intel_info *info)
 
 out:
     if (installed) {
-        if (gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run, original) !=
+        if (gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run, saved_gtt) !=
             GPU_INTEL_GGTT_OK) {
             kerror("gpu: GGTT slot %u could not be restored; keeping RAM alive",
                    (unsigned)run.start);
@@ -844,7 +845,7 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
     int free_slot = -1;
     int slot_index;
     struct gpu_intel_flip_slot *slot;
-    k_u64_t saved = 0u;
+    k_u64_t *saved_gtt = NULL;
     k_size_t held = 0u;
     enum gpu_intel_ggtt_result rc;
 
@@ -925,17 +926,37 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
         slot->identity = true;
     } else {
         if (!s_flip.reserved) {
+            struct gpu_intel_gtt_run run;
+
+            if (!gpu_intel_collect_exclusions(info, excluded, K_ARRAY_SIZE(excluded),
+                                              &excluded_count) ||
+                gpu_intel_ggtt_find_free(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES,
+                                         (k_u32_t)count, excluded, excluded_count,
+                                         &run) != GPU_INTEL_GGTT_OK) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "no GGTT slot for %u pages and no identity run", (unsigned)count);
+                goto fail;
+            }
+            slot->run = run;
+            s_flip.reserved = true;
+        }
+        saved_gtt = kmm_alloc(count * sizeof(*saved_gtt), KMM_PRIORITY_KERNEL);
+        if (saved_gtt == NULL) {
             (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                           "no GGTT slot for %u pages and no identity run", (unsigned)count);
+                           "no RAM for %u GGTT save entries", (unsigned)count);
             goto fail;
         }
         rc = gpu_intel_ggtt_install(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &slot->run,
-                                    slot->physical, &saved);
+                                    slot->physical, saved_gtt);
         if (rc != GPU_INTEL_GGTT_OK) {
             (void)snprintf(s_present_detail, sizeof(s_present_detail),
                            "GGTT install failed for %u pages (rc=%d)", (unsigned)count, (int)rc);
+            kmm_free(saved_gtt);
+            saved_gtt = NULL;
             goto fail;
         }
+        slot->saved_gtt = saved_gtt;
+        saved_gtt = NULL;
     }
 
     slot->mapped = true;
@@ -943,16 +964,27 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
     slot->width = src->width;
     slot->height = src->height;
     slot->pitch = src->pitch;
+    kinfo("gpu: ggtt: mapped %u pages at entries %u..%u (phys 0x%llx..0x%llx, %s)",
+          (unsigned)count, (unsigned)slot->run.start,
+          (unsigned)(slot->run.start + slot->run.count - 1u),
+          (unsigned long long)slot->physical[0],
+          (unsigned long long)slot->physical[count - 1u],
+          slot->identity ? "identity, no PTE write" : "installed, readback verified");
     return 0;
 
 fail:
+    if (saved_gtt != NULL) {
+        kmm_free(saved_gtt);
+    }
     for (index = 0u; index < held; index++) {
         port_x86_64_frame_release(slot->physical[index]);
     }
     kmm_free(slot->physical);
     slot->physical = NULL;
+    slot->saved_gtt = NULL;
     return KERR_NOTSUP;
 }
+
 
 /* The display engine reads physical RAM, not the CPU cache of this port. Make
  * the visible cache lines write-back before the plane is allowed to fetch. */
@@ -1112,15 +1144,18 @@ static int gpu_intel_present_release(void *context)
         if (!slot->mapped) {
             continue;
         }
-        if (!slot->identity &&
-            gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &slot->run,
-                                   slot->run.original) != GPU_INTEL_GGTT_OK) {
-            ok = false;
-            continue;
+        if (!slot->identity) {
+            if (slot->saved_gtt == NULL ||
+                gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &slot->run,
+                                       slot->saved_gtt) != GPU_INTEL_GGTT_OK) {
+                ok = false;
+                continue;
+            }
         }
         for (index = 0u; index < slot->run.count; index++) {
             port_x86_64_frame_release(slot->physical[index]);
         }
+        kmm_free(slot->saved_gtt);
         kmm_free(slot->physical);
         memset(slot, 0, sizeof(*slot));
     }
@@ -1143,7 +1178,7 @@ static struct {
     k_u8_t *page;
     k_u64_t physical;
     struct gpu_intel_gtt_run run;
-    k_u64_t saved_gtt;
+    k_u64_t *saved_gtt;
     k_u32_t old_control;
     k_u32_t old_stride;
     k_u32_t old_surface;
@@ -1207,7 +1242,8 @@ static bool gpu_intel_plane_linear_restore(struct gpu_intel_info *info)
         return false;
     }
 
-    if (gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &s_linear.run,
+    if (s_linear.saved_gtt == NULL ||
+        gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GGTT_APERTURE_ENTRIES, &s_linear.run,
                                s_linear.saved_gtt) != GPU_INTEL_GGTT_OK) {
         kerror("gpu: display enable: could not restore GGTT after plane rollback");
         ok = false;
@@ -1223,6 +1259,9 @@ static bool gpu_intel_plane_linear_restore(struct gpu_intel_info *info)
     info->framebuffer.tiling = s_linear.old_fb_tiling;
     info->framebuffer.contiguous = s_linear.old_fb_contiguous;
 
+    if (s_linear.saved_gtt != NULL) {
+        kmm_free(s_linear.saved_gtt);
+    }
     if (s_linear.allocation != NULL) {
         kmm_free(s_linear.allocation);
     }
@@ -1622,8 +1661,14 @@ static int gpu_intel_plane_linear(struct gpu_intel_info *info, bool confirmed)
     gpu_intel_detile_x((const k_u8_t *)source, page, width, height, info->framebuffer.pitch,
                        ctl.bpp);
 
+    s_linear.saved_gtt =
+        kmm_alloc(info->framebuffer.pte_count * sizeof(*s_linear.saved_gtt), KMM_PRIORITY_KERNEL);
+    if (s_linear.saved_gtt == NULL) {
+        kshell_printf("gpu: plane-linear has no RAM for GGTT save\n");
+        goto out;
+    }
     rc = gpu_intel_ggtt_borrow(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &s_linear.run,
-                               physical, &s_linear.saved_gtt);
+                               physical, s_linear.saved_gtt);
     if (rc != GPU_INTEL_GGTT_OK) {
         kshell_printf("gpu: plane-linear GGTT install failed (rc=%d)\n", (int)rc);
         goto out;
@@ -1710,6 +1755,10 @@ out:
             keep_buffer = true;
         }
     }
+    if (!ok && s_linear.saved_gtt != NULL && !keep_buffer) {
+        kmm_free(s_linear.saved_gtt);
+        s_linear.saved_gtt = NULL;
+    }
     if (!ok && allocation != NULL && !keep_buffer) {
         kmm_free(allocation);
     }
@@ -1730,7 +1779,7 @@ static int gpu_intel_flip(const struct gpu_intel_info *info, bool confirmed)
     void *allocation = NULL;
     k_u8_t *page = NULL;
     k_u64_t physical = 0u;
-    k_u64_t saved_gtt = 0u;
+    k_u64_t *saved_gtt = NULL;
     volatile k_u8_t *source = NULL;
     bool run_installed = false;
     bool display_touched = false;
@@ -1833,8 +1882,13 @@ static int gpu_intel_flip(const struct gpu_intel_info *info, bool confirmed)
         goto out;
     }
 
+    saved_gtt = kmm_alloc(info->framebuffer.pte_count * sizeof(*saved_gtt), KMM_PRIORITY_KERNEL);
+    if (saved_gtt == NULL) {
+        kshell_printf("gpu: flip has no RAM for GGTT save\n");
+        goto out;
+    }
     rc = gpu_intel_ggtt_borrow(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run, physical,
-                               &saved_gtt);
+                               saved_gtt);
     if (rc != GPU_INTEL_GGTT_OK) {
         kshell_printf("gpu: flip GGTT install failed (rc=%d)\n", (int)rc);
         goto out;
@@ -1899,13 +1953,17 @@ out:
         }
     }
     if (run_installed) {
-        if (gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run,
+        if (saved_gtt == NULL ||
+            gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GGTT_APERTURE_ENTRIES, &run,
                                    saved_gtt) != GPU_INTEL_GGTT_OK) {
             kerror("gpu: flip could not restore GGTT slot %u; keeping RAM alive",
                    (unsigned)run.start);
             ok = false;
             keep_buffer = true;
         }
+    }
+    if (saved_gtt != NULL && !keep_buffer) {
+        kmm_free(saved_gtt);
     }
     if (allocation != NULL && !keep_buffer) {
         kmm_free(allocation);

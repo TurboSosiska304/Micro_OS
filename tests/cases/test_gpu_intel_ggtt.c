@@ -149,7 +149,7 @@ static void test_borrow_and_restore(void)
     k_u64_t snapshot[32];
     k_u32_t i;
     enum gpu_intel_ggtt_result rc;
-    k_u64_t saved = 0u;
+    k_u64_t saved[2];
 
     ktest_begin("gpu-intel: borrowing GGTT pages changes only the chosen run");
 
@@ -182,7 +182,7 @@ static void test_install_fragmented_pages(void)
     struct gpu_intel_gtt_run run;
     k_u64_t physical[3];
     k_u64_t snapshot[32];
-    k_u64_t saved = 0u;
+    k_u64_t saved[3];
     k_u32_t i;
     enum gpu_intel_ggtt_result rc;
 
@@ -219,7 +219,7 @@ static void test_install_fragmented_pages(void)
 static void test_unmapped_run_is_free(void)
 {
     struct gpu_intel_gtt_run run;
-    k_u64_t saved = 77u;
+    k_u64_t saved[2];
     k_u32_t i;
 
     ktest_begin("gpu-intel: unmapped GGTT pages can be borrowed with unmapped guards");
@@ -366,6 +366,50 @@ static void test_rejections(void)
     KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_INVALID);
 }
 
+static void test_nonuniform_identity_ggtt_is_borrowable(void)
+{
+    struct gpu_intel_gtt_run run;
+    struct gpu_intel_gtt_range excluded[1];
+    k_u64_t saved[4];
+    k_u64_t physical[4];
+    k_u32_t i;
+    enum gpu_intel_ggtt_result rc;
+
+    ktest_begin("gpu-intel: a non-uniform identity GGTT still yields a borrowable run");
+
+    for (i = 0u; i < 32u; i++) {
+        g_entries[i] = (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE | GPU_INTEL_GTT_PRESENT;
+    }
+    /* A live plane occupies entries 10..13; the run must avoid it. */
+    excluded[0] = (struct gpu_intel_gtt_range){10u, 4u};
+
+    rc = gpu_intel_ggtt_find_free(g_entries, 32u, 4u, excluded, 1u, &run);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    if (rc != GPU_INTEL_GGTT_OK) {
+        return;
+    }
+    KT_CHECK_INT_EQ(run.count, 4);
+    KT_CHECK(run.start != 10u && run.start != 11u && run.start != 12u && run.start != 13u);
+
+    for (i = 0u; i < 4u; i++) {
+        physical[i] = 0x000000300000ULL + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE;
+    }
+    rc = gpu_intel_ggtt_install(g_entries, 32u, &run, physical, saved);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    if (rc != GPU_INTEL_GGTT_OK) {
+        return;
+    }
+    for (i = 0u; i < 4u; i++) {
+        KT_CHECK(g_entries[run.start + i] == (physical[i] | GPU_INTEL_GGTT_PRESENT));
+    }
+
+    rc = gpu_intel_ggtt_restore(g_entries, 32u, &run, saved);
+    KT_CHECK_INT_EQ(rc, GPU_INTEL_GGTT_OK);
+    for (i = 0u; i < 32u; i++) {
+        KT_CHECK(g_entries[i] == ((k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE | GPU_INTEL_GGTT_PRESENT));
+    }
+}
+
 void test_gpu_intel_ggtt(void)
 {
     test_x_tiled_laptop_frame();
@@ -381,4 +425,5 @@ void test_gpu_intel_ggtt(void)
     test_plane_ctl_decode();
     test_plane_ctl_present_ok();
     test_rejections();
+    test_nonuniform_identity_ggtt_is_borrowable();
 }

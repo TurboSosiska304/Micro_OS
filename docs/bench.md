@@ -752,26 +752,36 @@ a successful `gpu display enable --yes` device verification.
 | Work | QEMU (no Intel backend) | ThinkPad, measured 27 Nov |
 |---|---|---|
 | `wm` frame | QEMU TCG numbers above | ~570 us per 1920x1080 frame |
-| `k_blit_present` path | kernel copy (rc=1) | copy observed; device path not proven |
-| primary plane | no Intel card | already linear XRGB8888, no write |
-| guarded GGTT slot | none | no run found (`ggtt-test` rc=-4) |
+| `k_blit_present` path | kernel copy (rc=1) | copy observed; device path not proven on 27 Nov |
+| primary plane | no Intel card | linear XRGB8888, pitch matches (32 bpp / 7680) |
+| guarded GGTT slot | none | 27 Nov: no run found (`ggtt-test` rc=-4) with the old X-tiled decode; 29 Nov live: formats match, refusal `no GGTT slot for 2025 pages and no identity run` |
 
-The GGTT arithmetic explains the refusal. The aperture has 65,536 entries of
-4,096 bytes (256 MiB). The decoded stride `0x780 * 64 = 122,880` bytes over
-1,080 lines needs 32,400 pages per surface; two flip surfaces need 64,800 of
-the 65,536 entries *plus* guard pages. Even a completely empty aperture could
-barely hold them, so `rc=-4` is not proof that some other owner consumed the
-slots. `gpu ggtt-map` is a read-only census of mapped, unmapped and
-identity-mapped pages and the excluded live ranges; it must be run on the
-laptop before anyone claims how many slots are really free.
+The 27 November arithmetic (X-tiled, decoded pitch 122,880) needed 32,400 pages
+per surface and could not fit two guarded surfaces in 65,536 entries. The 29
+November live test is a different case: the plane is linear XRGB8888,
+1920×1080, pitch 7680, so one surface is 2025 pages. The GGTT has room, but
+`gpu_intel_ggtt_find_free` only accepted runs of identical unmapped or
+identical scratch PTEs. A firmware identity-mapped GGTT has a different
+physical address in every PTE, so no identical run of 2025+2 existed and
+`find_identity` for the user-frame buffer's physical pages also failed.
 
-Still open, in order: obtain the `ggtt-map` numbers; check whether the stride
-decode names the plane the firmware really scans and whether any identity run
-exists (only an identity mapping lets a RAM surface flip with no PTE write — a
-linear plane alone still reads through `PLANE_SURF`, an aperture offset);
-prove the device path with `gpu display enable --yes`; then decide between a
-smaller-pitch surface, one surface with a copy, and a real two-surface flip. Mode setting and backlight
-are research only in this lane: no PLL or DDI register is written.
+The code now handles this case: `gpu_intel_ggtt_find_free` has a third pass
+that borrows any contiguous window outside the excluded live surfaces, with
+guards not excluded. `gpu_intel_ggtt_install/borrow/restore` save and restore
+one original PTE per slot and verify readback; on a readback failure the run
+is restored byte-for-byte. `present_map` also tries an ad-hoc find when the
+two reserved flip slots were not pre-reserved. A successful map logs one line:
+
+```text
+gpu: ggtt: mapped 2025 pages at entries X..Y (phys 0x...0x..., installed, readback verified)
+```
+
+Still open, in order: obtain the `ggtt-map` numbers from the ThinkPad with this
+code; confirm the reported run is outside live planes/cursors; prove the
+device path with `gpu display enable --yes` and expect `present verified
+(device path, rc=0)` rather than kernel copy; then measure wm present times.
+Mode setting and backlight remain research only: no PLL or DDI register is
+written.
 
 The QEMU row stays as a baseline: there is no Intel card in QEMU, so no
 device-present speedup is claimed for it.
