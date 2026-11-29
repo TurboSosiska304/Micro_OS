@@ -51,6 +51,39 @@ static bool streq(const char *a, const char *b)
     return a != NULL && b != NULL && strcmp(a, b) == 0;
 }
 
+/*
+ * A positional argument that looks like a package file is a common mistake:
+ * the system is installed by `install` and a package is installed by `pkg`.
+ * The hint is cheaper than a failed install and it says nothing when the
+ * argument is a flag or a name of a disk.
+ */
+static bool install_arg_looks_like_package(const char *arg)
+{
+    size_t len;
+    size_t i;
+
+    if (arg == NULL || arg[0] == '-') {
+        return false;
+    }
+
+    len = strlen(arg);
+    if (len >= 4u && strcmp(arg + len - 4u, ".mox") == 0) {
+        return true;
+    }
+
+    for (i = 1; i + 1u < len; i++) {
+        if (arg[i - 1u] == '-' && arg[i] >= '0' && arg[i] <= '9') {
+            for (; i < len; i++) {
+                if (arg[i] == '-') {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
 static bool parse_size(const char *text, k_u64_t *out_bytes, char *label, size_t label_size)
 {
     k_u64_t value = 0;
@@ -712,10 +745,16 @@ static int install_main(int argc, char **argv)
             kshell_printf("usage: install --disk NAME --size N{G|M} --fs {ext2|mfs} "
                           "[--confirm \"INSTALL NAME SIZE\" --nvram {yes|no}]\n");
             kshell_printf("       install --disk NAME --fs {ext2|mfs} --verify\n");
+            kshell_printf("  installs the system to disk; for packages use 'pkg install'\n");
             kshell_printf("  dry-run by default: prints the plan, writes nothing\n");
             kshell_printf("  --nvram is required with --confirm and has no default\n");
             return KSHELL_OK;
         } else {
+            if (install_arg_looks_like_package(argv[i])) {
+                kshell_printf("install: for a package the command is 'pkg install ./x.mox'\n");
+                return KSHELL_ERROR;
+            }
+
             kshell_printf("install: unknown argument: %s\n", argv[i]);
             return KSHELL_USAGE;
         }
@@ -884,7 +923,8 @@ int port_x86_64_install_register(void)
                   "  --confirm STR   exact confirmation; with it: append, format, copy the\n"
                   "                  system, then mount read-only and verify it\n"
                   "  --verify        check the copy of an earlier install, read-only\n"
-                  "  --dry-run       print the plan, write nothing (default)\n",
+                  "  --dry-run       print the plan, write nothing (default)\n"
+                  "  installs the system to disk; for packages use 'pkg install'\n",
         .owns_short_h = false,
     };
 

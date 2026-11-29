@@ -55,6 +55,11 @@ int pkg_db_write(const struct pkg_record *record);
 int pkg_db_remove(const char *name);
 int pkg_db_list(struct pkg_record *out, k_size_t max, k_size_t *count);
 
+/* The package that owns a path of the tree, or PKG_ENOENT when no installed
+ * package names it. A file of the system is not owned by a package: it is
+ * owned by the tree and not by the database. */
+int pkg_db_owner(const char *path, struct pkg_record *out);
+
 /* The log of what was installed and removed: /var/pkg/log. */
 void pkg_log(const char *action, const char *name, const char *version);
 

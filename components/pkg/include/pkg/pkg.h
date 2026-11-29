@@ -153,6 +153,7 @@ struct pkg_record {
     char license[PKG_LICENSE_MAX + 1];
     char source[PKG_SOURCE_MAX + 1];
     char sha256[PKG_SHA256_HEX];
+    char path[VFS_PATH_MAX];
     k_u32_t abi;
     k_u64_t size;
     bool explicit_install;

@@ -57,6 +57,8 @@ static void record_field(struct pkg_record *record, const char *key, const char 
         snprintf(record->license, sizeof(record->license), "%s", value);
     } else if (strcmp(key, "source") == 0) {
         snprintf(record->source, sizeof(record->source), "%s", value);
+    } else if (strcmp(key, "path") == 0) {
+        snprintf(record->path, sizeof(record->path), "%s", value);
     } else if (strcmp(key, "abi") == 0) {
         record->abi = (k_u32_t)record_number(value);
     } else if (strcmp(key, "size") == 0) {
@@ -128,12 +130,22 @@ int pkg_db_write(const struct pkg_record *record)
         return PKG_EIO;
     }
 
-    n = snprintf(text, sizeof(text),
-                 "name=%s\nversion=%s\nmachine=%s\nabi=%u\nsize=%llu\nsha256=%s\nfile=%s\n"
-                 "explicit=%u\n",
-                 record->name, record->version, record->machine, (unsigned)record->abi,
-                 (unsigned long long)record->size, record->sha256, record->file,
-                 record->explicit_install ? 1u : 0u);
+    {
+        char path[VFS_PATH_MAX];
+        const char *installed = record->path;
+
+        if (installed[0] == '\0') {
+            snprintf(path, sizeof(path), "%s/%s", PKG_BINDIR, record->name);
+            installed = path;
+        }
+
+        n = snprintf(text, sizeof(text),
+                     "name=%s\nversion=%s\nmachine=%s\nabi=%u\nsize=%llu\nsha256=%s\nfile=%s\n"
+                     "path=%s\nexplicit=%u\n",
+                     record->name, record->version, record->machine, (unsigned)record->abi,
+                     (unsigned long long)record->size, record->sha256, record->file, installed,
+                     record->explicit_install ? 1u : 0u);
+    }
 
     if (n < 0 || (k_size_t)n >= sizeof(text)) {
         return PKG_EIO;
@@ -210,6 +222,58 @@ int pkg_db_list(struct pkg_record *out, k_size_t max, k_size_t *count)
     *count = used;
 
     return PKG_OK;
+}
+
+int pkg_db_owner(const char *path, struct pkg_record *out)
+{
+    struct vfs_dirent entries[PKG_INDEX_MAX];
+    k_size_t found = 0;
+    k_size_t i;
+
+    if (path == NULL) {
+        return PKG_EIO;
+    }
+
+    if (pkg_list(PKG_LOCAL_DIR, entries, K_ARRAY_SIZE(entries), &found) != PKG_OK) {
+        return PKG_ENOENT;
+    }
+
+    for (i = 0; i < found; i++) {
+        struct pkg_record record;
+        char file[VFS_PATH_MAX];
+        const char *owned;
+        int n;
+
+        if (entries[i].type != 1) {
+            continue;
+        }
+
+        if (pkg_db_read(entries[i].name, &record) != PKG_OK) {
+            continue;
+        }
+
+        owned = record.path;
+        if (owned[0] == '\0') {
+            n = snprintf(file, sizeof(file), "%s/%s", PKG_BINDIR, record.name);
+            if (n < 0 || (k_size_t)n >= sizeof(file)) {
+                continue;
+            }
+
+            owned = file;
+        }
+
+        if (strcmp(owned, path) != 0) {
+            continue;
+        }
+
+        if (out != NULL) {
+            *out = record;
+        }
+
+        return PKG_OK;
+    }
+
+    return PKG_ENOENT;
 }
 
 void pkg_log(const char *action, const char *name, const char *version)

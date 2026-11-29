@@ -949,6 +949,99 @@ static void test_owner_flag(void)
     KT_CHECK(!pkg_image_asks_owner(NULL, sizeof(image)));
 }
 
+static void write_record_file(const char *name, const char *version, const char *path)
+{
+    char text[512];
+    char record_path[VFS_PATH_MAX];
+    int n = snprintf(text, sizeof(text),
+                     "name=%s\nversion=%s\nmachine=x86_64\nabi=%u\nsize=0\n"
+                     "sha256=0000000000000000000000000000000000000000000000000000000000000000\n"
+                     "file=%s-%s-x86_64.mox\npath=%s\nexplicit=1\n",
+                     name, version, (unsigned)PKG_ABI, name, version, path);
+
+    KT_CHECK(n > 0 && (k_size_t)n < sizeof(text));
+
+    snprintf(record_path, sizeof(record_path), TEST_ROOT "/var/pkg/local/%s", name);
+    KT_CHECK_INT_EQ(file_write(record_path, text, (k_size_t)n), n);
+}
+
+static void test_file_conflicts(void)
+{
+    static k_u8_t buffer[512];
+    k_size_t size;
+    int rc;
+
+    ktest_begin("pkg: an install refuses a file of another package or an unowned file");
+
+    KT_CHECK(make_tree());
+    write_key();
+    write_package("hello", "1.0.0", "hello one");
+
+    /* A file of another package: the path exists and the database names a
+     * different owner. --force is the explicit override. */
+    KT_CHECK_INT_EQ(file_write(TEST_ROOT "/usr/bin/hello", "old\n", 4), 4);
+    write_record_file("other", "1.2.0", "/usr/bin/hello");
+
+    rc = run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox", NULL, NULL);
+    KT_CHECK_INT_EQ(rc, KSHELL_ERROR);
+    size = file_read(TEST_ROOT "/usr/bin/hello", buffer, sizeof(buffer));
+    KT_CHECK_INT_EQ((int)size, 4);
+    KT_CHECK(memcmp(buffer, "old\n", 4) == 0);
+
+    rc = run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox", "--force", NULL);
+    KT_CHECK_INT_EQ(rc, KSHELL_OK);
+    size = file_read(TEST_ROOT "/usr/bin/hello", buffer, sizeof(buffer));
+    KT_CHECK(size > K_EXEC_HEADER_SIZE);
+    KT_CHECK(memcmp(buffer, "MOX1", 4) == 0);
+
+    /* --force left the stale record of the other package; the file is now
+     * owned by hello, and the record of hello says so. */
+    (void)vfs_unlink(TEST_ROOT "/var/pkg/local/other");
+
+    /* An upgrade of the same package owns its own file. */
+    write_package("hello", "2.0.0", "hello two");
+    rc = run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-2.0.0-x86_64.mox", NULL, NULL);
+    KT_CHECK_INT_EQ(rc, KSHELL_OK);
+
+    drop_tree();
+
+    KT_CHECK(make_tree());
+    write_key();
+    write_package("hello", "1.0.0", "hello one");
+
+    /* A file that is there but not in the database is not owned by a
+     * package: it is a file of the system or of a person. */
+    KT_CHECK_INT_EQ(file_write(TEST_ROOT "/usr/bin/hello", "mine\n", 5), 5);
+
+    rc = run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox", NULL, NULL);
+    KT_CHECK_INT_EQ(rc, KSHELL_ERROR);
+    size = file_read(TEST_ROOT "/usr/bin/hello", buffer, sizeof(buffer));
+    KT_CHECK_INT_EQ((int)size, 5);
+    KT_CHECK(memcmp(buffer, "mine\n", 5) == 0);
+
+    rc = run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox", "--force", NULL);
+    KT_CHECK_INT_EQ(rc, KSHELL_OK);
+
+    drop_tree();
+
+    KT_CHECK(make_tree());
+    write_key();
+    write_package("hello", "1.0.0", "hello one");
+
+    /* A dry run reports the conflict and writes nothing. */
+    KT_CHECK_INT_EQ(file_write(TEST_ROOT "/usr/bin/hello", "keep\n", 5), 5);
+
+    rc =
+        run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox", "--dry-run", NULL);
+    KT_CHECK_INT_EQ(rc, KSHELL_ERROR);
+    size = file_read(TEST_ROOT "/usr/bin/hello", buffer, sizeof(buffer));
+    KT_CHECK_INT_EQ((int)size, 5);
+    KT_CHECK(memcmp(buffer, "keep\n", 5) == 0);
+    KT_CHECK(!file_exists(TEST_ROOT "/var/pkg/local/hello"));
+
+    drop_tree();
+}
+
 void test_pkg(void)
 {
     microos_ed25519_keypair(g_public, g_secret, g_seed);
@@ -962,4 +1055,5 @@ void test_pkg(void)
     test_offline_and_remove();
     test_license_rule();
     test_owner_flag();
+    test_file_conflicts();
 }

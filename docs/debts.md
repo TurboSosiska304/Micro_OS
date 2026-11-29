@@ -808,3 +808,15 @@ a cut leaves it whole or absent) is not.
   changed and the cut gate covers it.
 * Sync/fsync/close paths have one clear durability contract; the host tests and
   `x86-cut-smoke` cover it.
+
+#### pkg install overwrites nothing it does not own
+
+* **The rule.** The system does not belong to packages until `--force` is
+  said aloud (ADR 0041, `docs/install.md`). A package install writes a file of
+  the tree only when the path is not there, or when it belongs to the same
+  package; a file of another package, or a file the database knows nothing
+  of, is a conflict that `pkg install --force` makes explicit.
+* **State.** `pkg install` and `pkg -U` check the owner before the write and
+  in `--dry-run`, so a person sees the conflict before anything is written.
+  `install` (the disk installer) prints a hint when the argument looks like a
+  package.

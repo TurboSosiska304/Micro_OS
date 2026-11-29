@@ -118,6 +118,7 @@ static void usage(void)
                   "  sync --upgrade           -Syu  both, in that order\n"
                   "  install NAME...          -S    fetch, verify and install\n"
                   "  install ./x.mox          -U    the same for a file on the machine\n"
+                  "  install refuses another package's file or an unowned file without --force\n"
                   "  remove NAME...           -R    remove (-Rn also its files)\n"
                   "  search TERM              -Ss   the name and the summary of a match\n"
                   "  info NAME                -Si / -Qi  the package in a repository / installed\n"
@@ -843,6 +844,7 @@ static int write_record(const struct pkg_plan *plan)
     memcpy(record.license, plan->entry.license, sizeof(record.license));
     memcpy(record.source, plan->entry.source, sizeof(record.source));
     memcpy(record.sha256, plan->entry.sha256, sizeof(record.sha256));
+    snprintf(record.path, sizeof(record.path), "%s/%s", PKG_BINDIR, plan->entry.name);
     record.abi = plan->entry.abi;
     record.size = plan->entry.size;
     record.explicit_install = true;
@@ -938,6 +940,12 @@ static int verify_and_install(struct pkg_options *options, const struct pkg_plan
     }
 
     pkg_say("signature ok");
+
+    rc = check_file_conflict(options, &plan->entry);
+    if (rc != PKG_OK) {
+        kmm_free(data);
+        return rc;
+    }
 
     if (options->download_only) {
         kmm_free(data);
@@ -1088,6 +1096,52 @@ static void say_plan(const struct pkg_plan *plan)
     }
 }
 
+/*
+ * A file of the tree is written only when the package that is being
+ * installed has a right to it. A file that is not there, or one that belongs
+ * to the same package, is the normal case; a file that belongs to another
+ * package, or one that the database knows nothing of, is a conflict that
+ * --force turns into an overwrite. The check is the one that dry-run shows,
+ * because a person who asks what would happen has to see this before
+ * anything is written.
+ */
+static int check_file_conflict(const struct pkg_options *options, const struct pkg_entry *entry)
+{
+    char target[VFS_PATH_MAX];
+    struct pkg_record owner;
+    int n;
+
+    n = snprintf(target, sizeof(target), "%s/%s", PKG_BINDIR, entry->name);
+    if (n < 0 || (k_size_t)n >= sizeof(target)) {
+        return PKG_EIO;
+    }
+
+    if (!pkg_exists(target)) {
+        return PKG_OK;
+    }
+
+    if (pkg_db_owner(target, &owner) == PKG_OK) {
+        if (strcmp(owner.name, entry->name) == 0) {
+            return PKG_OK;
+        }
+
+        if (options->force) {
+            return PKG_OK;
+        }
+
+        pkg_error("%s is a file of the package %s-%s; use --force", target, owner.name,
+                  owner.version);
+        return PKG_EEXIST;
+    }
+
+    if (options->force) {
+        return PKG_OK;
+    }
+
+    pkg_error("%s is not owned by any package in the database; use --force", target);
+    return PKG_EEXIST;
+}
+
 static int install_entry(struct pkg_options *options, const char *repo,
                          const struct pkg_entry *entry)
 {
@@ -1130,6 +1184,11 @@ static int install_entry(struct pkg_options *options, const char *repo,
     }
 
     say_plan(&plan);
+
+    rc = check_file_conflict(options, entry);
+    if (rc != PKG_OK) {
+        return rc;
+    }
 
     if (options->dry_run) {
         return PKG_OK;
@@ -1390,6 +1449,11 @@ static int command_local(struct pkg_options *options)
 
         say_plan(&plan);
 
+        rc = check_file_conflict(options, &entry);
+        if (rc != PKG_OK) {
+            return KSHELL_ERROR;
+        }
+
         if (options->dry_run) {
             continue;
         }
@@ -1528,8 +1592,17 @@ static void print_record_info(const struct pkg_record *record)
         pkg_plain("Source         : %s", record->source);
     }
 
-    pkg_plain("Explicit       : %s", record->explicit_install ? "yes" : "no");
-    pkg_plain("File           : %s/%s", PKG_BINDIR, record->name);
+    {
+        char file[VFS_PATH_MAX];
+        const char *path = record->path[0] != '\0' ? record->path : file;
+
+        if (record->path[0] == '\0') {
+            snprintf(file, sizeof(file), "%s/%s", PKG_BINDIR, record->name);
+        }
+
+        pkg_plain("Explicit       : %s", record->explicit_install ? "yes" : "no");
+        pkg_plain("File           : %s", path);
+    }
 }
 
 static int check_record(const struct pkg_record *record)
@@ -1546,7 +1619,11 @@ static int check_record(const struct pkg_record *record)
     k_size_t i;
     int n;
 
-    snprintf(path, sizeof(path), "%s/%s", PKG_BINDIR, record->name);
+    if (record->path[0] != '\0') {
+        snprintf(path, sizeof(path), "%s", record->path);
+    } else {
+        snprintf(path, sizeof(path), "%s/%s", PKG_BINDIR, record->name);
+    }
 
     if (pkg_join(real, sizeof(real), path) != PKG_OK) {
         return PKG_EIO;
@@ -1594,7 +1671,12 @@ static int query_record(struct pkg_options *options, const struct pkg_record *re
     }
 
     if (options->files) {
-        pkg_plain("%s/%s", PKG_BINDIR, record->name);
+        if (record->path[0] != '\0') {
+            pkg_plain("%s", record->path);
+        } else {
+            pkg_plain("%s/%s", PKG_BINDIR, record->name);
+        }
+
         return PKG_OK;
     }
 
@@ -1768,7 +1850,11 @@ static int command_remove(struct pkg_options *options)
             continue;
         }
 
-        snprintf(path, sizeof(path), "%s/%s", PKG_BINDIR, name);
+        if (record.path[0] != '\0') {
+            snprintf(path, sizeof(path), "%s", record.path);
+        } else {
+            snprintf(path, sizeof(path), "%s/%s", PKG_BINDIR, name);
+        }
 
         if (options->remove_files) {
             pkg_say("remove %s", path);
@@ -2043,6 +2129,7 @@ static const struct kshell_help g_pkg_help = {
               "  sync --upgrade           -Syu  both, in that order\n"
               "  install NAME...          -S    fetch, verify and install\n"
               "  install ./x.mox          -U    the same for a file on the machine\n"
+              "  install refuses another package's file or an unowned file without --force\n"
               "  remove NAME...           -R    remove (-Rn also its files)\n"
               "  search TERM              -Ss   the name and the summary of a match\n"
               "  info NAME                -Si / -Qi  the package in a repository / installed\n"

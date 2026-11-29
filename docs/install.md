@@ -141,7 +141,9 @@ it again.
 The console is a shell and it starts as **root**: the person in front of the
 machine is the machine, and there is no password on the physical console
 ([ADR 0044](adr/0044-a-session-and-the-group.md)). Four commands to see what
-you have:
+you have. `install` in this guide writes the *system* to a disk; a package is
+installed with `pkg install`, and a package never overwrites a file it does
+not own until `--force` is said aloud:
 
 ```text
 microos> uname
