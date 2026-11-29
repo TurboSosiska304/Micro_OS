@@ -64,9 +64,9 @@ jobs:
       # the host cc to turn the signing key into the public half of the
       # image, and the x86-64 port needs cmake and ninja. Install them
       # before either build.
-      # grub-mkrescue with xorriso writes the CD of a BIOS and of a firmware,
-      # clang and lld-link build the loader of a firmware, xz packs the stick
-      # for the wire, and sfdisk's table of the stick comes with util-linux.
+      # grub-mkrescue with xorriso and mtools writes the CD of a BIOS and of
+      # a firmware, clang and lld-link build the loader of a firmware, xz
+      # packs the stick for the wire, and sfdisk's table comes with util-linux.
       # They are asked for **here** and not in the step of the medium, so that
       # nothing installs a package after the environment of ESP-IDF is
       # prepared: an apt-get that replaces python3 under it breaks the build
@@ -81,7 +81,7 @@ jobs:
       - name: the host tools of both machines
         run: |
           tools/ci_apt.sh cmake ninja-build build-essential e2fsprogs dosfstools \
-              xz-utils xorriso grub-common grub-pc-bin grub-efi-amd64-bin clang lld
+              xz-utils xorriso mtools grub-common grub-pc-bin grub-efi-amd64-bin clang lld
 
       # The steps of Actions run through docker exec and miss the
       # entrypoint of the image, the one that sources export.sh — the
