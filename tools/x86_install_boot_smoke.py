@@ -414,7 +414,7 @@ def report() -> int:
     for title, ok, detail in CHECKS:
         print(f"{'ok  ' if ok else 'FAIL'} {title}")
         if not ok and detail:
-            print("     " + detail.strip().replace("\n", "\n     ")[:1200])
+            print("     " + detail.strip().replace("\n", "\n     ")[:4000])
     print(f"{len(CHECKS) - len(failed)}/{len(CHECKS)} checks passed")
     return 1 if failed else 0
 
