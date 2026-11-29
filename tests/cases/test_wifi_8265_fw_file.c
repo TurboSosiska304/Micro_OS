@@ -122,4 +122,12 @@ void test_wifi_8265_fw_file(void)
 
     (void)vfs_umount("/");
     (void)vfs_unregister_type("ramfs");
+
+    /*
+     * The case leaves no tree behind: everything it wrote is freed while the
+     * allocator is still the one that gave it the memory. A tree that lives
+     * past the re-initialisation of the allocator (test_kmm does that) is a
+     * handful of dangling pointers, and the next reset walks them.
+     */
+    (void)ramfs_vfs_reset();
 }
