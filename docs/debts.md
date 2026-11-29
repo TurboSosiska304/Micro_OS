@@ -719,3 +719,13 @@ On x86 the dump can be triggered manually by QEMU NMI or COM1 debug byte
 `0x14`; `tools/qemu_session.py` requests it on MachineTimeout so smoke logs
 contain a diagnosis instead of only a timeout. The wait-loop audit is in
 `docs/hangs.md`.
+
+### The page cache hangs `ata_sync` (open, moved to 2.6)
+
+Three attempts (2.2, 2.3, 2.5) were reverted. The 2.5 one had every gate green
+except `x86-cut-smoke`, which hangs on the baseline after a 6 MiB write; a gdb
+sample at the hang shows `ata_sync` under `cache_sync`, and a watchdog dump from
+another run shows one anonymous mutex held by `init`. The stack, `g_lock`,
+`mfs.s_lock` and the owner pid were never captured together, so the root is not
+named. Next: instrument the disk layer, not the cache - `ports/port_x86_64/src/ata.c`,
+`components/kernel/src/blockdev.c` and the sync path. Branch `feature/pc3`.

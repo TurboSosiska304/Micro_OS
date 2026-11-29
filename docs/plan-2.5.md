@@ -65,3 +65,28 @@ awaited; two active lanes and the rest queued; diagnostics behind a flag;
 a gate that says "answered nothing" must bring a dump; one source of truth per
 fact; a lane commits and pushes after every step. These are not advice: they are
 the price already paid for 2.3 and 2.4.
+
+## Deferred to 2.6: the page cache
+
+The third attempt ended where the first two did, and for the first time with a
+different suspect. With the cache in the tree every gate is green except one:
+`x86-cut-smoke` hangs **on the baseline**, after `mkbig write /big.bin 6`
+(166 MiB/s, exit 0) the shell answers nothing for sixty seconds. A debugger
+attached at the hang shows
+
+```
+#0  ata_sync ()
+#1  cache_sync ()
+```
+
+and a watchdog dump from another run shows one anonymous mutex held by `init`,
+but the simultaneous capture of the stack and of `g_lock`/`mfs.s_lock` with the
+owner pid was never taken. Without it the honest statement is: **the root cause
+is not named**, and "the cache calls sync more often, so the hang is in `ata_sync`
+and was always there" is a hypothesis, not a diagnosis.
+
+The next step is therefore not the cache but the disk layer: one run that
+captures `bt`, `g_lock`, `mfs.s_lock` and the owner pid in the same instant, to
+separate "the page cache holds the kernel lock across I/O" from "`ata_sync` /
+`cache_sync` deadlocks under writeback". The page cache moves to 2.6 together
+with that answer.
