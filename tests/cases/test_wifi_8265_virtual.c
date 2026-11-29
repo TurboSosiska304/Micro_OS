@@ -97,6 +97,9 @@ struct virtual_8265 {
     bool mac_access_denied;
     /* When true, CLOCK_READY is granted only after APMG power/clock config. */
     bool require_apmg;
+    /* Drop this many APMG PRPH writes: the door answers but the word never
+     * lands, so the readback must fail before MAC_ACCESS_REQ. */
+    k_u32_t apmg_writes_dropped;
     k_u64_t now_ms;
     /* RX ring pointers the loader programmed. */
     k_u64_t rbd_phys;
@@ -335,17 +338,35 @@ static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off)
     }
 }
 
+static bool v_apmg_drop_write(struct virtual_8265 *v)
+{
+    if (v->apmg_writes_dropped == 0u) {
+        return false;
+    }
+    v->apmg_writes_dropped--;
+    return true;
+}
+
 static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
 {
     switch (off) {
     case V_PRPH_RELEASE_CPU_RESET: /* same address as APMG_PS_CTRL_REG (0x300C) */
+        if (v_apmg_drop_write(v)) {
+            break;
+        }
         v->apmg_ps = value;
         v->prph_release = value;
         break;
     case V_APMG_CLK_CTRL_REG:
+        if (v_apmg_drop_write(v)) {
+            break;
+        }
         v->apmg_clk_ctrl = value;
         break;
     case V_APMG_CLK_EN_REG:
+        if (v_apmg_drop_write(v)) {
+            break;
+        }
         v->apmg_clk_en = value;
         break;
     case V_PRPH_FH_UCODE_LOAD_STATUS:
@@ -734,8 +755,9 @@ static void test_virtual_mac_access_denied(void)
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK_STR_EQ(brought.reason,
-                    "MAC access was not granted (CLOCK_READY timeout after APMG config; "
-                    "the card may be disabled by the firmware/ME or powered off)");
+                    "APMG readback ok, CLOCK_READY timeout: card may be disabled by firmware/ME "
+                    "or powered off; check BIOS Wi-Fi, rfkill, ME state");
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
     KT_CHECK_INT_EQ(brought.eeprom, 0u);
@@ -743,8 +765,9 @@ static void test_virtual_mac_access_denied(void)
     fw_size = make_runtime_fw(g_fw_buf, 36u);
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
-    KT_CHECK_STR_EQ(sm.reason, "MAC access was not granted (CLOCK_READY timeout after APMG config; "
-                               "the card may be disabled by the firmware/ME or powered off)");
+    KT_CHECK_STR_EQ(sm.reason,
+                    "APMG readback ok, CLOCK_READY timeout: card may be disabled by firmware/ME "
+                    "or powered off; check BIOS Wi-Fi, rfkill, ME state");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
     KT_CHECK_INT_EQ(v.sram_loaded, 0u);
@@ -791,7 +814,7 @@ static void test_virtual_bringup_ok(void)
 
     v_reset(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
-    KT_CHECK_INT_EQ(brought.steps, WIFI_8265_STEP_APM | WIFI_8265_STEP_RESET |
+    KT_CHECK_INT_EQ(brought.steps, WIFI_8265_STEP_APMG | WIFI_8265_STEP_APM | WIFI_8265_STEP_RESET |
                                        WIFI_8265_STEP_READY | WIFI_8265_STEP_EEPROM);
     KT_CHECK_INT_EQ(brought.hw_rev, 0x000024fdu);
     /* The wake bit is cleared only after the card's words were read. */
@@ -809,6 +832,7 @@ static void test_virtual_apmg_clock_ok(void)
     v_reset(&v);
     v.require_apmg = true;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) != 0u);
     KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
@@ -828,9 +852,46 @@ static void test_virtual_apmg_clock_never_comes(void)
     v.mac_access_denied = true;
     v_answer_garbage(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    /* The writes landed: this is a powered-off/disabled card, not a bad door. */
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK(strstr(brought.reason, "CLOCK_READY timeout") != NULL);
     KT_CHECK(strstr(brought.reason, "firmware/ME or powered off") != NULL);
+    KT_CHECK(strstr(brought.reason, "BIOS Wi-Fi, rfkill, ME") != NULL);
+}
+
+static void test_virtual_apmg_write_dropped(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: a PRPH write that never lands is caught by readback");
+
+    v_reset(&v);
+    v.apmg_writes_dropped = 0xFFFFFFFFu;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
+    KT_CHECK_STR_EQ(brought.reason, "the PRPH door did not take the write (APMG_PS)");
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
+    /* MAC_ACCESS_REQ is never set when the writes did not land. */
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
+}
+
+static void test_virtual_apmg_write_retry(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+
+    ktest_begin("wifi: a PRPH door that settles on the second write is not a dead card");
+
+    v_reset(&v);
+    v.apmg_writes_dropped = 1u;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
+    KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
 }
 
 static void test_state_machine_names(void)
@@ -857,5 +918,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_bringup_ok();
     test_virtual_apmg_clock_ok();
     test_virtual_apmg_clock_never_comes();
+    test_virtual_apmg_write_dropped();
+    test_virtual_apmg_write_retry();
     test_state_machine_names();
 }

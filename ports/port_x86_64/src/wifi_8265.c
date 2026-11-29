@@ -62,6 +62,7 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define WIFI_8265_HW_READY_MS 50u
 #define WIFI_8265_CLOCK_READY_MS 50u
 #define WIFI_8265_RESET_SETTLE_MS 2u
+#define WIFI_8265_PRPH_READBACK_TRIES 4u
 
 static struct wifi_8265_state g_state;
 static volatile k_u32_t *g_regs;
@@ -138,19 +139,21 @@ void iwl8265_csr_write(k_u32_t offset, k_u32_t value)
  * An internal register is reached by writing its address to the HBUS door
  * and then reading or writing the data word. The mask of an 8000-family
  * card is twenty bits, and the upper two bits of the address word ask for a
- * four-byte access; both are the numbers of iwl_trans_pcie_read_prph().
+ * four-byte access (PRPH_32_FLAG); both are the numbers of
+ * iwl_trans_pcie_read_prph()/write_prph() of Linux v6.12. The address goes
+ * into the door register, never into HBUS_BASE + offset.
  */
 k_u32_t iwl8265_prph_read(k_u32_t offset)
 {
     iwl8265_csr_write(IWL8265_HBUS_TARG_PRPH_RADDR,
-                      (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_DWORD);
+                      (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
     return iwl8265_csr_read(IWL8265_HBUS_TARG_PRPH_RDAT);
 }
 
 void iwl8265_prph_write(k_u32_t offset, k_u32_t value)
 {
     iwl8265_csr_write(IWL8265_HBUS_TARG_PRPH_WADDR,
-                      (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_DWORD);
+                      (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
     iwl8265_csr_write(IWL8265_HBUS_TARG_PRPH_WDAT, value);
 }
 
@@ -241,20 +244,58 @@ static void wifi_8265_bringup_reason(struct wifi_8265_bringup *out, const char *
     out->reason[i] = '\0';
 }
 
-/* PRPH access through the HBUS door: CSR writes, so they work through the
- * injectable io the same way the port and the virtual stand do. */
+/*
+ * PRPH access through the HBUS door: CSR writes, so they work through the
+ * injectable io the same way the port and the virtual stand do. The PRPH
+ * address is written into HBUS_TARG_PRPH_WADDR (HBUS_BASE + 0x044) with
+ * PRPH_32_FLAG; it is not added to HBUS_BASE. Linux v6.12 has no busy bit to
+ * wait on here - the door is two CSR writes - so the bounded readback below
+ * is the check that the write actually reached the card.
+ */
 static void wifi_8265_prph_write_io(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value)
 {
     wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WADDR,
-                         (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_DWORD);
+                         (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
     wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WDAT, value);
 }
 
 static k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset)
 {
     wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_RADDR,
-                         (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_DWORD);
+                         (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
     return io->read(IWL8265_HBUS_TARG_PRPH_RDAT, io->opaque);
+}
+
+/*
+ * One APMG write and its readback. A door whose write never lands answers
+ * with zeroes or garbage; retry a few times so a settling door is not
+ * mistaken for a dead one, then report both words on the console.
+ */
+static bool wifi_8265_apmg_write_readback(const struct iwl8265_wait_io *io, k_u32_t reg,
+                                          k_u32_t value, const char *name, k_u32_t *readback)
+{
+    k_u32_t back = 0u;
+    k_u32_t attempt;
+
+    for (attempt = 0u; attempt < WIFI_8265_PRPH_READBACK_TRIES; attempt++) {
+        wifi_8265_prph_write_io(io, reg, value);
+        back = wifi_8265_prph_read_io(io, reg);
+        if (back == value) {
+            break;
+        }
+        if (attempt + 1u < WIFI_8265_PRPH_READBACK_TRIES) {
+            wifi_8265_delay_ms(1u);
+        }
+    }
+
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up %s readback 0x%08x (wrote 0x%08x)", name, (unsigned)back,
+         (unsigned)value);
+
+    if (readback != NULL) {
+        *readback = back;
+    }
+
+    return back == value;
 }
 
 /* iwl_trans_pcie_release_nic_access: clear the wake bit, on the failure paths
@@ -291,23 +332,38 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
      * APMG power/clocks before MAC_ACCESS_REQ (iwl_pcie_set_pwr +
      * iwl_pcie_apm_init clock enable facts, iwl-prph.h/pcie/trans.c v6.12).
      * PRPH writes go through the HBUS door (CSR registers) so they are
-     * issued even when the MAC clock is not ready yet.
+     * issued even when the MAC clock is not ready yet. Every write is read
+     * back: a door that did not take it is a different failure from a card
+     * that answered the writes but never granted MAC access.
      */
+    klog(K_LOG_LEVEL_INFO,
+         "wifi: bring-up APMG via PRPH door: WADDR 0x%03x, RADDR 0x%03x, flag 0x%08x",
+         (unsigned)IWL8265_HBUS_TARG_PRPH_WADDR, (unsigned)IWL8265_HBUS_TARG_PRPH_RADDR,
+         (unsigned)IWL8265_PRPH_32_FLAG);
+
     ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
     ps = (ps & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN;
-    wifi_8265_prph_write_io(io, IWL8265_APMG_PS_CTRL_REG, ps);
-    ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
+    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_PS_CTRL_REG, ps, "APMG_PS", &ps)) {
+        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (APMG_PS)");
+        return KERR_IO;
+    }
 
     clk_ctrl = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_CTRL_REG);
     clk_ctrl |= IWL8265_APMG_CLK_VAL_DMA_CLK_RQT;
-    wifi_8265_prph_write_io(io, IWL8265_APMG_CLK_CTRL_REG, clk_ctrl);
-    clk_ctrl = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_CTRL_REG);
+    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_CLK_CTRL_REG, clk_ctrl, "CLK_CTRL",
+                                       &clk_ctrl)) {
+        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (CLK_CTRL)");
+        return KERR_IO;
+    }
 
     clk_en = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_EN_REG);
     clk_en |= IWL8265_APMG_CLK_VAL_DMA_CLK_RQT;
-    wifi_8265_prph_write_io(io, IWL8265_APMG_CLK_EN_REG, clk_en);
-    clk_en = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_EN_REG);
+    if (!wifi_8265_apmg_write_readback(io, IWL8265_APMG_CLK_EN_REG, clk_en, "CLK_EN", &clk_en)) {
+        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (CLK_EN)");
+        return KERR_IO;
+    }
 
+    out->steps |= WIFI_8265_STEP_APMG;
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG: PS_CTRL 0x%08x, CLK_CTRL 0x%08x, CLK_EN 0x%08x",
          (unsigned)ps, (unsigned)clk_ctrl, (unsigned)clk_en);
     out->apmg_ps = ps;
@@ -321,9 +377,12 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after APM",
                         IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP, IWL8265_GP_CLOCK_READY,
                         WIFI_8265_CLOCK_READY_MS, &value)) {
+        kerror("wifi: APMG readback confirmed (PS 0x%08x, CLK_CTRL 0x%08x, CLK_EN 0x%08x) but "
+               "CLOCK_READY absent; check BIOS Wi-Fi disable, rfkill and ME state",
+               (unsigned)ps, (unsigned)clk_ctrl, (unsigned)clk_en);
         wifi_8265_bringup_reason(
-            out, "MAC access was not granted (CLOCK_READY timeout after APMG config; "
-                 "the card may be disabled by the firmware/ME or powered off)");
+            out, "APMG readback ok, CLOCK_READY timeout: card may be disabled by firmware/ME "
+                 "or powered off; check BIOS Wi-Fi, rfkill, ME state");
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
@@ -384,14 +443,19 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
 
 /* --- attach ---------------------------------------------------------------- */
 
-static void wifi_8265_power_d0(const struct port_x86_64_pci_device *card)
+/* D0 is a precondition of PRPH access: a function still in D3 answers the
+ * HBUS door with zeroes and the APMG writes land nowhere. Read PMCSR back,
+ * so "we wrote D0" is not confused with "the card is in D0". */
+static bool wifi_8265_power_d0(const struct port_x86_64_pci_device *card, k_u16_t *pmcsr_out)
 {
     k_u16_t status = port_x86_64_pci_read16(card, WIFI_8265_PCI_STATUS);
     k_u8_t pointer;
     k_u8_t guard;
 
+    *pmcsr_out = 0u;
     if ((status & WIFI_8265_PCI_STATUS_CAP_LIST) == 0u) {
-        return;
+        /* No power capability: the function cannot report a non-D0 state. */
+        return true;
     }
 
     pointer = (k_u8_t)(port_x86_64_pci_read32(card, WIFI_8265_PCI_CAP_POINTER) & 0xFCu);
@@ -411,11 +475,15 @@ static void wifi_8265_power_d0(const struct port_x86_64_pci_device *card)
                 wifi_8265_delay_ms(WIFI_8265_D0_SETTLE_MS);
             }
 
-            return;
+            *pmcsr_out = port_x86_64_pci_read16(card, csr_offset);
+            return (*pmcsr_out & WIFI_8265_PCI_PMCSR_POWER_MASK) == 0u;
         }
 
         pointer = (k_u8_t)((head >> 8) & 0xFCu);
     }
+
+    /* No PM capability in the list: nothing to wait for. */
+    return true;
 }
 
 int wifi_8265_attach(void)
@@ -427,6 +495,7 @@ int wifi_8265_attach(void)
     k_u32_t span;
     k_u64_t phys;
     k_u16_t command;
+    k_u16_t pmcsr;
 
     g_regs = NULL;
     g_window_size = 0u;
@@ -445,7 +514,10 @@ int wifi_8265_attach(void)
     g_state.slot = card.slot;
     g_state.function = card.function;
 
-    wifi_8265_power_d0(&card);
+    if (!wifi_8265_power_d0(&card, &pmcsr)) {
+        return wifi_8265_fail(KERR_IO, "the card did not enter D0 (PMCSR power bits still set)");
+    }
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up PCI: PMCSR 0x%04x (D0)", (unsigned)pmcsr);
 
     /* Enable the memory window and bus mastering without throwing away the
      * bits the firmware set, and clear the command's interrupt disable: the
@@ -454,6 +526,16 @@ int wifi_8265_attach(void)
     command = (k_u16_t)((command | PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER) &
                         (k_u16_t)~WIFI_8265_PCI_COMMAND_INT_DISABLE);
     port_x86_64_pci_write16(&card, PCI_COMMAND, command);
+
+    /* Without memory decode the PRPH door writes go to a window the card
+     * does not decode, so the APMG readback would be a silent zero. */
+    command = port_x86_64_pci_read16(&card, PCI_COMMAND);
+    if ((command & (k_u16_t)(PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER)) !=
+        (k_u16_t)(PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER)) {
+        return wifi_8265_fail(KERR_IO, "memory decode or bus master is not enabled");
+    }
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up PCI: command 0x%04x (memory decode + bus master)",
+         (unsigned)command);
 
     bar0 = port_x86_64_pci_read32(&card, PCI_BAR0);
 

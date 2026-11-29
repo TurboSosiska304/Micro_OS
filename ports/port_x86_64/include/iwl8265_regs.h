@@ -120,7 +120,15 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 #define IWL8265_PRPH_BASE 0x00000u
 #define IWL8265_PRPH_END 0xFFFFFu
 #define IWL8265_PRPH_ADDR_MASK 0x000FFFFFu
-#define IWL8265_PRPH_DWORD (3u << 24) /* three bytes - 1, a four-byte access */
+
+/*
+ * iwl-csr.h (v6.12): bits 24-25 of an HBUS PRPH address word hold
+ * "# bytes - 1"; iwlwifi calls this PRPH_32_FLAG and writes
+ * (addr & 0x000FFFFF) | (3 << 24) to HBUS_TARG_PRPH_WADDR/RADDR. The
+ * address is written into the door register, not added to HBUS_BASE.
+ */
+#define IWL8265_PRPH_32_FLAG (3u << 24)
+#define IWL8265_PRPH_DWORD IWL8265_PRPH_32_FLAG /* the older name of the same flag */
 
 /*
  * APMG (power management) peripheral registers. Facts from iwl-prph.h

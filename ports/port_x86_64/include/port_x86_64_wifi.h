@@ -58,6 +58,7 @@ enum wifi_8265_phase {
  * card got instead of presenting unread registers as firmware facts.
  */
 #define WIFI_8265_STEP_PCI 0x01u    /* D0, memory decode, BAR0 mapped */
+#define WIFI_8265_STEP_APMG 0x20u   /* APMG writes read back from the PRPH door */
 #define WIFI_8265_STEP_APM 0x02u    /* MAC_ACCESS_REQ answered by CLOCK_READY */
 #define WIFI_8265_STEP_RESET 0x04u  /* CSR_RESET asserted and released */
 #define WIFI_8265_STEP_READY 0x08u  /* the card answers after the reset */
@@ -84,6 +85,8 @@ static inline const char *wifi_8265_step_name(k_u32_t step)
     switch (step) {
     case WIFI_8265_STEP_PCI:
         return "PCI";
+    case WIFI_8265_STEP_APMG:
+        return "APMG";
     case WIFI_8265_STEP_APM:
         return "APM";
     case WIFI_8265_STEP_RESET:

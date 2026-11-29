@@ -251,7 +251,8 @@ static const struct wifi_iwl8265_load_ops g_load_ops = {
  * marked "--" is where the card stopped answering. */
 static void wifi_print_bringup(const struct wifi_8265_state *state)
 {
-    static const k_u32_t steps[] = {WIFI_8265_STEP_PCI, WIFI_8265_STEP_APM, WIFI_8265_STEP_RESET,
+    static const k_u32_t steps[] = {WIFI_8265_STEP_PCI,   WIFI_8265_STEP_APMG,
+                                    WIFI_8265_STEP_APM,   WIFI_8265_STEP_RESET,
                                     WIFI_8265_STEP_READY, WIFI_8265_STEP_EEPROM};
     k_size_t i;
 
