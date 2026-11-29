@@ -47,6 +47,7 @@ release lane: it lands when it is ready, and the release goes on without it.
 | **G4 The texture** | 2.7 | Textures with point sampling and wrap modes, the near plane cut, perspective-correct interpolation along a scanline. | Golden images of a textured cube at three camera angles; the perspective error of a long quad under one pixel column. |
 | **G5 The program** | 2.8 | `/bin/demo3d`: a scene in a window of `components/ui`, animated by a clock, keys from `/dev/input0`. The program is a file, installed by `pkg`, not a built-in. | `make x86-3d-smoke`: the program runs by name, draws K frames, prints the frames per second, and the frame equals the golden one. |
 | **G6 The reference** | 2.9 | The software rasterizer is the reference of the device: `virtio-gpu` 2D copy and fill through `kernel/fb_ops.h`, and the picture compared with the software one. | A scene drawn twice - software and device - compared byte for byte; a device that disagrees is a failure, not a slower path. |
+| **G7 The real card** | 3.0 | A card of a person's machine, Intel first and AMD beside it, through the same frame contract; the driver is a port, the picture is compared with the software reference. | The same scene on the card and in software, byte for byte, on an Intel machine; the AMD machine repeats the gate when one is at hand. |
 
 The order is the dependency: G3 without G1 tears, G4 without G2 has no depth,
 G5 without a program that is a file (2.7 P1/P3) is a built-in, and G6 without
@@ -66,10 +67,31 @@ G3 has nothing to compare against.
   port, the present, the clock the animation reads. The host port presents into
   a file; that is how a golden image is made on a machine without a screen.
 
+## The machines: Intel first, AMD beside it
+
+The owner's rule of 30 November 2026: the GPU work is written for **both Intel
+and AMD from the start, and Intel goes first**. The owner's own machines are
+Intel, so Intel is where a gate can be run and where a driver is measured; AMD
+is the second target whose gate runs when a machine with the card is at hand.
+
+What that means in practice, and what keeps it from being a promise nobody can
+keep:
+
+* the frame contract and the rasterizer are vendor-neutral: nothing in
+  `kernel/fb_ops.h` or `gfx3d` names a vendor, a register or a BAR;
+* a driver is a **port**, one file of its own under `ports/`, and it may only
+  fill, copy and present a frame - never draw a triangle differently;
+* the first real driver is Intel (G7), because that is the machine the gate
+  can run on; AMD follows the same contract and the same golden images, and a
+  lane that works only on one vendor is not "the GPU", it is that vendor's
+  port;
+* a vendor whose driver is absent still gets the software reference: the
+  machine boots, the scene is drawn, and only the frames per second differ.
+
 ## What is not in this track
 
-* no driver of a real card, no shaders, no OpenGL and no GLES compatibility:
-  a program of this system calls `lib3d`, and the promise is the picture;
+* no shaders, no OpenGL and no GLES compatibility: a program of this system
+  calls `lib3d`, and the promise is the picture;
 * no 3D on the board: the ESP32 is a compatibility port (ADR 0018), and a
   software rasterizer of this size does not fit its memory;
 * no GPU in the kernel: the contract passes a frame, and the device behind it
