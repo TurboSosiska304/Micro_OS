@@ -1376,8 +1376,7 @@ void port_x86_64_paging_space_destroy(k_u64_t cr3)
     k_port_enter_critical();
     if (!page_pool_is_allocated(pml4) || (pml4[0] & PTE_PRESENT) == 0) {
         k_port_exit_critical();
-        klog(K_LOG_LEVEL_ERROR,
-             "x86-64: space_destroy double-free or stale cr3 %08x%08x",
+        klog(K_LOG_LEVEL_ERROR, "x86-64: space_destroy double-free or stale cr3 %08x%08x",
              (unsigned)(cr3 >> 32), (unsigned)(cr3 & 0xFFFFFFFFu));
         return;
     }
