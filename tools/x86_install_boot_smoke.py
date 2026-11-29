@@ -256,7 +256,7 @@ def main(argv: list | None = None) -> int:
 
     for path in (os.path.join(args.build, "BOOTX64.EFI"),
                  os.path.join(args.build, "microos64.bin"),
-                 os.path.join(args.build, "disk.img"),
+                 os.path.join(args.build, "programs.img"),
                  args.mkfs):
         if not os.path.isfile(path):
             print(f"missing {path}", file=sys.stderr)
