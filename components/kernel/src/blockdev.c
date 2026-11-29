@@ -81,12 +81,10 @@ struct k_blockdev_cache_box {
 
 struct k_blockdev_cache {
     bool used;
-    bool live;          /* the memory of the cache is allocated */
-    bool nocache;       /* the memory was asked for and refused */
-    bool write_back;    /* a write waits for the room or for a sync */
-    bool flushing;      /* a sync owns the staging buffer with the lock dropped */
-    k_u16_t busy_flush; /* a dropped-flush command is in flight on the medium */
-    k_size_t capacity;  /* the boxes, rounded up to a power of two */
+    bool live;         /* the memory of the cache is allocated */
+    bool nocache;      /* the memory was asked for and refused */
+    bool write_back;   /* a write waits for the room or for a sync */
+    k_size_t capacity; /* the boxes, rounded up to a power of two */
     const struct k_blockdev *owner;
     struct k_blockdev view;
     struct k_blockdev_ops ops;
@@ -108,6 +106,8 @@ struct k_blockdev_cache {
     k_u32_t jump_next;
     bool have_stream;
     bool have_jump;
+    bool flushing;     /* a sync owns the staging buffer with the lock dropped */
+    k_u8_t busy_flush; /* a dropped-flush command is in flight on the medium */
 };
 
 /* One entry of the table: what the platform registered and what is handed
