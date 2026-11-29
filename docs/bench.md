@@ -611,6 +611,7 @@ failure of the tool.
   cache of the host is under both.
 * **The board.** The ESP32 has no QEMU and no such table; its numbers are the
   ones of a session on the board.
+
 ## 2.2 page cache, before and after
 
 The first slice of "Eternal Peace" routes regular VFS reads and writes through
@@ -774,4 +775,4 @@ smaller-pitch surface, one surface with a copy, and a real two-surface flip. Mod
 are research only in this lane: no PLL or DDI register is written.
 
 The QEMU row stays as a baseline: there is no Intel card in QEMU, so no
-device-present speedup is claimed for it.
+device-present speedup is claimed for it.>>>>>>> parent of e5bfa78b (Revert "Merge remote-tracking branch 'origin/feature/pc2' into release_candidate")
