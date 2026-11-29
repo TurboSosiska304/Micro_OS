@@ -313,6 +313,29 @@ static void *page_pool_take(bool zero)
     return page;
 }
 
+static bool page_pool_is_allocated(const void *page)
+{
+    const k_u8_t *base = pool_page((k_u8_t *)page);
+    k_size_t index;
+    k_u32_t word;
+    k_u32_t bit;
+    bool allocated;
+
+    if (base < g_page_pool || base >= g_page_pool + sizeof(g_page_pool)) {
+        return false;
+    }
+
+    index = (k_size_t)(base - g_page_pool) / PAGE_SIZE;
+    word = (k_u32_t)(index / 64u);
+    bit = (k_u32_t)(index % 64u);
+
+    k_port_enter_critical();
+    allocated = (g_page_bitmap[word] & ((k_u64_t)1u << bit)) != 0;
+    k_port_exit_critical();
+
+    return allocated;
+}
+
 static void page_pool_free(void *page)
 {
     k_u8_t *base = pool_page((k_u8_t *)page);
@@ -1332,14 +1355,7 @@ k_u64_t port_x86_64_paging_space_clone(k_u64_t parent_cr3, k_u32_t *out_shared)
 void port_x86_64_paging_space_destroy(k_u64_t cr3)
 {
     k_u64_t *pml4;
-
-    /*
-     * The mappings of the space are records of the kernel (kernel/mm.h) and
-     * they go with the tables: the files of a mapping are closed here, before
-     * the frames the records name are given back.
-     */
-    k_mm_release(cr3);
-
+    k_u64_t pml4e;
     k_u64_t *pdpt;
     k_u64_t *pd;
     k_u64_t *low_pt;
@@ -1350,11 +1366,33 @@ void port_x86_64_paging_space_destroy(k_u64_t cr3)
     }
 
     pml4 = (k_u64_t *)(uintptr_t)cr3;
-    if ((pml4[0] & PTE_PRESENT) == 0) {
+
+    /*
+     * Two cores may race to destroy the same space: the exit path, an exec
+     * failure, or a stale pending space. The PML4 is a page-pool page; mark it
+     * not-present under the critical section so only one destroyer walks the
+     * tables. The bitmap bit stays set until the page is freed at the end.
+     */
+    k_port_enter_critical();
+    if (!page_pool_is_allocated(pml4) || (pml4[0] & PTE_PRESENT) == 0) {
+        k_port_exit_critical();
+        klog(K_LOG_LEVEL_ERROR,
+             "x86-64: space_destroy double-free or stale cr3 %08x%08x",
+             (unsigned)(cr3 >> 32), (unsigned)(cr3 & 0xFFFFFFFFu));
         return;
     }
+    pml4e = pml4[0];
+    pml4[0] &= ~PTE_PRESENT;
+    k_port_exit_critical();
 
-    pdpt = table_entry(pml4[0]);
+    /*
+     * The mappings of the space are records of the kernel (kernel/mm.h) and
+     * they go with the tables: the files of a mapping are closed here, before
+     * the frames the records name are given back.
+     */
+    k_mm_release(cr3);
+
+    pdpt = table_entry(pml4e);
     if ((pdpt[0] & PTE_PRESENT) == 0) {
         return;
     }

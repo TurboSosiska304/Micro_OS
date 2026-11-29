@@ -42,6 +42,8 @@
  */
 struct k_mm_space {
     bool used;
+    bool dying;
+    k_u32_t refs;
     k_u64_t handle;
     struct k_mm_region *regions;
     k_u64_t brk;      /* the current end of the heap */
@@ -71,6 +73,19 @@ bool k_mm_prot_allowed(k_u32_t prot)
            (k_u32_t)(K_MM_PROT_WRITE | K_MM_PROT_EXEC);
 }
 
+static void region_free(struct k_mm_region *region);
+
+static void space_release_regions(struct k_mm_region *regions)
+{
+    struct k_mm_region *region;
+
+    while (regions != NULL) {
+        region = regions;
+        regions = region->next;
+        region_free(region);
+    }
+}
+
 static struct k_mm_space *space_find(k_mm_space_t handle)
 {
     struct k_mm_space *found = NULL;
@@ -83,12 +98,14 @@ static struct k_mm_space *space_find(k_mm_space_t handle)
     /*
      * The table of spaces is one piece of the machine's state: two cores
      * that exec at the same time both look for a slot, and a plain scan
-     * lets two programs claim the same one. The section is short and never
-     * sleeps, so the critical section of the port is enough (ADR 0012).
+     * lets two programs claim the same one. A slot that is dying is being
+     * destroyed and must not be handed out. The reference keeps the slot
+     * alive until the caller returns it with space_put().
      */
     k_port_enter_critical();
     for (i = 0; i < K_ARRAY_SIZE(g_spaces); i++) {
-        if (g_spaces[i].used && g_spaces[i].handle == handle) {
+        if (g_spaces[i].used && !g_spaces[i].dying && g_spaces[i].handle == handle) {
+            g_spaces[i].refs++;
             found = &g_spaces[i];
             break;
         }
@@ -100,17 +117,17 @@ static struct k_mm_space *space_find(k_mm_space_t handle)
 
 static struct k_mm_space *space_get(k_mm_space_t handle)
 {
-    struct k_mm_space *space = space_find(handle);
+    struct k_mm_space *space = NULL;
     k_size_t i;
 
-    if (space != NULL || handle == 0) {
-        return space;
+    if (handle == 0) {
+        return NULL;
     }
 
     k_port_enter_critical();
-    /* A second core may have claimed a slot between the two sections. */
     for (i = 0; i < K_ARRAY_SIZE(g_spaces); i++) {
-        if (g_spaces[i].used && g_spaces[i].handle == handle) {
+        if (g_spaces[i].used && !g_spaces[i].dying && g_spaces[i].handle == handle) {
+            g_spaces[i].refs++;
             space = &g_spaces[i];
             break;
         }
@@ -119,6 +136,8 @@ static struct k_mm_space *space_get(k_mm_space_t handle)
         for (i = 0; i < K_ARRAY_SIZE(g_spaces); i++) {
             if (!g_spaces[i].used) {
                 g_spaces[i].used = true;
+                g_spaces[i].dying = false;
+                g_spaces[i].refs = 1;
                 g_spaces[i].handle = handle;
                 g_spaces[i].regions = NULL;
                 g_spaces[i].brk = 0;
@@ -131,6 +150,32 @@ static struct k_mm_space *space_get(k_mm_space_t handle)
     k_port_exit_critical();
 
     return space;
+}
+
+static struct k_mm_region *space_put(struct k_mm_space *space)
+{
+    struct k_mm_region *regions = NULL;
+
+    if (space == NULL) {
+        return NULL;
+    }
+
+    k_port_enter_critical();
+    if (space->refs > 0) {
+        space->refs--;
+    }
+    if (space->dying && space->refs == 0) {
+        regions = space->regions;
+        space->regions = NULL;
+        space->used = false;
+        space->dying = false;
+        space->handle = 0;
+        space->brk = 0;
+        space->brk_base = 0;
+    }
+    k_port_exit_critical();
+
+    return regions;
 }
 
 static k_u64_t page_down(k_u64_t address)
@@ -368,6 +413,7 @@ int k_mm_fault(k_mm_space_t handle, k_u64_t address, bool write)
     k_u64_t vaddr = page_down(address);
     k_u32_t prot;
     void *page;
+    int rc = -1;
 
     if (space == NULL) {
         return -1;
@@ -375,11 +421,11 @@ int k_mm_fault(k_mm_space_t handle, k_u64_t address, bool write)
 
     region = region_find(space, vaddr);
     if (region == NULL) {
-        return -1;
+        goto out;
     }
 
     if (write && !region_is_writable(region)) {
-        return -1;
+        goto out;
     }
 
     if (k_port_mm_present(handle, vaddr)) {
@@ -387,21 +433,23 @@ int k_mm_fault(k_mm_space_t handle, k_u64_t address, bool write)
             /* A page that is there and faulted on a read is a fetch of a page
              * that is not code, or a page that the tables refuse: the program
              * is wrong, not the mapping. */
-            return -1;
+            goto out;
         }
 
         if (region_is_shared(region)) {
             page = k_port_mm_writable(handle, vaddr);
             if (page == NULL) {
-                return -1;
+                goto out;
             }
 
             region_mark_dirty(region, vaddr);
-            return 0;
+            rc = 0;
+            goto out;
         }
 
         page = k_port_mm_private(handle, vaddr);
-        return page != NULL ? 0 : -1;
+        rc = page != NULL ? 0 : -1;
+        goto out;
     }
 
     /*
@@ -419,18 +467,22 @@ int k_mm_fault(k_mm_space_t handle, k_u64_t address, bool write)
 
     page = k_port_mm_page(handle, vaddr, prot);
     if (page == NULL) {
-        return -1;
+        goto out;
     }
 
     if (region_fill(region, vaddr, page) != 0) {
-        return -1;
+        goto out;
     }
 
     if (write && region_is_shared(region)) {
         region_mark_dirty(region, vaddr);
     }
 
-    return 0;
+    rc = 0;
+
+out:
+    space_release_regions(space_put(space));
+    return rc;
 }
 
 /* Make the pages of a range present and filled, which is what a caller that
@@ -550,17 +602,17 @@ int k_mm_map(k_mm_space_t handle, k_u64_t address, k_size_t len, k_u32_t prot, k
     struct k_mm_region *region;
     k_u64_t start;
     k_u64_t top;
-    int rc;
+    int rc = KERR_INVAL;
 
     if (space == NULL || len == 0 || out == NULL) {
-        return KERR_INVAL;
+        goto out;
     }
 
     if ((prot & ~(k_u32_t)(K_MM_PROT_READ | K_MM_PROT_WRITE | K_MM_PROT_EXEC)) != 0 ||
         (flags & ~(k_u32_t)(K_MM_SHARED | K_MM_PRIVATE | K_MM_ANONYMOUS)) != 0 ||
         ((flags & K_MM_SHARED) != 0 && (flags & K_MM_PRIVATE) != 0) ||
         (offset % K_MM_PAGE_SIZE) != 0) {
-        return KERR_INVAL;
+        goto out;
     }
 
     /*
@@ -570,20 +622,20 @@ int k_mm_map(k_mm_space_t handle, k_u64_t address, k_size_t len, k_u32_t prot, k
      * and keeps running; the tables of the port never carry such a page.
      */
     if (!k_mm_prot_allowed(prot)) {
-        return KERR_INVAL;
+        goto out;
     }
 
     if ((flags & K_MM_ANONYMOUS) == 0 && path == NULL) {
-        return KERR_INVAL;
+        goto out;
     }
 
     if ((flags & K_MM_ANONYMOUS) != 0 && path != NULL) {
-        return KERR_INVAL;
+        goto out;
     }
 
     /* A length that wraps the address space is not a length. */
     if (address + (k_u64_t)len < address) {
-        return KERR_INVAL;
+        goto out;
     }
 
     top = k_port_mm_top();
@@ -608,13 +660,15 @@ int k_mm_map(k_mm_space_t handle, k_u64_t address, k_size_t len, k_u32_t prot, k
 
         start = region_gap(space, low, top, len);
         if (start == 0) {
-            return KERR_NOMEM;
+            rc = KERR_NOMEM;
+            goto out;
         }
     }
 
     region = region_new();
     if (region == NULL) {
-        return KERR_NOMEM;
+        rc = KERR_NOMEM;
+        goto out;
     }
 
     region->start = start;
@@ -649,7 +703,8 @@ int k_mm_map(k_mm_space_t handle, k_u64_t address, k_size_t len, k_u32_t prot, k
 
         if (self != NULL && !task_memory_fits(self, space_mapped(space) + (k_u64_t)len)) {
             region_free(region);
-            return KERR_NOMEM;
+            rc = KERR_NOMEM;
+            goto out;
         }
 
         region->flags |= K_MM_CHARGED;
@@ -659,14 +714,17 @@ int k_mm_map(k_mm_space_t handle, k_u64_t address, k_size_t len, k_u32_t prot, k
         rc = region_attach_file(region, path, region->flags);
         if (rc != 0) {
             region_free(region);
-            return rc;
+            goto out;
         }
     }
 
     region_insert(space, region);
     *out = start;
+    rc = 0;
 
-    return 0;
+out:
+    space_release_regions(space_put(space));
+    return rc;
 }
 
 int k_mm_unmap(k_mm_space_t handle, k_u64_t address, k_size_t len)
@@ -676,16 +734,17 @@ int k_mm_unmap(k_mm_space_t handle, k_u64_t address, k_size_t len)
     k_u64_t start;
     k_u64_t end;
     k_size_t unmapped = 0;
+    int rc = KERR_INVAL;
 
     if (space == NULL || len == 0 || (address % K_MM_PAGE_SIZE) != 0) {
-        return KERR_INVAL;
+        goto out;
     }
 
     start = address;
     end = address + (k_u64_t)len;
 
     if (end < start) {
-        return KERR_INVAL;
+        goto out;
     }
 
     /*
@@ -696,7 +755,7 @@ int k_mm_unmap(k_mm_space_t handle, k_u64_t address, k_size_t len)
     for (struct k_mm_region *region = space->regions; region != NULL; region = region->next) {
         if (region->start < end && region->start + region->len > start) {
             if (region->start < start || region->start + region->len > end) {
-                return KERR_INVAL;
+                goto out;
             }
         }
     }
@@ -704,10 +763,9 @@ int k_mm_unmap(k_mm_space_t handle, k_u64_t address, k_size_t len)
     /* A shared mapping goes back to its file before the frames are gone. */
     for (struct k_mm_region *region = space->regions; region != NULL; region = region->next) {
         if (region->start < end && region->start + region->len > start) {
-            int rc = region_writeback(space, region);
-
+            rc = region_writeback(space, region);
             if (rc != 0) {
-                return rc;
+                goto out;
             }
         }
     }
@@ -728,13 +786,13 @@ int k_mm_unmap(k_mm_space_t handle, k_u64_t address, k_size_t len)
         unmapped += (k_size_t)region->len;
     }
 
-    if (unmapped == 0) {
-        /* POSIX unmaps a range that holds no mapping without an error; the
-         * call answers 0 and nothing is done. */
-        return 0;
-    }
+    /* POSIX unmaps a range that holds no mapping without an error. */
+    (void)unmapped;
+    rc = 0;
 
-    return 0;
+out:
+    space_release_regions(space_put(space));
+    return rc;
 }
 
 int k_mm_msync(k_mm_space_t handle, k_u64_t address, k_size_t len)
@@ -744,12 +802,14 @@ int k_mm_msync(k_mm_space_t handle, k_u64_t address, k_size_t len)
     int rc = 0;
 
     if (space == NULL || len == 0) {
-        return KERR_INVAL;
+        rc = KERR_INVAL;
+        goto out;
     }
 
     end = address + (k_u64_t)len;
     if (end < address) {
-        return KERR_INVAL;
+        rc = KERR_INVAL;
+        goto out;
     }
 
     for (struct k_mm_region *region = space->regions; region != NULL; region = region->next) {
@@ -762,6 +822,8 @@ int k_mm_msync(k_mm_space_t handle, k_u64_t address, k_size_t len)
         }
     }
 
+out:
+    space_release_regions(space_put(space));
     return rc;
 }
 
@@ -770,9 +832,15 @@ int k_mm_brk(k_mm_space_t handle, k_u64_t address, k_u64_t *out)
     struct k_mm_space *space = space_find(handle);
     struct k_mm_region *heap;
     k_u64_t limit;
+    int rc = 0;
 
-    if (space == NULL || space->brk_base == 0) {
+    if (space == NULL) {
         return KERR_NOSYS;
+    }
+
+    if (space->brk_base == 0) {
+        rc = KERR_NOSYS;
+        goto out;
     }
 
     if (out != NULL) {
@@ -780,7 +848,7 @@ int k_mm_brk(k_mm_space_t handle, k_u64_t address, k_u64_t *out)
     }
 
     if (address == 0) {
-        return 0;
+        goto out;
     }
 
     /*
@@ -799,7 +867,8 @@ int k_mm_brk(k_mm_space_t handle, k_u64_t address, k_u64_t *out)
     }
 
     if (address < space->brk_base || address > limit) {
-        return KERR_NOMEM;
+        rc = KERR_NOMEM;
+        goto out;
     }
 
     if (address < space->brk) {
@@ -820,7 +889,8 @@ int k_mm_brk(k_mm_space_t handle, k_u64_t address, k_u64_t *out)
             heap = region_new();
 
             if (heap == NULL) {
-                return KERR_NOMEM;
+                rc = KERR_NOMEM;
+                goto out;
             }
 
             heap->start = space->brk_base;
@@ -840,7 +910,9 @@ int k_mm_brk(k_mm_space_t handle, k_u64_t address, k_u64_t *out)
         *out = space->brk;
     }
 
-    return 0;
+out:
+    space_release_regions(space_put(space));
+    return rc;
 }
 
 /*
@@ -864,7 +936,8 @@ int k_mm_image(k_mm_space_t handle, const struct k_exec_image *image)
     int rc;
 
     if (space == NULL || image == NULL || image->path == NULL || image->text_size == 0) {
-        return KERR_INVAL;
+        rc = KERR_INVAL;
+        goto out;
     }
 
     /*
@@ -879,20 +952,22 @@ int k_mm_image(k_mm_space_t handle, const struct k_exec_image *image)
     bss_end = page_up(data_end + (k_u64_t)image->bss_size);
 
     if (text_end % K_MM_PAGE_SIZE != 0) {
-        return KERR_INVAL;
+        rc = KERR_INVAL;
+        goto out;
     }
 
     start = k_port_mm_base();
 
     if (start + bss_end > k_port_mm_top()) {
-        return KERR_NOMEM;
+        rc = KERR_NOMEM;
+        goto out;
     }
 
     /* The text: the header and the code, executable and never writable. */
     rc = k_mm_map(handle, start, (k_size_t)text_end, K_MM_PROT_READ | K_MM_PROT_EXEC, K_MM_PRIVATE,
                   image->path, 0, &placed);
     if (rc != 0) {
-        return rc;
+        goto out;
     }
 
     space->regions->flags |= K_MM_IMAGE;
@@ -904,7 +979,7 @@ int k_mm_image(k_mm_space_t handle, const struct k_exec_image *image)
                       K_MM_PROT_READ | K_MM_PROT_WRITE, K_MM_PRIVATE, image->path, text_end,
                       &placed);
         if (rc != 0) {
-            return rc;
+            goto out;
         }
     }
 
@@ -914,7 +989,7 @@ int k_mm_image(k_mm_space_t handle, const struct k_exec_image *image)
                       K_MM_PROT_READ | K_MM_PROT_WRITE, K_MM_ANONYMOUS | K_MM_PRIVATE, NULL, 0,
                       &placed);
         if (rc != 0) {
-            return rc;
+            goto out;
         }
     }
 
@@ -922,8 +997,11 @@ int k_mm_image(k_mm_space_t handle, const struct k_exec_image *image)
      * vectors of the entry of the program. */
     space->brk_base = start + bss_end;
     space->brk = space->brk_base;
+    rc = 0;
 
-    return 0;
+out:
+    space_release_regions(space_put(space));
+    return rc;
 }
 
 /* Move the beginning of the heap past the vectors the port wrote below the
@@ -941,6 +1019,7 @@ int k_mm_brk_base(k_mm_space_t handle, k_u64_t address)
         space->brk = space->brk_base;
     }
 
+    space_release_regions(space_put(space));
     return 0;
 }
 
@@ -949,13 +1028,16 @@ int k_mm_fork(k_mm_space_t parent, k_mm_space_t child)
     struct k_mm_space *from = space_find(parent);
     struct k_mm_space *to = space_get(child);
     struct k_mm_region *region;
+    int rc = 0;
 
     if (to == NULL) {
+        space_release_regions(space_put(from));
         return KERR_NOMEM;
     }
 
     if (from == NULL) {
         /* A task of the kernel has no memory of a program to copy. */
+        space_release_regions(space_put(to));
         return 0;
     }
 
@@ -966,7 +1048,8 @@ int k_mm_fork(k_mm_space_t parent, k_mm_space_t child)
         struct k_mm_region *copy = region_new();
 
         if (copy == NULL) {
-            return KERR_NOMEM;
+            rc = KERR_NOMEM;
+            goto out;
         }
 
         *copy = *region;
@@ -989,7 +1072,8 @@ int k_mm_fork(k_mm_space_t parent, k_mm_space_t child)
 
             if (copy->dirty == NULL) {
                 region_free(copy);
-                return KERR_NOMEM;
+                rc = KERR_NOMEM;
+                goto out;
             }
 
             memcpy(copy->dirty, region->dirty, (pages + 7u) / 8u);
@@ -998,37 +1082,46 @@ int k_mm_fork(k_mm_space_t parent, k_mm_space_t child)
         region_insert(to, copy);
     }
 
-    return 0;
+out:
+    space_release_regions(space_put(from));
+    space_release_regions(space_put(to));
+    return rc;
 }
 
 void k_mm_release(k_mm_space_t handle)
 {
-    struct k_mm_space *space = space_find(handle);
     struct k_mm_region *regions = NULL;
-    struct k_mm_region *region;
+    k_size_t i;
 
-    if (space == NULL) {
+    if (handle == 0) {
         return;
     }
 
     /*
-     * The slot goes back to the table under the same section that claims it;
-     * the regions are freed after it, because kmm_free() may sleep and a
-     * critical section may not. A core that claims the slot next sees the
-     * empty region list and cannot reach the ones being freed.
+     * A space is destroyed when its task is gone, but another core may still
+     * be walking it in a fault or a fork. The slot is marked dying under the
+     * same section that finds it, so no new reference is given out, and it is
+     * only cleared when the last holder has put it back. The regions are freed
+     * after the section, because kmm_free() may sleep and a critical section
+     * may not.
      */
     k_port_enter_critical();
-    regions = space->regions;
-    space->regions = NULL;
-    space->used = false;
-    space->handle = 0;
-    space->brk = 0;
-    space->brk_base = 0;
+    for (i = 0; i < K_ARRAY_SIZE(g_spaces); i++) {
+        if (g_spaces[i].used && !g_spaces[i].dying && g_spaces[i].handle == handle) {
+            g_spaces[i].dying = true;
+            if (g_spaces[i].refs == 0) {
+                regions = g_spaces[i].regions;
+                g_spaces[i].regions = NULL;
+                g_spaces[i].used = false;
+                g_spaces[i].dying = false;
+                g_spaces[i].handle = 0;
+                g_spaces[i].brk = 0;
+                g_spaces[i].brk_base = 0;
+            }
+            break;
+        }
+    }
     k_port_exit_critical();
 
-    while (regions != NULL) {
-        region = regions;
-        regions = region->next;
-        region_free(region);
-    }
+    space_release_regions(regions);
 }
