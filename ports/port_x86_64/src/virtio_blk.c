@@ -54,6 +54,7 @@
 #include "kernel/lock.h"
 #include "kernel/log.h"
 #include "kernel/partition.h"
+#include "kernel/root.h"
 #include "kernel/port/time.h"
 
 #include "mfs/mfs.h"
@@ -803,7 +804,7 @@ void port_x86_64_virtio_blk_init(void)
         return;
     }
 
-    first = partition_name(disk, 0);
+    first = k_root_pick_partition(disk);
 
     if (first == NULL) {
         return;

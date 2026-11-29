@@ -22,6 +22,8 @@
 
 #include "kernel/types.h"
 
+struct k_blockdev;
+
 /* The point of the root of the tree. */
 #define K_ROOT_POINT "/"
 
@@ -65,5 +67,21 @@ const char *k_root_type(const char *device);
  * the answer through `type`.
  */
 int k_root_mount(const char *device, const char **type);
+
+/*
+ * Pick the partition of `disk` that is the root of an installed system.
+ *
+ * A disk may carry an ESP, a foreign partition and the Micro OS volume the
+ * installer created; the first partition is not always the root. The choice
+ * prefers a partition labelled "MICROOS_ROOT", then the first non-ESP
+ * partition whose volume this system recognises as its own (K_VOLUME_OURS),
+ * then the first non-ESP partition whose bytes k_root_type() recognises.
+ * An ESP is never chosen. When nothing matches, the first partition is
+ * returned so that a disk with a single plain volume boots as it did before.
+ *
+ * The answer is the name of the partition device, or NULL when the disk has
+ * no partition table entry this kernel reads.
+ */
+const char *k_root_pick_partition(const struct k_blockdev *disk);
 
 #endif /* MICRO_OS_KERNEL_ROOT_H */

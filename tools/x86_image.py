@@ -1288,6 +1288,16 @@ def build_image(
 
     entries += extra_entries(extra or [])
 
+    # The UEFI loader of this build: the installer copies it into the ESP of
+    # the target disk (L5). It is not required for a live ISO boot - the live
+    # ESP carries its own copy - but it has to be reachable from the running
+    # system so that `install` can put it on the installed disk without
+    # reaching back to the host.
+    loader = os.path.join(build_dir, "BOOTX64.EFI")
+    if os.path.isfile(loader):
+        entries.append(tree_dir("/boot"))
+        entries.append(tree_file("/boot/BOOTX64.EFI", loader))
+
     if fs == "ext2":
         # The data volume of the ext2 image has a place in the tree: an empty
         # /data, where the shell mounts the second partition of the disk.

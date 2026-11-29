@@ -60,6 +60,7 @@
 #include "kernel/lock.h"
 #include "kernel/log.h"
 #include "kernel/partition.h"
+#include "kernel/root.h"
 #include "kernel/volume.h"
 
 #include "mfs/mfs.h"
@@ -1064,7 +1065,7 @@ void port_x86_64_ahci_init(void)
         kerror("ahci0: the partition table is not usable (%d)", partitions);
     }
 
-    first = partitions > 0 ? partition_name(disk, 0) : NULL;
+    first = k_root_pick_partition(disk);
     volume = first != NULL ? k_blockdev_find(first) : disk;
 
     if (volume == NULL) {

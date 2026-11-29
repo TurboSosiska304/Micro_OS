@@ -349,6 +349,94 @@ const char *k_root_type(const char *device)
     return NULL;
 }
 
+const char *k_root_pick_partition(const struct k_blockdev *disk)
+{
+    struct partition_inventory inv;
+    const char *fallback = NULL;
+    const char *typed = NULL;
+    const char *ours = NULL;
+    k_u32_t i;
+    int rc;
+
+    if (disk == NULL) {
+        return NULL;
+    }
+
+    rc = partition_inventory(disk, &inv);
+    if (rc != 0 || inv.entry_count == 0u) {
+        /*
+         * MBR or unrecognised table: the old behaviour picked the first
+         * partition. Keep that, but never pick an ESP.
+         */
+        const char *name = partition_name(disk, 0);
+
+        if (name == NULL) {
+            return NULL;
+        }
+
+        {
+            const struct k_blockdev *part = k_blockdev_find(name);
+
+            if (part != NULL) {
+                k_u8_t kind = partition_type_of(part);
+
+                if (kind == 0xEFu) {
+                    return partition_name(disk, 1);
+                }
+            }
+        }
+
+        return name;
+    }
+
+    for (i = 0u; i < inv.entry_count; i++) {
+        const struct partition_entry_info *entry = &inv.entries[i];
+        const char *name = partition_name(disk, entry->index - 1u);
+        const struct k_blockdev *part;
+        struct k_volume_id id;
+
+        if (name == NULL) {
+            continue;
+        }
+        if ((entry->flags & PARTITION_FLAG_ESP) != 0u) {
+            continue;
+        }
+
+        if (fallback == NULL) {
+            fallback = name;
+        }
+
+        if (strcmp(entry->label, "MICROOS_ROOT") == 0) {
+            return name;
+        }
+
+        part = k_blockdev_find(name);
+        if (part == NULL) {
+            continue;
+        }
+
+        if (ours == NULL && k_volume_identify(part, &id) == 0 && id.kind == K_VOLUME_OURS) {
+            ours = name;
+        }
+
+        if (typed == NULL && k_root_type(name) != NULL) {
+            typed = name;
+        }
+    }
+
+    if (ours != NULL) {
+        return ours;
+    }
+    if (typed != NULL) {
+        return typed;
+    }
+    if (fallback != NULL) {
+        return fallback;
+    }
+
+    return partition_name(disk, 0);
+}
+
 int k_root_mount(const char *device, const char **type)
 {
     const char *found;

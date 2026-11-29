@@ -90,3 +90,22 @@ captures `bt`, `g_lock`, `mfs.s_lock` and the owner pid in the same instant, to
 separate "the page cache holds the kernel lock across I/O" from "`ata_sync` /
 `cache_sync` deadlocks under writeback". The page cache moves to 2.6 together
 with that answer.
+
+## The state of the lanes (28-29 November 2026)
+
+* **L5, L6, L7 are done and green**: `install --nvram=yes|no` copies
+  `\EFI\MICROOS\BOOTX64.EFI` and `microos64.bin` into the existing ESP and never
+  touches the foreign fallback; the loader prefers the installed kernel and the
+  kernel picks the `MICROOS_ROOT` partition as a writable root;
+  `tools/x86_install_boot_smoke.py` passes **24/24** (foreign partition
+  byte-identical, a file written after the first boot survives a reset, root
+  `ext2 rw`).
+* **The NVRAM entry is not written from Micro OS**: there is no in-kernel efivars
+  yet, so `--nvram=yes` prints the exact path through the firmware menu. This is
+  a limitation of the release, not a silent default.
+* **The release job of CI is green** (`aa2942c8`): the page of a tag carries 16
+  assets automatically again, and the bootable media is a hard gate instead of
+  `|| echo`.
+* **The page cache is deferred to 2.6** (see below): the third attempt hangs
+  `ata_sync` on the baseline, and the stack and the locks were never captured in
+  one instant.

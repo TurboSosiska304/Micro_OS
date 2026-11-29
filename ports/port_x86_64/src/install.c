@@ -35,7 +35,7 @@
 
 #define INSTALL_GIB (1024ULL * 1024ULL * 1024ULL)
 #define INSTALL_MIB (1024ULL * 1024ULL)
-#define INSTALL_POINT "/mnt/target"
+#define INSTALL_POINT "/tmp/install"
 #define INSTALL_LABEL "MICROOS_ROOT"
 #define INSTALL_VOLUME_NAME "installvol"
 #define INSTALL_MFS_RECORDS 256u
@@ -243,12 +243,205 @@ static int install_after_gpt_error(const char *step, int rc, const char *disk_na
     return KSHELL_ERROR;
 }
 
+#define INSTALL_ESP_POINT "/tmp/esp"
+#define INSTALL_ESP_DIR "/tmp/esp/EFI/MICROOS"
+#define INSTALL_ESP_LOADER "/tmp/esp/EFI/MICROOS/BOOTX64.EFI"
+#define INSTALL_ESP_KERNEL "/tmp/esp/EFI/MICROOS/microos64.bin"
+
+static int install_copy_file(const char *src, const char *dst)
+{
+    k_u8_t in_priv[VFS_FILE_DATA_SIZE];
+    k_u8_t out_priv[VFS_FILE_DATA_SIZE];
+    k_u8_t buf[512];
+    struct vfs_file in;
+    struct vfs_file out;
+    int rc = vfs_open(src, VFS_O_RDONLY, &in, in_priv);
+
+    if (rc != 0) {
+        return rc;
+    }
+
+    rc = vfs_open(dst, VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &out, out_priv);
+    if (rc != 0) {
+        (void)vfs_close(&in);
+        return rc;
+    }
+
+    for (;;) {
+        int got = vfs_read(&in, buf, sizeof(buf));
+        int written;
+
+        if (got < 0) {
+            rc = got;
+            break;
+        }
+        if (got == 0) {
+            break;
+        }
+
+        written = vfs_write(&out, buf, (k_size_t)got);
+        if (written < 0) {
+            rc = written;
+            break;
+        }
+        if (written != got) {
+            rc = KERR_IO;
+            break;
+        }
+    }
+
+    if (rc == 0) {
+        rc = vfs_fsync(&out);
+        if (rc == KERR_NOTSUP) {
+            rc = 0;
+        }
+    }
+
+    {
+        int closed = vfs_close(&out);
+        if (rc == 0) {
+            rc = closed;
+        }
+    }
+    (void)vfs_close(&in);
+    return rc;
+}
+
+static int install_write_file(const char *dst, const k_u8_t *data, k_u64_t size)
+{
+    k_u8_t out_priv[VFS_FILE_DATA_SIZE];
+    struct vfs_file out;
+    k_u64_t at = 0u;
+    int rc = vfs_open(dst, VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &out, out_priv);
+
+    if (rc != 0) {
+        return rc;
+    }
+
+    while (at < size) {
+        k_size_t chunk = size - at > 512u ? 512u : (k_size_t)(size - at);
+        int written = vfs_write(&out, data + at, chunk);
+
+        if (written < 0) {
+            rc = written;
+            break;
+        }
+        if ((k_size_t)written != chunk) {
+            rc = KERR_IO;
+            break;
+        }
+        at += (k_u64_t)written;
+    }
+
+    if (rc == 0) {
+        rc = vfs_fsync(&out);
+        if (rc == KERR_NOTSUP) {
+            rc = 0;
+        }
+    }
+
+    {
+        int closed = vfs_close(&out);
+        if (rc == 0) {
+            rc = closed;
+        }
+    }
+
+    return rc;
+}
+
+static int install_esp_copy(const struct k_blockdev *disk, const struct partition_entry_info *esp,
+                            const char *nvram)
+{
+    const char *esp_name = partition_name(disk, esp->index - 1u);
+    k_u64_t kstart = 0u;
+    k_u64_t ksize = 0u;
+    bool mounted = false;
+    int rc;
+
+    if (esp_name == NULL) {
+        kshell_printf("install: the ESP partition cannot be named\n");
+        return KSHELL_ERROR;
+    }
+
+    if (!port_x86_64_boot_module(0u, &kstart, &ksize) || ksize == 0u) {
+        kshell_printf("install: the boot has no kernel module to copy to the ESP\n");
+        return KSHELL_ERROR;
+    }
+
+    rc = vfs_mkdir_p(INSTALL_ESP_POINT);
+    if (rc != 0 && rc != KERR_EXIST) {
+        kshell_printf("install: cannot make %s (%d)\n", INSTALL_ESP_POINT, rc);
+        return KSHELL_ERROR;
+    }
+
+    rc = vfs_mount_type(INSTALL_ESP_POINT, "fat32", esp_name);
+    if (rc != 0) {
+        kshell_printf("install: cannot mount ESP %s as fat32 (%d)\n", esp_name, rc);
+        return KSHELL_ERROR;
+    }
+    mounted = true;
+
+    rc = vfs_mkdir_p(INSTALL_ESP_DIR);
+    if (rc != 0 && rc != KERR_EXIST) {
+        kshell_printf("install: cannot create %s on the ESP (%d)\n", INSTALL_ESP_DIR, rc);
+        goto out;
+    }
+
+    rc = install_copy_file("/boot/BOOTX64.EFI", INSTALL_ESP_LOADER);
+    if (rc != 0) {
+        kshell_printf("install: cannot copy /boot/BOOTX64.EFI to the ESP (%d)\n", rc);
+        kshell_printf(
+            "install: the loader must be present in the live root (see /boot/BOOTX64.EFI)\n");
+        goto out;
+    }
+
+    rc = install_write_file(INSTALL_ESP_KERNEL, (const k_u8_t *)(uintptr_t)kstart, ksize);
+    if (rc != 0) {
+        kshell_printf("install: cannot copy microos64.bin to the ESP (%d)\n", rc);
+        goto out;
+    }
+
+    rc = 0;
+    kshell_printf("install: copied \\EFI\\MICROOS\\BOOTX64.EFI and microos64.bin to ESP %s\n",
+                  esp_name);
+    kshell_printf(
+        "install: \\EFI\\BOOT\\BOOTX64.EFI and other vendor directories were not touched\n");
+
+    if (streq(nvram, "yes")) {
+        kshell_printf("install: NVRAM was requested; this machine has no efivars interface in the "
+                      "running kernel\n");
+        kshell_printf(
+            "install: add the boot entry manually in firmware setup: \\EFI\\MICROOS\\BOOTX64.EFI "
+            "on %s\n",
+            esp_name);
+    } else {
+        kshell_printf("install: NVRAM entry not added (--nvram=no)\n");
+        kshell_printf(
+            "install: to boot it, add a firmware boot entry for \\EFI\\MICROOS\\BOOTX64.EFI "
+            "on %s\n",
+            esp_name);
+    }
+
+out:
+    if (mounted) {
+        int urc = vfs_umount(INSTALL_ESP_POINT);
+        if (rc == 0 && urc != 0) {
+            rc = urc;
+        }
+    }
+
+    return rc == 0 ? KSHELL_OK : KSHELL_ERROR;
+}
+
 static int install_write(const struct k_blockdev *disk, struct partition_inventory *inv,
-                         k_u64_t need_sectors, const char *fs, const struct partition_gap *gap)
+                         k_u64_t need_sectors, const char *fs, const struct partition_gap *gap,
+                         const struct partition_entry_info *esp, const char *nvram)
 {
     struct install_volume volume;
     struct install_record rec;
     const char *part_name = NULL;
+    const char *step = "install";
     const struct k_blockdev *part;
     bool writes_open = false;
     bool mounted = false;
@@ -272,19 +465,23 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
 
     rc = partition_scan(disk);
     if (rc < 0) {
+        step = "partition scan";
         rc = KERR_IO;
         goto fail;
     }
     rc = partition_inventory(disk, inv);
     if (rc != 0) {
+        step = "partition inventory";
         goto fail;
     }
     rc = find_new_partition(disk, inv, start_lba, &part_name);
     if (rc != 0) {
+        step = "find new partition";
         goto fail;
     }
     part = k_blockdev_find(part_name);
     if (part == NULL) {
+        step = "find blockdev";
         rc = KERR_NOENT;
         goto fail;
     }
@@ -293,6 +490,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
 
     rc = install_volume_open(part, streq(fs, "ext2") ? part->sector_size : 1024u, &volume);
     if (rc != 0) {
+        step = "open volume";
         goto fail;
     }
 
@@ -316,11 +514,13 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
 
     rc = vfs_mkdir_p(INSTALL_POINT);
     if (rc != 0 && rc != KERR_EXIST) {
+        step = "mkdir mount point";
         install_volume_close(&volume);
         goto fail;
     }
     rc = vfs_mount_type(INSTALL_POINT, streq(fs, "ext2") ? "ext2" : "mfs", volume.name);
     if (rc != 0) {
+        step = "mount target";
         install_volume_close(&volume);
         goto fail;
     }
@@ -333,12 +533,14 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
     rec.sector_count = need_sectors;
     rc = install_tree_create(INSTALL_POINT, &rec);
     if (rc != 0) {
+        step = "create tree";
         goto fail;
     }
     kshell_printf("install: tree written: /etc/volumes, /etc/install, /dev, /proc, /tmp, /mnt\n");
 
     rc = port_x86_64_install_copy(INSTALL_POINT, &files);
     if (rc != 0) {
+        step = "copy system";
         goto fail;
     }
     kshell_printf("install: copied %u file(s): the kernel module, /bin and /etc defaults\n",
@@ -347,7 +549,18 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
     rc = vfs_umount(INSTALL_POINT);
     mounted = false;
     if (rc != 0) {
+        step = "umount target";
         goto fail;
+    }
+
+    if (install_esp_copy(disk, esp, nvram) != KSHELL_OK) {
+        install_volume_close(&volume);
+        (void)port_x86_64_install_writes(disk, false);
+        writes_open = false;
+        kshell_printf(
+            "install: the system files are on %s, but the ESP boot files are not installed\n",
+            part_name);
+        return KSHELL_ERROR;
     }
 
     (void)port_x86_64_install_writes(disk, false);
@@ -374,8 +587,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
         return install_after_gpt_error("verification", rc, disk->name);
     }
 
-    kshell_printf("installed, verified: %u file(s) on %s; boot files and NVRAM were not touched\n",
-                  (unsigned)files, part_name);
+    kshell_printf("installed, verified: %u file(s) on %s\n", (unsigned)files, part_name);
 
     return KSHELL_OK;
 
@@ -388,7 +600,7 @@ fail:
         (void)port_x86_64_install_writes(disk, false);
     }
 
-    return install_after_gpt_error("install", rc, disk->name);
+    return install_after_gpt_error(step, rc, disk->name);
 }
 
 /* The entry L4 appended, found again by its label for a later check. */
@@ -461,6 +673,7 @@ static int install_main(int argc, char **argv)
     const char *size_text = NULL;
     const char *fs = NULL;
     const char *confirm = NULL;
+    const char *nvram = NULL;
     const char *part_name = NULL;
     bool verify_mode = false;
     bool dry_run = true;
@@ -487,15 +700,20 @@ static int install_main(int argc, char **argv)
         } else if (streq(argv[i], "--confirm") && i + 1 < argc) {
             confirm = argv[++i];
             dry_run = false;
+        } else if (streq(argv[i], "--nvram") && i + 1 < argc) {
+            nvram = argv[++i];
+        } else if (strncmp(argv[i], "--nvram=", 8) == 0) {
+            nvram = argv[i] + 8;
         } else if (streq(argv[i], "--dry-run")) {
             dry_run = true;
         } else if (streq(argv[i], "--verify")) {
             verify_mode = true;
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
-            kshell_printf("usage: install --disk NAME --size N{G|M} --fs {ext2|mfs} [--confirm "
-                          "\"INSTALL NAME SIZE\"]\n");
+            kshell_printf("usage: install --disk NAME --size N{G|M} --fs {ext2|mfs} "
+                          "[--confirm \"INSTALL NAME SIZE\" --nvram {yes|no}]\n");
             kshell_printf("       install --disk NAME --fs {ext2|mfs} --verify\n");
             kshell_printf("  dry-run by default: prints the plan, writes nothing\n");
+            kshell_printf("  --nvram is required with --confirm and has no default\n");
             return KSHELL_OK;
         } else {
             kshell_printf("install: unknown argument: %s\n", argv[i]);
@@ -555,6 +773,16 @@ static int install_main(int argc, char **argv)
     }
 
     (void)snprintf(confirm_want, sizeof(confirm_want), "INSTALL %s %s", disk_name, size_label);
+
+    if (nvram != NULL && !streq(nvram, "yes") && !streq(nvram, "no")) {
+        kshell_printf("install: --nvram must be yes or no\n");
+        return KSHELL_USAGE;
+    }
+
+    if (confirm != NULL && !dry_run && nvram == NULL) {
+        kshell_printf("install: --nvram=yes|no is required with --confirm (no default)\n");
+        return KSHELL_USAGE;
+    }
 
     disk = k_blockdev_find(disk_name);
     if (disk == NULL) {
@@ -625,7 +853,7 @@ static int install_main(int argc, char **argv)
         return KSHELL_ERROR;
     }
 
-    return install_write(disk, &inv, need_sectors, fs, gap);
+    return install_write(disk, &inv, need_sectors, fs, gap, esp, nvram);
 }
 
 int port_x86_64_install_writes(const struct k_blockdev *disk, bool open)
