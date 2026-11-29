@@ -391,7 +391,8 @@ static int install_esp_copy(const struct k_blockdev *disk, const struct partitio
     rc = install_copy_file("/boot/BOOTX64.EFI", INSTALL_ESP_LOADER);
     if (rc != 0) {
         kshell_printf("install: cannot copy /boot/BOOTX64.EFI to the ESP (%d)\n", rc);
-        kshell_printf("install: the loader must be present in the live root (see /boot/BOOTX64.EFI)\n");
+        kshell_printf(
+            "install: the loader must be present in the live root (see /boot/BOOTX64.EFI)\n");
         goto out;
     }
 
@@ -404,17 +405,22 @@ static int install_esp_copy(const struct k_blockdev *disk, const struct partitio
     rc = 0;
     kshell_printf("install: copied \\EFI\\MICROOS\\BOOTX64.EFI and microos64.bin to ESP %s\n",
                   esp_name);
-    kshell_printf("install: \\EFI\\BOOT\\BOOTX64.EFI and other vendor directories were not touched\n");
+    kshell_printf(
+        "install: \\EFI\\BOOT\\BOOTX64.EFI and other vendor directories were not touched\n");
 
     if (streq(nvram, "yes")) {
         kshell_printf("install: NVRAM was requested; this machine has no efivars interface in the "
                       "running kernel\n");
-        kshell_printf("install: add the boot entry manually in firmware setup: \\EFI\\MICROOS\\BOOTX64.EFI "
-                      "on %s\n", esp_name);
+        kshell_printf(
+            "install: add the boot entry manually in firmware setup: \\EFI\\MICROOS\\BOOTX64.EFI "
+            "on %s\n",
+            esp_name);
     } else {
         kshell_printf("install: NVRAM entry not added (--nvram=no)\n");
-        kshell_printf("install: to boot it, add a firmware boot entry for \\EFI\\MICROOS\\BOOTX64.EFI "
-                      "on %s\n", esp_name);
+        kshell_printf(
+            "install: to boot it, add a firmware boot entry for \\EFI\\MICROOS\\BOOTX64.EFI "
+            "on %s\n",
+            esp_name);
     }
 
 out:
@@ -540,8 +546,9 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
         install_volume_close(&volume);
         (void)port_x86_64_install_writes(disk, false);
         writes_open = false;
-        kshell_printf("install: the system files are on %s, but the ESP boot files are not installed\n",
-                      part_name);
+        kshell_printf(
+            "install: the system files are on %s, but the ESP boot files are not installed\n",
+            part_name);
         return KSHELL_ERROR;
     }
 
