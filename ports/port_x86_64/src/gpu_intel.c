@@ -532,8 +532,8 @@ static int gpu_intel_ggtt_test(const struct gpu_intel_info *info)
 
 out:
     if (installed) {
-        if (gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run, saved_gtt) !=
-            GPU_INTEL_GGTT_OK) {
+        if (gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run,
+                                   saved_gtt) != GPU_INTEL_GGTT_OK) {
             kerror("gpu: GGTT slot %u could not be restored; keeping RAM alive",
                    (unsigned)run.start);
             ok = false;
@@ -964,11 +964,9 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
     slot->width = src->width;
     slot->height = src->height;
     slot->pitch = src->pitch;
-    kinfo("gpu: ggtt: mapped %u pages at entries %u..%u (phys 0x%llx..0x%llx, %s)",
-          (unsigned)count, (unsigned)slot->run.start,
-          (unsigned)(slot->run.start + slot->run.count - 1u),
-          (unsigned long long)slot->physical[0],
-          (unsigned long long)slot->physical[count - 1u],
+    kinfo("gpu: ggtt: mapped %u pages at entries %u..%u (phys 0x%llx..0x%llx, %s)", (unsigned)count,
+          (unsigned)slot->run.start, (unsigned)(slot->run.start + slot->run.count - 1u),
+          (unsigned long long)slot->physical[0], (unsigned long long)slot->physical[count - 1u],
           slot->identity ? "identity, no PTE write" : "installed, readback verified");
     return 0;
 
@@ -984,7 +982,6 @@ fail:
     slot->saved_gtt = NULL;
     return KERR_NOTSUP;
 }
-
 
 /* The display engine reads physical RAM, not the CPU cache of this port. Make
  * the visible cache lines write-back before the plane is allowed to fetch. */

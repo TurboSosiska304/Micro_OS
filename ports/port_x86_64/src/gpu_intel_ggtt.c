@@ -9,16 +9,6 @@
  */
 #include "gpu_intel_ggtt.h"
 
-/* A run may come from a firmware scratch page or from a never-mapped range.
- * A non-present PTE can still carry cache bits; it is restored byte-for-byte. */
-static bool gpu_intel_gtt_original_ok(k_u64_t original)
-{
-    if ((original & GPU_INTEL_GTT_PRESENT) == 0u) {
-        return true;
-    }
-    return (original & GPU_INTEL_GTT_ADDRESS_MASK) != 0u;
-}
-
 static bool gpu_intel_format_bpp(k_u8_t format, k_u8_t *bpp)
 {
     switch (format) {
@@ -382,10 +372,9 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_find_free(const volatile k_u64_t *entr
 
         for (candidate = 1u; candidate + (k_size_t)needed < entry_count; candidate++) {
             if (gpu_intel_range_overlaps((k_u32_t)candidate, needed, excluded, excluded_count) ||
-                gpu_intel_range_overlaps((k_u32_t)(candidate - 1u), 1u, excluded,
-                                          excluded_count) ||
+                gpu_intel_range_overlaps((k_u32_t)(candidate - 1u), 1u, excluded, excluded_count) ||
                 gpu_intel_range_overlaps((k_u32_t)(candidate + needed), 1u, excluded,
-                                          excluded_count)) {
+                                         excluded_count)) {
                 continue;
             }
             out->start = (k_u32_t)candidate;
@@ -457,11 +446,11 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_borrow(volatile k_u64_t *entries, k_si
     }
     for (i = 0u; i < run->count; i++) {
         entries[run->start + i] =
-            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GGTT_PRESENT;
+            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
     }
     for (i = 0u; i < run->count; i++) {
         k_u64_t expected =
-            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GGTT_PRESENT;
+            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
 
         if (entries[run->start + i] != expected) {
             (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
@@ -495,10 +484,10 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_install(volatile k_u64_t *entries, k_s
         saved[i] = entries[run->start + i];
     }
     for (i = 0u; i < run->count; i++) {
-        entries[run->start + i] = physical[i] | GPU_INTEL_GGTT_PRESENT;
+        entries[run->start + i] = physical[i] | GPU_INTEL_GTT_PRESENT;
     }
     for (i = 0u; i < run->count; i++) {
-        k_u64_t expected = physical[i] | GPU_INTEL_GGTT_PRESENT;
+        k_u64_t expected = physical[i] | GPU_INTEL_GTT_PRESENT;
 
         if (entries[run->start + i] != expected) {
             (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
