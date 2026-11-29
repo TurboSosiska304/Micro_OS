@@ -19,6 +19,7 @@
 
 #include "kernel/exec.h"
 #include "kernel/types.h"
+#include "kernel/vfs.h"
 #include "net/http.h"
 
 /* The tree of the package manager, under the root of the call. */

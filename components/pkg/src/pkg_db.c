@@ -131,12 +131,12 @@ int pkg_db_write(const struct pkg_record *record)
     }
 
     {
-        char path[VFS_PATH_MAX];
+        char pathbuf[VFS_PATH_MAX];
         const char *installed = record->path;
 
         if (installed[0] == '\0') {
-            snprintf(path, sizeof(path), "%s/%s", PKG_BINDIR, record->name);
-            installed = path;
+            snprintf(pathbuf, sizeof(pathbuf), "%s/%s", PKG_BINDIR, record->name);
+            installed = pathbuf;
         }
 
         n = snprintf(text, sizeof(text),

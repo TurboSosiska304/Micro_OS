@@ -871,6 +871,8 @@ bool pkg_image_asks_owner(const void *data, k_size_t size)
     return (flags & K_EXEC_FLAG_SETUID) != 0u;
 }
 
+static int check_file_conflict(const struct pkg_options *options, const struct pkg_entry *entry);
+
 static int verify_and_install(struct pkg_options *options, const struct pkg_plan *plan,
                               const char *source, const char *repo)
 {
