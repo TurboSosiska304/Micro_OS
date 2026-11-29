@@ -55,6 +55,7 @@ if(NOT ESP_PLATFORM)
         cases/test_ui_palette.c
         cases/test_ui_term.c
         cases/test_ui_wm.c
+        cases/test_wm_coalesce.c
         cases/test_fb_ops.c
         cases/test_input_debounce.c
         cases/test_input_hid.c

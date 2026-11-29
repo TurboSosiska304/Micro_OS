@@ -54,6 +54,14 @@
  * into the whole picture. */
 #define WM_DAMAGE_MAX 8
 
+/* The frame budget of the compositor: damage is collected and presented no
+ * more often than once per this many milliseconds, so a burst of mouse events
+ * becomes one present instead of one present per event. A quiet poll (no more
+ * input for a few milliseconds) flushes earlier so a single click does not
+ * wait for the full budget. */
+#define WM_FRAME_MS 16u
+#define WM_FRAME_QUIET_MS 4u
+
 /* The panel: one line of the bottom of the picture, a button a window. The
  * buttons have six pixels of air at either side of a label, three pixels above
  * and below, and sixteen pixels of the panel between two of them. */
@@ -228,6 +236,11 @@ struct wm_frames {
 };
 
 static struct wm_frames g_frames;
+
+/* The time of the last present: a frame is not shown more often than
+ * WM_FRAME_MS, so a drag coalesces the events of one interval into one
+ * present. */
+static unsigned long g_last_flush_ms;
 
 /* The events of the input handled since the last frame: a motion of the mouse
  * is one event and a drag is many, so the number says how much of a frame was
@@ -1001,8 +1014,10 @@ static void cursor_paint(void)
                       1, WM_CURSOR_EDGE);
 }
 
-/* The rectangles of the turn of the loop, and the pointer over them. */
-static void flush_pending(void)
+/* The rectangles of the turn of the loop, and the pointer over them. A
+ * frame is shown no more often than WM_FRAME_MS unless `force` is true, so a
+ * burst of mouse events coalesces into one present instead of one per event. */
+static void flush_pending(bool force)
 {
     unsigned long started;
     unsigned long painted = 0;
@@ -1015,6 +1030,14 @@ static void flush_pending(void)
 
     if (g_damage_count == 0) {
         return;
+    }
+
+    if (!force) {
+        unsigned long now = now_ms();
+
+        if (now - g_last_flush_ms < (unsigned long)WM_FRAME_MS) {
+            return;
+        }
     }
 
     started = now_ms();
@@ -1113,6 +1136,7 @@ static void flush_pending(void)
     }
     g_damage_count = 0;
     g_events_since_frame = 0u;
+    g_last_flush_ms = now_ms();
 
     elapsed = now_ms() - started;
 
@@ -2269,7 +2293,7 @@ static void desktop_first_frames(unsigned timeout_ms)
 
     /* Whatever arrived is painted, and the windows that did not draw are the
      * rectangles of the desk for a moment longer. */
-    flush_pending();
+    flush_pending(true);
 }
 
 int main(int argc, char *const argv[], char *const envp[])
@@ -2360,6 +2384,7 @@ int main(int argc, char *const argv[], char *const envp[])
         g_frames.present_calls = 1u;
         g_frames.present_tsc_ns = present_elapsed;
         g_frames.slowest_present_tsc_ns = present_elapsed;
+        g_last_flush_ms = now_ms();
     }
 
     desktop_open();
@@ -2378,7 +2403,7 @@ int main(int argc, char *const argv[], char *const envp[])
          * `poll` that sleeps until the clock or the input has no reason to
          * hold a picture the machine is ready to show.
          */
-        flush_pending();
+        flush_pending(false);
         int indices[WM_APPS + 1];
         int count = 0;
         int input_slot = -1;
@@ -2422,7 +2447,23 @@ int main(int argc, char *const argv[], char *const envp[])
             }
         }
 
-        ready = poll(entries, (nfds_t)count, input_slot >= 0 ? 1000 : 8);
+        {
+            int timeout_ms = input_slot >= 0 ? 1000 : 8;
+
+            if (g_damage_count > 0) {
+                unsigned long since = now_ms() - g_last_flush_ms;
+                int remaining = (int)WM_FRAME_MS - (int)since;
+
+                if (remaining <= 0) {
+                    timeout_ms = 0;
+                } else {
+                    timeout_ms =
+                        remaining < (int)WM_FRAME_QUIET_MS ? remaining : (int)WM_FRAME_QUIET_MS;
+                }
+            }
+
+            ready = poll(entries, (nfds_t)count, timeout_ms);
+        }
 
         if (ready > 0) {
             for (int slot = 0; slot < count; slot++) {
@@ -2442,7 +2483,11 @@ int main(int argc, char *const argv[], char *const envp[])
         clock_tick();
 
         children_reap();
-        flush_pending();
+        if (g_damage_count > 0 && ready == 0) {
+            flush_pending(true);
+        } else {
+            flush_pending(false);
+        }
 
         /* The desktop ends with its last window: the screen goes back to the
          * grid of the shell, which is where a person started from. */

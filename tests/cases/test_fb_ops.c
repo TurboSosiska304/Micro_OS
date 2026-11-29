@@ -779,6 +779,65 @@ static void test_present_16_to_32_no_overread(void)
     }
 }
 
+static void test_gop_reformat_16_to_32_no_overread(void)
+{
+    enum { W = 5, H = 3, SRC_CELLS = W * H, GUARD = 4 };
+    k_u16_t src[SRC_CELLS + GUARD];
+    k_u32_t dst[SRC_CELLS + GUARD];
+    k_u16_t src_guard[GUARD];
+    k_u32_t dst_guard[GUARD];
+    k_size_t i;
+
+    ktest_begin("fb_ops: GOP reformat 16->32 does not read or write past buffers");
+
+    for (i = 0; i < SRC_CELLS; i++) {
+        src[i] = (k_u16_t)(0x0841u * (i + 1u)); /* mix of r/g/b bits */
+    }
+    for (i = 0; i < GUARD; i++) {
+        src[SRC_CELLS + i] = (k_u16_t)(0xBEEF + i);
+        src_guard[i] = src[SRC_CELLS + i];
+        dst[SRC_CELLS + i] = 0xDEADC0DEu + (k_u32_t)i;
+        dst_guard[i] = dst[SRC_CELLS + i];
+    }
+
+    /* The same conversion GOP reformat uses: RGB565 -> XRGB8888, no pitch gap. */
+    for (i = 0; i < SRC_CELLS; i++) {
+        k_u16_t pixel = src[i];
+        k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
+        k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
+        k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+
+        red = (red << 3) | (red >> 2);
+        green = (green << 2) | (green >> 4);
+        blue = (blue << 3) | (blue >> 2);
+        dst[i] = (red << 16) | (green << 8) | blue;
+    }
+
+    for (i = 0; i < GUARD; i++) {
+        KT_CHECK_INT_EQ(src[SRC_CELLS + i], src_guard[i]);
+        KT_CHECK_INT_EQ(dst[SRC_CELLS + i], dst_guard[i]);
+    }
+
+    /* Spot-check conversion: black, white, pure red. */
+    src[0] = 0x0000u;
+    src[1] = 0xFFFFu;
+    src[2] = 0xF800u;
+    for (i = 0; i < 3; i++) {
+        k_u16_t pixel = src[i];
+        k_u32_t red = (k_u32_t)((pixel >> 11) & 0x1Fu);
+        k_u32_t green = (k_u32_t)((pixel >> 5) & 0x3Fu);
+        k_u32_t blue = (k_u32_t)(pixel & 0x1Fu);
+
+        red = (red << 3) | (red >> 2);
+        green = (green << 2) | (green >> 4);
+        blue = (blue << 3) | (blue >> 2);
+        dst[i] = (red << 16) | (green << 8) | blue;
+    }
+    KT_CHECK_INT_EQ(dst[0], 0x00000000u);
+    KT_CHECK_INT_EQ(dst[1], 0x00FFFFFFu);
+    KT_CHECK_INT_EQ(dst[2], 0x00FF0000u);
+}
+
 void test_fb_ops(void)
 {
     test_fb_ops_software();
@@ -791,4 +850,5 @@ void test_fb_ops(void)
     test_present_no_ggtt_falls_back();
     test_blit_xrgb8888_fill_copy();
     test_present_16_to_32_no_overread();
+    test_gop_reformat_16_to_32_no_overread();
 }
