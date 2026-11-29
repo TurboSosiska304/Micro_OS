@@ -137,7 +137,12 @@ int install_tree_create(const char *point, const struct install_record *rec)
     if (snprintf(path, sizeof(path), "%s%s", point, INSTALL_VOLUMES_PATH) >= (int)sizeof(path)) {
         return KERR_NAMETOOLONG;
     }
-    if (snprintf(record, sizeof(record), "%s\n", rec->volume) >= (int)sizeof(record)) {
+    /*
+     * Write the device name and the stable MICROOS_ROOT label so the write
+     * gate can recognize the installed volume across bus name changes.
+     */
+    if (snprintf(record, sizeof(record), "%s\nMICROOS_ROOT\n", rec->volume) >=
+        (int)sizeof(record)) {
         return KERR_NAMETOOLONG;
     }
     rc = write_file(path, record);

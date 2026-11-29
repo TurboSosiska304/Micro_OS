@@ -144,7 +144,8 @@ static void check_tree(void)
     KT_CHECK_INT_EQ(vfs_stat("/etc/volumes", &info), 0);
 
     KT_CHECK_INT_EQ(read_text("/etc/volumes", text, sizeof(text)), 0);
-    KT_CHECK_STR_EQ(text, "nvme0p2\n");
+    KT_CHECK(strstr(text, "nvme0p2\n") != NULL);
+    KT_CHECK(strstr(text, "MICROOS_ROOT\n") != NULL);
 
     KT_CHECK_INT_EQ(read_text(INSTALL_RECORD_PATH, text, sizeof(text)), 0);
     KT_CHECK(strstr(text, "version: ") != NULL);

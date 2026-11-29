@@ -334,6 +334,8 @@ static const char *volume_superblock(const struct k_blockdev *dev)
     return NULL;
 }
 
+static bool volume_is_microos_root(const struct k_blockdev *dev);
+
 int k_volume_identify(const struct k_blockdev *dev, struct k_volume_id *out)
 {
     const char *format;
@@ -365,10 +367,19 @@ int k_volume_identify(const struct k_blockdev *dev, struct k_volume_id *out)
     }
 
     out->format = format;
-    out->kind =
-        (strcmp(format, "mfs") == 0 || strcmp(format, "ext2") == 0 || strcmp(format, "ext4") == 0)
-            ? K_VOLUME_OURS
-            : K_VOLUME_FOREIGN;
+    if (strcmp(format, "mfs") == 0) {
+        out->kind = K_VOLUME_OURS;
+    } else if ((strcmp(format, "ext2") == 0 || strcmp(format, "ext4") == 0) &&
+               volume_is_microos_root(dev)) {
+        /*
+         * A Micro OS install marks its GPT partition MICROOS_ROOT. This is an
+         * explicit identity signal (ADR extension): a random ext2 remains
+         * FOREIGN, only an install-labeled volume is treated as ours.
+         */
+        out->kind = K_VOLUME_OURS;
+    } else {
+        out->kind = K_VOLUME_FOREIGN;
+    }
 
     return 0;
 }
@@ -455,7 +466,20 @@ bool k_volume_named(const struct k_blockdev *dev)
 
     list[size] = '\0';
 
-    return k_volume_list_has(list, dev->name);
+    if (k_volume_list_has(list, dev->name)) {
+        return true;
+    }
+
+    /*
+     * The installed root may be named by the stable GPT label MICROOS_ROOT
+     * so it remains writable when the bus name changes (nvme0p3 -> ahci0p3).
+     * This only matches a device that actually carries that GPT label.
+     */
+    if (k_volume_list_has(list, "MICROOS_ROOT") && volume_is_microos_root(dev)) {
+        return true;
+    }
+
+    return false;
 }
 
 static bool volume_is_microos_root(const struct k_blockdev *dev)
@@ -530,7 +554,7 @@ bool k_volume_may_write(const struct k_blockdev *dev, const struct k_volume_id *
         reason = "the medium carries no volume";
     } else if (id->kind != K_VOLUME_OURS || id->format == NULL) {
         reason = "the medium carries no volume of this system";
-    } else if (!k_volume_named(dev) && !volume_is_microos_root(dev)) {
+    } else if (!k_volume_named(dev)) {
         reason = "the volume is not named in " K_VOLUME_LIST_PATH;
     }
 
