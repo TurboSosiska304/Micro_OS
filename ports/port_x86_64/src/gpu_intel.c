@@ -1240,7 +1240,7 @@ static bool gpu_intel_plane_linear_restore(struct gpu_intel_info *info)
     }
 
     if (s_linear.saved_gtt == NULL ||
-        gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GGTT_APERTURE_ENTRIES, &s_linear.run,
+        gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &s_linear.run,
                                s_linear.saved_gtt) != GPU_INTEL_GGTT_OK) {
         kerror("gpu: display enable: could not restore GGTT after plane rollback");
         ok = false;
@@ -1951,7 +1951,7 @@ out:
     }
     if (run_installed) {
         if (saved_gtt == NULL ||
-            gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GGTT_APERTURE_ENTRIES, &run,
+            gpu_intel_ggtt_restore(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run,
                                    saved_gtt) != GPU_INTEL_GGTT_OK) {
             kerror("gpu: flip could not restore GGTT slot %u; keeping RAM alive",
                    (unsigned)run.start);
