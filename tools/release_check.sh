@@ -49,13 +49,28 @@ else
         fail "the release page carries ${ASSETS:-0} assets, expected at least 16"
     fi
 
-    for name in "MicroOS-$VERSION-uefi.img" "MicroOS-$VERSION.iso" "checksums.txt"; do
-        if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null |
-            grep -qx "$name"; then
-            pass "the asset $name is uploaded"
-        else
-            fail "the asset $name is missing"
-        fi
+    # Since 2.4.2 the stick is published compressed: 1 GiB of volume behind four
+    # megabytes of download. Either form counts as the stick.
+    for name in "MicroOS-$VERSION-uefi.img" "MicroOS-$VERSION-uefi.img.xz" \
+        "MicroOS-$VERSION.iso" "checksums.txt"; do
+        case "$name" in
+        *uefi.img)
+            if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null |
+                grep -qE "^MicroOS-$VERSION-uefi\.img(\.xz)?$"; then
+                pass "the stick (img or img.xz) is uploaded"
+            else
+                fail "the stick (img or img.xz) is missing"
+            fi
+            ;;
+        *)
+            if gh release view "$TAG" --json assets -q '.assets[].name' 2>/dev/null |
+                grep -qx "$name"; then
+                pass "the asset $name is uploaded"
+            else
+                fail "the asset $name is missing"
+            fi
+            ;;
+        esac
     done
 fi
 
