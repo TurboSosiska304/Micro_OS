@@ -240,9 +240,10 @@ def mcopy_out(image: str, src: str, dst: str) -> None:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def esp_file_sha256(esp_path: str, name: str, tmp: str) -> str | None:
+def esp_file_sha256(image_path: str, name: str, tmp: str, offset: int = 0) -> str | None:
     out = os.path.join(tmp, "espfile")
-    r = subprocess.run(["mcopy", "-i", esp_path, name, out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    img = f"{image_path}@@{offset}" if offset else image_path
+    r = subprocess.run(["mcopy", "-i", img, name, out], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if r.returncode != 0:
         return None
     data = open(out, "rb").read()
@@ -307,7 +308,7 @@ def run_smoke(args, code, vars_src, work: str) -> int:
         f.write(esp_data)
 
     foreign_hash_before = sha256(foreign)
-    fallback_before = esp_file_sha256(target, "::/EFI/BOOT/BOOTX64.EFI", work)
+    fallback_before = esp_file_sha256(target, "::/EFI/BOOT/BOOTX64.EFI", work, ESP_START * SECTOR)
     check("8G: foreign partition hash captured", len(foreign_hash_before) == 64)
     check("8G: fallback BOOTX64.EFI present before install", fallback_before is not None)
 
@@ -315,7 +316,7 @@ def run_smoke(args, code, vars_src, work: str) -> int:
     answers = {}
     with UefiMachine(target, code, vars1, work, drive_args=[
         "-drive", f"file={target},format=raw,if=none,id=nvme0,cache=writeback",
-        "-device", "nvme,serial=target,drive=nvme0,logical_block_size=1024,physical_block_size=1024",
+        "-device", "nvme,serial=target,drive=nvme0,logical_block_size=512,physical_block_size=512",
     ]) as vm:
         try:
             banner = vm.open(args.timeout)
@@ -342,9 +343,9 @@ def run_smoke(args, code, vars_src, work: str) -> int:
     check("8G: target partition appears", re.search(r"nvme0p\d+\s+\d+\s+\d+", answers.get("lsblk", "")) is not None, answers.get("lsblk", ""))
 
     foreign_hash_after_install = sha256(foreign_region(target))
-    fallback_after = esp_file_sha256(target, "::/EFI/BOOT/BOOTX64.EFI", work)
-    microos_loader = esp_file_sha256(target, "::/EFI/MICROOS/BOOTX64.EFI", work)
-    microos_kernel = esp_file_sha256(target, "::/EFI/MICROOS/microos64.bin", work)
+    fallback_after = esp_file_sha256(target, "::/EFI/BOOT/BOOTX64.EFI", work, ESP_START * SECTOR)
+    microos_loader = esp_file_sha256(target, "::/EFI/MICROOS/BOOTX64.EFI", work, ESP_START * SECTOR)
+    microos_kernel = esp_file_sha256(target, "::/EFI/MICROOS/microos64.bin", work, ESP_START * SECTOR)
     check("8G: foreign partition byte-identical after install", foreign_hash_after_install == foreign_hash_before)
     check("8G: fallback BOOTX64.EFI byte-identical after install", fallback_after == fallback_before)
     check("8G: \\EFI\\MICROOS\\BOOTX64.EFI present", microos_loader is not None)
@@ -353,7 +354,7 @@ def run_smoke(args, code, vars_src, work: str) -> int:
     # Test bootstrap: make OVMF boot the installed loader by copying it to the
     # fallback path. The installer did not do this; we record and accept that
     # the fallback is now the same bytes as MICROOS loader (test-only boot strap).
-    subprocess.run(["mcopy", "-o", "-i", target, os.path.join(args.build, "BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI"],
+    subprocess.run(["mcopy", "-o", "-i", f"{target}@@{ESP_START * SECTOR}", os.path.join(args.build, "BOOTX64.EFI"), "::/EFI/BOOT/BOOTX64.EFI"],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # Boot 2: installed disk as writable root.
