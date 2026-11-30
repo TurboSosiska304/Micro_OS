@@ -104,6 +104,12 @@ COMMANDS = [
     # on the other core when the keyboard interrupts.
     "smp irq",
     "smp",
+    # The guards of the bring-up (the reboot debt of 2.6): a second install of
+    # the trampoline and a second bring-up are ignored, and the cores answer
+    # with the same count after them. Without the guards the second call sends
+    # INIT/SIPI to cores that already run the scheduler.
+    "smp again",
+    "smp",
 ]
 
 # What is done after the answer of a command of the list, before the next one
@@ -702,6 +708,44 @@ def check(output: str) -> list:
         and all(timer_after_counts.get(cpu, -1) == 0 for cpu in range(1, MACHINE_SMP))
         and len(timer_after_counts) == MACHINE_SMP,
         after_keys,
+    )
+
+    # --- the guards of the bring-up (the reboot debt of 2.6)
+    #
+    # `smp again` asks for a second install of the trampoline and a second
+    # bring-up. The guards answer both with a line and no work: a second call
+    # is what a wild jump into the code of the boot looked like on the metal,
+    # and the next report has to show the same cores with the clock moving.
+    again = answer(10)
+    expect(
+        "the second install of the trampoline is ignored",
+        "the AP trampoline is installed once" in again,
+        again,
+    )
+    expect(
+        "the second bring-up is ignored",
+        "smp init called again, ignored" in again,
+        again,
+    )
+    for cpu in range(MACHINE_SMP):
+        expect(
+            f"the core {cpu} is still there after the second bring-up",
+            core_line(cpu).search(again) is not None,
+            again,
+        )
+    expect("the queues are consistent after the second bring-up",
+           "smp: queues consistent" in again, again)
+
+    healthy = answer(11)
+    healthy_ticks = {
+        int(match.group(1)): int(match.group(2))
+        for match in SMP_CPU.finditer(healthy)
+    }
+    expect(
+        "every core still ticks after the second bring-up",
+        len(healthy_ticks) == MACHINE_SMP
+        and all(healthy_ticks.get(cpu, 0) > last_ticks.get(cpu, 0) for cpu in range(MACHINE_SMP)),
+        healthy,
     )
 
     return checks
