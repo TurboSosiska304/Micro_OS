@@ -265,7 +265,7 @@ const char *k_port_arch(void)
 
 /* The contract this port was written for. */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 16u
+#define PORT_API_MINOR 17u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_null does not speak the contract of this kernel");
@@ -278,6 +278,11 @@ unsigned k_port_api_major(void)
 unsigned k_port_api_minor(void)
 {
     return PORT_API_MINOR;
+}
+
+const char *k_port_cmdline(void)
+{
+    return "";
 }
 
 /* --- the cores --- */

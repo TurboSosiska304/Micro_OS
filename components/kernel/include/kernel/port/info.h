@@ -17,7 +17,7 @@
 
 /* The contract the kernel itself speaks. */
 #define KERNEL_PORT_API_VERSION_MAJOR 1u
-#define KERNEL_PORT_API_VERSION_MINOR 16u
+#define KERNEL_PORT_API_VERSION_MINOR 17u
 
 /* Short platform identifier: "esp32", "host", ... */
 const char *k_port_name(void);
@@ -28,5 +28,12 @@ const char *k_port_arch(void);
 /* The contract the port was written for (checked by the boot sequence). */
 unsigned k_port_api_major(void);
 unsigned k_port_api_minor(void);
+
+/*
+ * The command line of the boot, or "" when the boot had none. The session
+ * reads it for a flag of the machine (shell=kshell keeps the kernel shell
+ * on the console, so that a gate that drives the old prompt still can).
+ */
+const char *k_port_cmdline(void);
 
 #endif /* MICRO_OS_KERNEL_PORT_INFO_H */
