@@ -579,7 +579,7 @@ EXPECTED = [
     # it (ADR 0020); the line is the proof that the check ran and passed.
     "Micro OS: image signature ok (sha-256, ed25519)",
     board_line(),
-    "port: x86_64, contract 1.16",
+    "port: x86_64, contract 1.17",
     "[ ok ] sched",
     "subsystem(s) ready",
     "the kernel is up",
@@ -1053,6 +1053,11 @@ def machine_argv(loader: str, kernel: str, image: str, disk: str = None) -> list
         MACHINE_SMP,
         "-nographic",
         "-no-reboot",
+        # The console session keeps the kernel shell: this gate drives the
+        # `microos> ` prompt and the builtins of the shell, and the /bin/sh
+        # session is proved by its own gate (x86-getty-smoke).
+        "-append",
+        "shell=kshell",
         # The disk of the machine: a raw image on the primary IDE channel of
         # ADR 0008, or on the virtio device of ADR 0037 (`--disk virtio`).
         # The programs of /bin are files of the volume in it; the boot writes

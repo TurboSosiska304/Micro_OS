@@ -1320,6 +1320,8 @@ PLATFORM_INCLUDE = (
 # is a debt the portability work pays back; the check fails when an entry is
 # no longer needed, so the list can only shrink.
 PLATFORM_DEBT = {
+    "components/config/src/config_session.c":
+        "reads the boot cmdline (shell=kshell) to keep the old smoke prompt",
     "components/wifi/src/iwl8265_loader.c":
         "DMA buffers for the 8265 loader come from the port contract",
 }
@@ -1327,6 +1329,8 @@ PLATFORM_DEBT = {
 # A portable component that still speaks to the port directly. The same rule,
 # for the calls: an identifier is a use, not only "name(".
 PORT_CALL_DEBT = {
+    "components/config/src/config_session.c":
+        "k_port_cmdline selects the console shell for smoke compatibility",
     "components/wifi/src/iwl8265_loader.c":
         "DMA allocation is a port contract (k_port_dma_alloc/free)",
 }

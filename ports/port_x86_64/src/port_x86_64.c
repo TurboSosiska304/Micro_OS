@@ -1410,6 +1410,7 @@ extern char __kernel_end[];
 #define BLOCK_ALIGN 16u
 
 /* The fields of the multiboot 1 information this port reads. */
+#define MB_FLAG_CMDLINE 0x00000004u
 #define MB_FLAG_MODS 0x00000008u
 #define MB_FLAG_MMAP 0x00000040u
 #define MB_MMAP_USABLE 1u
@@ -1442,6 +1443,9 @@ struct mb_mmap_entry {
  * copies nothing out of it: it lives as long as the machine does.
  */
 static const struct mb_info *g_boot_info;
+
+/* The command line of the multiboot boot, "" when there was none. */
+static const char *g_cmdline = "";
 
 /*
  * Where the loader put the image. The BIOS loader copies the bytes to
@@ -2504,7 +2508,7 @@ const char *k_port_arch(void)
 }
 
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 16u
+#define PORT_API_MINOR 17u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_x86_64 does not speak the contract of this kernel");
@@ -2517,6 +2521,11 @@ unsigned k_port_api_major(void)
 unsigned k_port_api_minor(void)
 {
     return PORT_API_MINOR;
+}
+
+const char *k_port_cmdline(void)
+{
+    return g_cmdline != NULL ? g_cmdline : "";
 }
 
 /* --- the store and the network: there are none on this milestone --- */
@@ -3005,6 +3014,10 @@ void port_x86_64_init(k_u64_t boot_info, k_u64_t boot_magic, k_u64_t kernel_phys
     /* The questions of the drivers about the modules of the boot are asked
      * later; the structure itself stays where the loader left it. */
     g_boot_info = info;
+    g_cmdline = "";
+    if (info != NULL && (info->flags & MB_FLAG_CMDLINE) != 0u && info->cmdline != 0u) {
+        g_cmdline = (const char *)(uintptr_t)info->cmdline;
+    }
 
     /*
      * The descriptors come first: the loader's table was only the way into

@@ -126,6 +126,8 @@ class Machine:
         hostfwd: int | None = None,
         memory: str = "256",
         disk: str = "ide",
+        append: str | None = "shell=kshell",
+        prompt: str = PROMPT,
         extra_args: list | None = None,
     ) -> None:
         self.build = build
@@ -134,6 +136,9 @@ class Machine:
         self.net = net
         self.hostfwd = hostfwd
         self.memory = memory
+        self.append = append
+        self.prompt = prompt
+        self.prompt_bytes = prompt.encode("ascii")
         self.extra_args = list(extra_args or [])
         self.process: subprocess.Popen | None = None
         self.transcript = b""
@@ -168,6 +173,8 @@ class Machine:
 
         command += machine_args(self.disk)
         command += drive_args(self.image, self.disk)
+        if self.append:
+            command += ["-append", self.append]
 
         if self.net:
             forward = ""
@@ -386,10 +393,10 @@ class Machine:
         hang = timeout if hang is None else hang
 
         while True:
-            index = self.pending.find(PROMPT_BYTES)
+            index = self.pending.find(self.prompt_bytes)
             if index >= 0:
                 block = self.pending[:index]
-                self.pending = self.pending[index + len(PROMPT_BYTES) :]
+                self.pending = self.pending[index + len(self.prompt_bytes) :]
                 self.prompts += 1
                 return block.decode("utf-8", errors="replace")
 

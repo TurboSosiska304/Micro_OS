@@ -21,7 +21,9 @@
 
 #include "kernel/errno.h"
 #include "kernel/kmm.h"
+#include "kernel/ksys.h"
 #include "kernel/log.h"
+#include "kernel/port/info.h"
 #include "kernel/power.h"
 #include "kernel/sched.h"
 #include "kernel/signal.h"
@@ -374,17 +376,42 @@ static bool session_startup(void)
     return false;
 }
 
-int session_run(void)
+static bool session_cmdline_has(const char *key)
+{
+    const char *cmdline = k_port_cmdline();
+
+    return cmdline != NULL && strstr(cmdline, key) != NULL;
+}
+
+static bool session_shell_kshell_forced(void)
+{
+    return session_cmdline_has("shell=kshell");
+}
+
+static bool session_program_none(void)
+{
+    return session_cmdline_has("shell=none") || session_cmdline_has("session=none");
+}
+
+static bool session_shell_program_exists(void)
+{
+    struct vfs_stat st;
+
+    return vfs_stat("/bin/sh", &st) == 0 && st.type == VFS_TYPE_FILE;
+}
+
+static int session_run_kshell(k_u8_t tty, bool startup)
 {
     char line[SESSION_LINE_MAX];
-    struct task *self = task_self();
-    k_u8_t tty = task_get_tty(self);
 
     if (tty == TASK_TTY_CONSOLE) {
-        session_write_fmt("%s shell ready. Type 'help' for the list of commands.\n", kernel_name());
+        if (startup) {
+            session_write_fmt("%s shell ready. Type 'help' for the list of commands.\n",
+                              kernel_name());
 
-        if (session_startup()) {
-            return SESSION_EXIT_LOGOUT;
+            if (session_startup()) {
+                return SESSION_EXIT_LOGOUT;
+            }
         }
     }
 
@@ -412,6 +439,69 @@ int session_run(void)
             return SESSION_EXIT_LOGOUT;
         }
     }
+}
+
+static int session_run_none(k_u8_t tty)
+{
+    K_UNUSED(tty);
+
+    kinfo("session: no session program (shell=none)");
+    for (;;) {
+        k_sched_sleep_ms(1000u);
+    }
+
+    return SESSION_EXIT_CLOSED;
+}
+
+static int session_run_program(k_u8_t tty)
+{
+    static const char *argv[] = {"/bin/sh", NULL};
+    struct task *self = task_self();
+
+    if (tty == TASK_TTY_CONSOLE) {
+        session_write_fmt("%s shell ready. Type 'help' for the list of commands.\n", kernel_name());
+
+        if (session_startup()) {
+            return SESSION_EXIT_LOGOUT;
+        }
+    }
+
+    kinfo("session: the console session program is /bin/sh");
+
+    for (;;) {
+        int rc = ksys_execve("/bin/sh", (char *const *)argv);
+        int status = (self != NULL) ? self->exec_status : 0;
+
+        if (rc == KERR_NOENT) {
+            kinfo("session: /bin/sh is not on this volume, the kernel shell is used");
+            return session_run_kshell(tty, false);
+        }
+
+        if (rc < 0) {
+            kwarn("session: /bin/sh could not be started (%d), the kernel shell is used", rc);
+            return session_run_kshell(tty, false);
+        }
+
+        kinfo("session: the session program ended (status %d), starting a new one", status & 0xFF);
+        session_write_fmt("sh: the shell ended (status %d), starting a new one\n", status & 0xFF);
+    }
+}
+
+int session_run(void)
+{
+    struct task *self = task_self();
+    k_u8_t tty = (self != NULL) ? task_get_tty(self) : TASK_TTY_NONE;
+
+    if (tty == TASK_TTY_CONSOLE && session_program_none()) {
+        return session_run_none(tty);
+    }
+
+    if (tty == TASK_TTY_CONSOLE && !session_shell_kshell_forced() &&
+        session_shell_program_exists()) {
+        return session_run_program(tty);
+    }
+
+    return session_run_kshell(tty, true);
 }
 
 /*
