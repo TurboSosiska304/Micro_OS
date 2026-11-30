@@ -424,6 +424,13 @@ void task_set_sid(struct task *t, k_u32_t sid);
 k_u32_t task_get_sid(const struct task *t);
 int task_setpgid(k_u32_t pid, k_u32_t pgid);
 k_i32_t task_getpgid(k_u32_t pid);
+/*
+ * Create a new session. The caller becomes the leader of the session and of a
+ * new process group, both with the id of the caller, and is detached from its
+ * controlling terminal. EPERM when the caller is already a process group
+ * leader.
+ */
+k_i32_t task_setsid(void);
 
 /*
  * Send a signal to every living task of a process group except the caller.

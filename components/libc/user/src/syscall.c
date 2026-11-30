@@ -384,6 +384,18 @@ int raise(int number)
     return 0;
 }
 
+int kill(pid_t pid, int number)
+{
+    long rc = __ulibc_syscall6(KSYS_KILL, pid, number, 0, 0, 0, 0);
+
+    if (rc < 0) {
+        errno = (int)-rc;
+        return -1;
+    }
+
+    return 0;
+}
+
 /*
  * The system has a terminal of a program behind a descriptor since 1.9
  * (ADR 0051): the console of the task, on the descriptors 0, 1 and 2 while

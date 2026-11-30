@@ -295,6 +295,11 @@ int setpgid(pid_t pid, pid_t pgid)
     return posix((int)__ulibc_syscall6(KSYS_SETPGID, pid, pgid, 0, 0, 0, 0));
 }
 
+pid_t setsid(void)
+{
+    return (pid_t)posix((int)__ulibc_syscall6(KSYS_SETSID, 0, 0, 0, 0, 0, 0));
+}
+
 pid_t tcgetpgrp(int fd)
 {
     unsigned int pgrp = 0;

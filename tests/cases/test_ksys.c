@@ -317,6 +317,7 @@ static void test_abi_is_stable(void)
         {KSYS_CHDIR, "chdir"},         {KSYS_CLOCK_GETTIME, "clock_gettime"},
         {KSYS_GETRUSAGE, "getrusage"}, {KSYS_CHGRP, "chgrp"},
         {KSYS_GETPGID, "getpgid"},     {KSYS_SETPGID, "setpgid"},
+        {KSYS_FSYNC, "fsync"},         {KSYS_SETSID, "setsid"},
     };
     size_t i;
 

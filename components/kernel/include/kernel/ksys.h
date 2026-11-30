@@ -77,7 +77,8 @@
 #define KSYS_GETPGID 52       /* getpgid(pid) -> pgid */
 #define KSYS_SETPGID 53       /* setpgid(pid, pgid) */
 #define KSYS_FSYNC 54         /* fsync(fd) */
-#define KSYS_COUNT 55         /* the number of the system calls */
+#define KSYS_SETSID 55        /* setsid() -> the new session id */
+#define KSYS_COUNT 56         /* the number of the system calls */
 
 /*
  * The resources of a limit. One number names one resource and the calls move
@@ -394,6 +395,13 @@ int ksys_fork(void);
 int ksys_getppid(void);
 k_i32_t ksys_getpgid(k_u32_t pid);
 int ksys_setpgid(k_u32_t pid, k_u32_t pgid);
+/*
+ * Make the caller the leader of a new session and of a new process group,
+ * detached from its controlling terminal. Returns the new session id (the
+ * pid of the caller), or a negative error when the caller is already a
+ * process group leader.
+ */
+k_i32_t ksys_setsid(void);
 int ksys_waitpid(int pid, int *status, int flags);
 void *ksys_malloc(k_size_t size);
 void ksys_free(void *ptr);
