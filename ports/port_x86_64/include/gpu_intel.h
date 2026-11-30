@@ -71,6 +71,14 @@ const struct gpu_intel_id *gpu_intel_id_lookup(k_u16_t vendor, k_u16_t device);
 enum gpu_probe_result gpu_intel_probe(const struct port_x86_64_pci_device *pci,
                                       struct gpu_info *out);
 
+/*
+ * A GGTT slot is a mapping of a RAM surface at a fixed geometry. Reusing a
+ * slot for the same base is safe only when the geometry is the same; the
+ * physical pages are a separate question. Pure, so the host test can cover it.
+ */
+bool gpu_intel_slot_geometry_matches(k_u32_t width, k_u32_t height, k_u32_t pitch,
+                                     k_u32_t src_width, k_u32_t src_height, k_u32_t src_pitch);
+
 /* Optional subcommands for the shared `gpu` command. */
 int gpu_intel_command(int argc, char **argv);
 
