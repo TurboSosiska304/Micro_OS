@@ -316,11 +316,13 @@ static bool ata_wait(const char *what, k_u8_t mask, k_u8_t command)
     k_u32_t cpu = k_port_cpu_id();
     k_u8_t status = port_inb(ATA_IO + ATA_STATUS);
 
-    kdebug("ata0: %s: wait STATUS port=0x%04x=0x%02x ALT_STATUS port=0x%04x=0x%02x "
-           "COMMAND=0x%02x mask=0x%02x budget=%u ms (%s)",
-           what, (unsigned)(ATA_IO + ATA_STATUS), (unsigned)status, (unsigned)ATA_CONTROL,
-           (unsigned)port_inb(ATA_CONTROL), (unsigned)command, (unsigned)mask,
-           budget != 0 ? ATA_TIMEOUT_MS : 0u, budget != 0 ? "ticks" : "polls");
+    if ((status & ATA_STATUS_BSY) != 0 || (mask != 0 && (status & mask) == 0)) {
+        kdebug("ata0: %s: wait STATUS port=0x%04x=0x%02x ALT_STATUS port=0x%04x=0x%02x "
+               "COMMAND=0x%02x mask=0x%02x budget=%u ms (%s)",
+               what, (unsigned)(ATA_IO + ATA_STATUS), (unsigned)status, (unsigned)ATA_CONTROL,
+               (unsigned)port_inb(ATA_CONTROL), (unsigned)command, (unsigned)mask,
+               budget != 0 ? ATA_TIMEOUT_MS : 0u, budget != 0 ? "ticks" : "polls");
+    }
 
     for (;;) {
         status = port_inb(ATA_IO + ATA_STATUS);
@@ -955,11 +957,13 @@ static int ata_sync(void *ctx)
     }
 
     for (attempt = 0; attempt < ATA_ATTEMPTS; attempt++) {
-        kdebug("ata0: flush attempt %u: command=0xe7 port=0x%04x STATUS=0x%02x "
-               "ALT_STATUS=0x%02x budget=%u ms",
-               (unsigned)attempt + 1u, (unsigned)(ATA_IO + ATA_COMMAND),
-               (unsigned)port_inb(ATA_IO + ATA_STATUS), (unsigned)port_inb(ATA_CONTROL),
-               ATA_TIMEOUT_MS);
+        if (attempt > 0) {
+            kdebug("ata0: flush attempt %u: command=0xe7 port=0x%04x STATUS=0x%02x "
+                   "ALT_STATUS=0x%02x budget=%u ms",
+                   (unsigned)attempt + 1u, (unsigned)(ATA_IO + ATA_COMMAND),
+                   (unsigned)port_inb(ATA_IO + ATA_STATUS), (unsigned)port_inb(ATA_CONTROL),
+                   ATA_TIMEOUT_MS);
+        }
 
         if (ata_command(ATA_CMD_FLUSH, 0, 0) && ata_wait("flush-done", 0, ATA_CMD_FLUSH)) {
             rc = 0;

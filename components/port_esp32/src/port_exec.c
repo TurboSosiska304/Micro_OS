@@ -526,7 +526,7 @@ int k_port_exec_enter(const struct k_exec_image *image, char *const argv[])
     g_window_busy = false;
 
     k_exec_exit(status);
-    kinfo("esp32: the program exited with %d", status & 0xFF);
+    kdebug("esp32: the program exited with %d", status & 0xFF);
 
     return 0;
 }

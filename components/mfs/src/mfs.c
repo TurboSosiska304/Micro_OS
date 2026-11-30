@@ -383,7 +383,9 @@ static int dev_sync_device(const struct k_blockdev *dev)
         return MFS_OK;
     }
 
-    kdebug("mfs: device sync with s_lock depth=%u", (unsigned)s_lock.depth);
+    if (s_lock.depth != 1u) {
+        kdebug("mfs: device sync with s_lock depth=%u", (unsigned)s_lock.depth);
+    }
     rc = dev->ops->sync(dev->ctx);
 
     if (rc != 0) {
