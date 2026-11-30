@@ -28,7 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_STICK = os.path.join(ROOT, "build-uefi", "stick.img")
 DEFAULT_ISO = os.path.join(ROOT, "build-x86-iso", "microos.iso")
 
-PROMPT = "microos> "
+PROMPT = "$ "
 
 OVMF_DIRS = ["/usr/share/edk2/x64", "/usr/share/OVMF", "/usr/share/edk2/ovmf"]
 OVMF_CODE = ["OVMF_CODE.4m.fd", "OVMF_CODE.fd", "OVMF_CODE_4M.fd"]

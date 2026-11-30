@@ -53,12 +53,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build-x86-iso")
 DEFAULT_ISO = os.path.join(BUILD, "microos.iso")
 
-PROMPT = "microos> "
+PROMPT = "$ "
 
-# The questions of a person at the shell of a machine that came from a stick:
-# the kernel, the programs, and the settings the root image carries.
+# The questions of a person at the shell of a machine that came from a stick.
+# 2.7 runs /bin/sh: uname is a kshell builtin, so we read /proc/version instead.
 COMMANDS = [
-    "uname",
+    "cat /proc/version",
     "ls /bin",
     "cat /etc/setting",
 ]
@@ -295,8 +295,9 @@ def check(output: str, firmware: str, media: str) -> list:
         "uname names the system of the image",
         # The suffix of a candidate is part of the name (`1.8.0-rc3`): the
         # first release that carried its own medium was a candidate, and this
-        # check met it for the first time with nothing to match it.
-        re.search(r"MicroOS \d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)? x86_64", replies[0])
+        # check met it for the first time with nothing to match it. /bin/sh has
+        # no uname program, so we read /proc/version (MicroOS <ver> <build>).
+        re.search(r"MicroOS \d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?", replies[0])
         is not None,
         replies[0],
     )

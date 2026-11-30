@@ -62,7 +62,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_IMAGE = os.path.join(ROOT, "build-uefi", "esp.img")
 
-PROMPT = "microos> "
+PROMPT = "$ "
 
 # The firmware of the machine: the code and the variables of the EDK2 build of
 # QEMU. The 4 MiB image is the one of the distribution of this machine; the
@@ -81,11 +81,12 @@ FIRMWARE = [
 # bits of red, six of green and five of blue, each repeated into a byte.
 GREY = (173, 170, 173)
 
-# The commands the other smoke test of the port types, on the machine of the
-# firmware. The answers are the ones of a machine whose disk is a file of the
-# ESP: the tree is the same tree.
+# Commands the real /bin/sh session (ring 3) answers on this machine. 2.7 runs
+# /bin/sh as the session program, so the gate drives the same path a person has:
+# uname/pkg are kshell builtins, not /bin programs, so we read /proc/version and
+# accept the shell's honest "not found" for pkg.
 COMMANDS = [
-    "uname",
+    "cat /proc/version",
     "ls /bin",
     "cat /etc/setting",
     "pkg -Q",
@@ -466,7 +467,7 @@ def main(argv: list) -> int:
                is not None)
 
         expect("the program of /bin runs", "PROGRAM: hello from /bin" in banner)
-        expect("the shell is up", "MicroOS shell ready" in banner)
+        expect("the shell is up", "SH: cpl 3" in banner)
 
         # --- the shell -----------------------------------------------------
 
@@ -489,18 +490,22 @@ def main(argv: list) -> int:
         # A machine whose line is not echoed is a machine a person types blind
         # at, which is what the laptop of the set 2 looked like before the
         # scancodes were read right.
-        expect("the shell echoes what is typed", answers["uname"].lstrip().startswith("uname"))
-        expect("uname answers the machine", "MicroOS" in answers["uname"] and "x86_64" in answers["uname"])
-        expect("ls /bin reads the tree of the disk", "hello" in answers["ls /bin"] and "ls" in answers["ls /bin"])
-        expect("cat /etc/setting reads a file of the disk", "hostname=x86_64" in answers["cat /etc/setting"])
+        version_cmd = "cat /proc/version"
+        expect("the shell echoes what is typed",
+               answers[version_cmd].lstrip().startswith("cat"))
+        expect("uname answers the machine",
+               "MicroOS" in answers[version_cmd])
+        expect("ls /bin reads the tree of the disk",
+               "hello" in answers["ls /bin"] and "ls" in answers["ls /bin"])
+        expect("cat /etc/setting reads a file of the disk",
+               "hostname=x86_64" in answers["cat /etc/setting"])
 
-        # The installer of programs is a build of the machine with the network
-        # (MICRO_OS_PKG); a build without it answers with the shell's refusal,
-        # which is the honest answer of that build and not a failure of the
-        # boot.
+        # pkg is a kshell builtin, not a /bin program: /bin/sh reports it not
+        # found, which is the honest answer of the real shell on this build.
         pkg = answers["pkg -Q"]
         expect("pkg -Q answers like the build it is",
-               "no package" in pkg or "command not found" in pkg or "unknown command" in pkg)
+               "no package" in pkg or "command not found" in pkg or
+               "unknown command" in pkg or "not found" in pkg)
 
         # --- the screen ----------------------------------------------------
 
@@ -516,7 +521,7 @@ def main(argv: list) -> int:
         # the screen is not compared by its count - a boot whose log fills the
         # grid scrolls, and a line leaves the top of the picture as the new one
         # arrives - but the two pictures are not the same bytes.
-        machine.run("uname")
+        machine.run("cat /proc/version")
         width, height, after = machine.screenshot("after.ppm")
         expect("the picture of the glass answers the shell",
                after != pixels and count_grey(after) > 2000)

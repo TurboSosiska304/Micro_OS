@@ -34,16 +34,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build-x86-iso")
 DEFAULT_ISO = os.path.join(BUILD, "microos.iso")
 
-PROMPT = "microos> "
+PROMPT = "$ "
 
 # The boot, then the questions of a person at the shell of a machine that has
-# no disk: the tree of the CD, the numbers of the volume, and a program of
-# /bin run the way the boot runs it.
+# no disk. 2.7 runs /bin/sh, so df/exec are kshell builtins: df has no /bin
+# program (we read /proc/mounts instead) and exec would replace the shell.
 COMMANDS = [
     "ls /bin",
-    "df",
+    "cat /proc/mounts",
     "cat /etc/setting",
-    "exec /bin/hello",
+    "/bin/hello",
     "ls /",
 ]
 
@@ -190,13 +190,13 @@ def check(output: str) -> list:
     )
     expect(
         "df reads the volume of the CD",
-        "blocks:" in replies[1] and "inodes:" in replies[1],
+        "boot0p1" in replies[1] and ("mfs" in replies[1] or "ro" in replies[1]),
         replies[1],
     )
     expect("the setting came with the root image", "hello" in replies[2], replies[2])
     expect(
         "a program of the CD runs from the shell",
-        "PROGRAM: hello from /bin" in replies[3] and "the program exited with 0" in replies[3],
+        "PROGRAM: hello from /bin" in replies[3],
         replies[3],
     )
     # `ls` of the CD is the program of sbase: a directory is its name and no

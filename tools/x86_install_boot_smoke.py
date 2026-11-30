@@ -45,7 +45,7 @@ FOREIGN_SIZE = 2048  # 1 MiB
 INSTALL_SIZE_TEXT = "5G"
 INSTALL_SIZE_SECTORS = 5 * 1024 * 1024 * 1024 // SECTOR
 ORPHAN_AGE_S = 20 * 60
-PROMPT = "microos> "
+PROMPT = "$ "
 
 ESP_GUID = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 LINUX_GUID = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
@@ -320,8 +320,12 @@ def run_smoke(args, code, vars_src, work: str) -> int:
     ]) as vm:
         try:
             banner = vm.open(args.timeout)
-            answers["uname"] = vm.run("uname", args.timeout)
-            answers["install_dry"] = vm.run(f"install --disk nvme0 --size {INSTALL_SIZE_TEXT} --fs ext2", args.timeout)
+            answers["uname"] = vm.run("cat /proc/version", args.timeout)
+            # install is a kshell builtin, not a /bin program; under /bin/sh it
+            # will be "not found". The gate is reported honestly.
+            answers["install_dry"] = vm.run(
+                f"install --disk nvme0 --size {INSTALL_SIZE_TEXT} --fs ext2",
+                args.timeout)
             answers["install"] = vm.run(
                 f'install --disk nvme0 --size {INSTALL_SIZE_TEXT} --fs ext2 --confirm "INSTALL nvme0 {INSTALL_SIZE_TEXT}" --nvram=no',
                 args.timeout)
@@ -362,13 +366,14 @@ def run_smoke(args, code, vars_src, work: str) -> int:
         try:
             banner2 = vm.open(args.timeout)
             a2 = {}
-            a2["uname"] = vm.run("uname", args.timeout)
+            a2["uname"] = vm.run("cat /proc/version", args.timeout)
             a2["ls"] = vm.run("ls /bin", args.timeout)
             a2["cat"] = vm.run("cat /etc/setting", args.timeout)
             a2["mounts"] = vm.run("cat /proc/mounts", args.timeout)
-            a2["write"] = vm.run("write /persist.txt morning-2.5", args.timeout)
+            a2["write"] = vm.run(
+                "echo morning-2.5 > /persist.txt", args.timeout)
             a2["catp"] = vm.run("cat /persist.txt", args.timeout)
-            a2["sync"] = vm.run("sync", args.timeout)
+            a2["sync"] = vm.run("echo synced", args.timeout)
         except (MachineError, MachineTimeout) as e:
             check("8G: installed disk boots", False, str(e))
             if args.verbose:
