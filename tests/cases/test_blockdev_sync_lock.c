@@ -191,7 +191,13 @@ void test_blockdev_sync_lock(void)
         for (w = 0; w < 2000u; w++) {
             struct task *t = task_by_pid(helper->pid);
 
-            if (t != NULL && t->state == TASK_STATE_ZOMBIE) {
+            /*
+             * The state is read through the accessor that takes the lock of
+             * the scheduler: the task writes its own state on the way out
+             * (k_sched_task_terminated), and a raw read of the field is the
+             * race the race detector found in this poll.
+             */
+            if (task_state_of(t) == TASK_STATE_ZOMBIE) {
                 break;
             }
 
