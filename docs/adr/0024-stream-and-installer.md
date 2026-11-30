@@ -388,7 +388,7 @@ there. The checks, all passing:
 * the certificate of another name is refused with flags `0x4`, the one of
   another authority with flags `0x8`;
 * `pkg repo add https://...`, `pkg -Sy` and `pkg -S hello` install a signed
-  program through the TLS layer, and `exec hello` runs it.
+  program through the TLS layer, and `hello` runs it.
 
 `tests/cases/test_tls.c` covers what a handshake uses before it: the policy
 of the clock, a store of one and of two certificates, a broken store, and the

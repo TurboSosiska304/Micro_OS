@@ -78,7 +78,7 @@ instead of writing a whole object behind half of an old one.
 `pkg` passes the sockets of the port on a machine and a fake transport in the
 tests. `make x86-net-smoke` is a repository on the loopback of the host, a
 signed index and a signed program; the machine runs `pkg -Sy`, `pkg -S hello`
-and then `exec hello` of what it installed.
+and then `hello` of what it installed.
 
 ## The server
 

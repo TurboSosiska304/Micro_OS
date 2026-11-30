@@ -370,7 +370,7 @@ answer.
 | `shutdown` ends with `this machine has no software switch-off` | `acpi: the FADT ...` or `acpi: the firmware has no FADT` | press the power button; the data is on the persistence volume already |
 | settings or a file are gone after the power | no `persist:` line, or `root: ... no writable persistence volume was found` | the machine had no writable persistence volume; fix the stick or the USB controller (see first row) |
 | `date` names a year that is not yours | `date` | the CMOS battery of the machine, or a firmware whose century register is odd; `date set YYYY-MM-DD HH:MM:SS` writes the clock |
-| `exec: kilo: not found in /bin:/bin/ports:/usr/bin` | - | the image predates 1.9; a release of 1.9 or later carries `/bin/ports` |
+| `kilo: command not found. Type 'help' for the list.` | - | the image predates 1.9; a release of 1.9 or later carries `/bin/ports` |
 | `netinfo: there is no network device` | that line | this image has no network stack; the complete machine of `make x86-all` has it (section 6) |
 | `netinfo: e1000e0, link down` | that line | the cable, or a port whose PHY does not come up; Wi-Fi is not supported |
 | `dhcp: no server, the fixed address of 1.8` | that line | the LAN has no DHCP server: `kilo /etc/network` with `dhcp 0` and the address of the machine |

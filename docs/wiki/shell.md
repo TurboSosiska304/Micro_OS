@@ -38,9 +38,10 @@ line: the shell reads it and sends `SIGINT` to the foreground job. Ctrl+Z
 sends `SIGTSTP`, returns the terminal to the shell and leaves the job in the
 table as `Stopped` (see [kernel-abi.md](kernel-abi.md#signals)).
 
-A name that is not registered answers `<name>: command not found`. A command
-that is given the wrong arguments answers with its own `usage:` line and does
-nothing.
+A name that is not a command of the shell is looked up in `PATH` and run as a
+program; a name that is in no directory of `PATH` answers
+`<name>: command not found`. A command that is given the wrong arguments
+answers with its own `usage:` line and does nothing.
 
 ## Lists
 

@@ -589,7 +589,7 @@ long or a string that does not end in the frame is `E2BIG`. At most eight
 words and 512 bytes of their strings are copied into the frame of the call,
 and on a machine with paging the port copies them again into the memory of
 the program. The kernel therefore hands the port a vector it built, not the
-pointers of the caller. A line of the shell is `exec /bin/hello one two`:
+pointers of the caller. A line of the shell is `/bin/hello one two`:
 three words, the name of the program first, as in Linux. The x86-64 port also
 places a zero at the top of the stack, so a program that returns instead of
 exiting faults on address zero.
