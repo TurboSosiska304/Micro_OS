@@ -7,6 +7,7 @@
 
 #include "kernel/config.h"
 #include "kernel/console.h"
+#include "kernel/logfile.h"
 
 /* The capture of the log of the boot. */
 /*
@@ -101,8 +102,22 @@ static void klog_emit(k_log_level_t level, k_log_tone_t tone, const char *fmt, v
 {
     char buf[KERNEL_LOG_LINE_MAX];
     int written;
+    bool capture;
+    bool to_console;
 
-    if (level < g_level || level == K_LOG_LEVEL_OFF || level > K_LOG_LEVEL_OFF) {
+    if (level == K_LOG_LEVEL_OFF || level > K_LOG_LEVEL_OFF) {
+        return;
+    }
+
+    /*
+     * Debug is never a line of the console: the person reads the answer, the
+     * log file and /proc/kmsg keep the rest. A debug record is still written
+     * when the console level is higher, because the quiet console is the
+     * point - a command that prints nothing noisy must still leave its trace
+     * in the file.
+     */
+    to_console = (level >= g_level) && (level != K_LOG_LEVEL_DEBUG);
+    if (!to_console && level != K_LOG_LEVEL_DEBUG) {
         return;
     }
 
@@ -113,8 +128,6 @@ static void klog_emit(k_log_level_t level, k_log_tone_t tone, const char *fmt, v
 
     /* Truncated output is still useful, but make sure we are NUL terminated. */
     buf[KERNEL_LOG_LINE_MAX - 1] = '\0';
-
-    bool capture;
 
     /*
      * The ring is written by every task that logs, and the kernel logs from
@@ -158,7 +171,7 @@ static void klog_emit(k_log_level_t level, k_log_tone_t tone, const char *fmt, v
      */
     {
         k_size_t len = str_len(buf);
-        const char *sgr = k_console_ansi() ? tone_sgr(level, tone) : NULL;
+        const char *sgr = (to_console && k_console_ansi()) ? tone_sgr(level, tone) : NULL;
 
         if (len >= KERNEL_LOG_LINE_MAX - 1) {
             len = KERNEL_LOG_LINE_MAX - 2;
@@ -168,7 +181,12 @@ static void klog_emit(k_log_level_t level, k_log_tone_t tone, const char *fmt, v
         if (sgr == NULL) {
             buf[len] = '\n';
             buf[len + 1] = '\0';
-            k_console_write(buf, len + 1);
+            if (to_console) {
+                k_console_write(buf, len + 1);
+            } else {
+                /* Debug: the console is the person's; the file keeps the trace. */
+                k_logfile_console_write(buf, len + 1);
+            }
         } else {
             /* The reset comes before the end of the line, so a terminal that
              * paints the end of a row in a colour does not paint the next
@@ -177,8 +195,13 @@ static void klog_emit(k_log_level_t level, k_log_tone_t tone, const char *fmt, v
             int total = snprintf(line, sizeof(line), "\033[%sm%s\033[0m\n", sgr, buf);
 
             if (total > 0) {
-                k_console_write(line, (k_size_t)total < sizeof(line) ? (k_size_t)total
-                                                                     : sizeof(line) - 1);
+                k_size_t write_len =
+                    (k_size_t)total < sizeof(line) ? (k_size_t)total : sizeof(line) - 1;
+                if (to_console) {
+                    k_console_write(line, write_len);
+                } else {
+                    k_logfile_console_write(line, write_len);
+                }
             }
         }
     }

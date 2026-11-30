@@ -1249,8 +1249,8 @@ void k_port_task_exit(int code)
     if (dead != NULL && dead->copied_pages != 0u) {
         struct task *self_task = k_port_task_current();
 
-        kinfo("x86-64: the task (pid %u) copied %u page(s) on write",
-              (self_task != NULL) ? (unsigned)self_task->pid : 0u, (unsigned)dead->copied_pages);
+        kdebug("x86-64: the task (pid %u) copied %u page(s) on write",
+               (self_task != NULL) ? (unsigned)self_task->pid : 0u, (unsigned)dead->copied_pages);
         dead->copied_pages = 0u;
     }
 

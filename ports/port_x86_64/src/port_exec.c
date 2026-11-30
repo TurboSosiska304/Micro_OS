@@ -714,9 +714,9 @@ int k_port_fork_copy(struct task *child)
      * the second the tables of the child alone - the task of the child, its
      * stack and its frame are the rest.
      */
-    kinfo("x86-64: fork (pid %u) shares %u page(s) in %u us (tables %u us)", (unsigned)child->pid,
-          (unsigned)shared, (unsigned)fork_microseconds(port_rdtsc() - started),
-          (unsigned)fork_microseconds(cloned - started));
+    kdebug("x86-64: fork (pid %u) shares %u page(s) in %u us (tables %u us)", (unsigned)child->pid,
+           (unsigned)shared, (unsigned)fork_microseconds(port_rdtsc() - started),
+           (unsigned)fork_microseconds(cloned - started));
 
     return (int)child->pid;
 }
@@ -981,7 +981,7 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
      * desktop is entered right after this one - the log must not hold the
      * entry of a window for the milliseconds of a longer sentence.
      */
-    kinfo("x86-64: the map of a program is W^X");
+    kdebug("x86-64: the map of a program is W^X");
 
     if (!space_write(space, PORT_EXEC_RESTORER, g_restorer_code, sizeof(g_restorer_code))) {
         goto fail;
@@ -1303,7 +1303,7 @@ int k_port_exec_enter(const struct k_exec_image *image, char *const argv[])
     }
 
     k_exec_exit(status);
-    kinfo("x86-64: the program exited with %d", status & 0xFF);
+    kdebug("x86-64: the program exited with %d", status & 0xFF);
 
     if (own_console) {
         (void)k_tty_set_fg_pgrp(old_fg != 0u ? old_fg : task_get_pgid(caller));

@@ -968,7 +968,7 @@ static int cache_sync(void *ctx)
      * completion needs the block layer must find it free, and the trace of
      * the wait below names the device that does not answer.
      */
-    kdebug("blockdev: %s: sync: the cache lock is released before the device wait", dev->name);
+    K_UNUSED(dev);
 
     if (dev->ops->sync != NULL && dev->ops->sync(dev->ctx) != 0) {
         kerror("blockdev: %s: the device sync failed with the cache lock released", dev->name);

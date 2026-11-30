@@ -27,7 +27,9 @@ static void test_log_levels(void)
     klog(K_LOG_LEVEL_ERROR, "error message");
 
     KT_CHECK_INT_EQ(klog_get_level(), K_LOG_LEVEL_WARN);
-    KT_CHECK_INT_EQ(klog_line_count(), 2);
+    /* Debug is never on the console, but it is kept in the ring and the log
+     * file so a quiet command still leaves a trace. INFO stays below WARN. */
+    KT_CHECK_INT_EQ(klog_line_count(), 3);
 
     /*
      * The sink belongs to the port from the moment it is given: it is

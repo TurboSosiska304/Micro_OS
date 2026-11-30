@@ -889,7 +889,7 @@ static struct task *task_spawn(const char *name, task_entry_fn entry, void *arg,
     k_sched_task_ready(t);
     k_port_task_start(t);
 
-    kinfo("task: created '%s' (pid %u, prio %u)", t->name, (unsigned)t->pid, (unsigned)t->prio);
+    kdebug("task: created '%s' (pid %u, prio %u)", t->name, (unsigned)t->pid, (unsigned)t->prio);
 
     return t;
 }
@@ -943,8 +943,8 @@ int task_fork(struct task *parent, const char *name, struct task **child)
     k_sched_task_ready(c);
     k_port_task_start(c);
 
-    kinfo("task: forked '%s' (pid %u, parent %u)", c->name, (unsigned)c->pid,
-          (unsigned)parent->pid);
+    kdebug("task: forked '%s' (pid %u, parent %u)", c->name, (unsigned)c->pid,
+           (unsigned)parent->pid);
 
     *child = c;
     return 0;
@@ -1012,7 +1012,7 @@ void task_exit(int code)
          * started it, which is a console that shows a command finishing after
          * the next one began. A log line is cheap next to that.
          */
-        kinfo("task: '%s' (pid %u) exited with code %d", name, (unsigned)pid, code);
+        kdebug("task: '%s' (pid %u) exited with code %d", name, (unsigned)pid, code);
 
         /*
          * A record of a wait must not outlive the task that armed it: its
@@ -1383,14 +1383,14 @@ static void signal_log_delivery(int sig, k_u32_t to_pid, k_u32_t to_pgid, k_u32_
                                 int si_code)
 {
     if (from_pid == K_SIG_SRC_KERNEL) {
-        kinfo("sig: deliver sig=%d to=pid:%u pgid:%u from=kernel si_code=%d", sig, (unsigned)to_pid,
-              (unsigned)to_pgid, si_code);
+        kdebug("sig: deliver sig=%d to=pid:%u pgid:%u from=kernel si_code=%d", sig,
+               (unsigned)to_pid, (unsigned)to_pgid, si_code);
     } else if (from_pid == K_SIG_SRC_TTY) {
-        kinfo("sig: deliver sig=%d to=pid:%u pgid:%u from=tty si_code=%d", sig, (unsigned)to_pid,
-              (unsigned)to_pgid, si_code);
+        kdebug("sig: deliver sig=%d to=pid:%u pgid:%u from=tty si_code=%d", sig, (unsigned)to_pid,
+               (unsigned)to_pgid, si_code);
     } else {
-        kinfo("sig: deliver sig=%d to=pid:%u pgid:%u from=pid:%u si_code=%d", sig, (unsigned)to_pid,
-              (unsigned)to_pgid, (unsigned)from_pid, si_code);
+        kdebug("sig: deliver sig=%d to=pid:%u pgid:%u from=pid:%u si_code=%d", sig,
+               (unsigned)to_pid, (unsigned)to_pgid, (unsigned)from_pid, si_code);
     }
 }
 
@@ -1761,8 +1761,8 @@ void task_signal_check(struct task *t, k_ssize_t result, bool from_syscall)
             if (!signal_ends_by_default(sig)) {
                 continue;
             }
-            kinfo("sig: default sig=%d ends pid:%u pgid:%u", sig, (unsigned)t->pid,
-                  (unsigned)t->pgid);
+            kdebug("sig: default sig=%d ends pid:%u pgid:%u", sig, (unsigned)t->pid,
+                   (unsigned)t->pgid);
             task_exit(128 + sig);
             return;
         }
@@ -1777,8 +1777,8 @@ void task_signal_check(struct task *t, k_ssize_t result, bool from_syscall)
         if (rc < 0) {
             /* The frame of the task cannot carry the handler: the signal ends
              * it, as it does when the handler cannot be called at all. */
-            kinfo("sig: frame sig=%d ends pid:%u pgid:%u", sig, (unsigned)t->pid,
-                  (unsigned)t->pgid);
+            kdebug("sig: frame sig=%d ends pid:%u pgid:%u", sig, (unsigned)t->pid,
+                   (unsigned)t->pgid);
             task_exit(128 + sig);
             return;
         }
