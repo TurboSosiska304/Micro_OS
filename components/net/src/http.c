@@ -366,9 +366,10 @@ struct http_reader {
     void *ctx;
     k_u64_t deadline;
     bool timed_out;
-    k_size_t used;
-    k_size_t pos;
-    char buf[HTTP_READ_MAX];
+    k_size_t *used;
+    k_size_t *pos;
+    char *buf;
+    k_size_t cap;
 };
 
 static bool reader_expired(const struct http_reader *reader)
@@ -385,8 +386,8 @@ static int reader_fill(struct http_reader *reader)
 {
     int n;
 
-    if (reader->pos < reader->used) {
-        return (int)(reader->used - reader->pos);
+    if (*reader->pos < *reader->used) {
+        return (int)(*reader->used - *reader->pos);
     }
 
     if (reader_expired(reader)) {
@@ -394,13 +395,13 @@ static int reader_fill(struct http_reader *reader)
         return -1;
     }
 
-    n = reader->transport->recv(reader->ctx, reader->buf, sizeof(reader->buf));
+    n = reader->transport->recv(reader->ctx, reader->buf, reader->cap);
     if (n <= 0) {
         return n;
     }
 
-    reader->used = (k_size_t)n;
-    reader->pos = 0;
+    *reader->used = (k_size_t)n;
+    *reader->pos = 0;
 
     return n;
 }
@@ -411,7 +412,7 @@ static int reader_byte(struct http_reader *reader, char *out)
         return -1;
     }
 
-    *out = reader->buf[reader->pos++];
+    *out = reader->buf[(*reader->pos)++];
 
     return 0;
 }
@@ -428,13 +429,13 @@ static int reader_read(struct http_reader *reader, void *out, k_size_t size)
             return -1;
         }
 
-        take = reader->used - reader->pos;
+        take = *reader->used - *reader->pos;
         if (take > size - done) {
             take = size - done;
         }
 
-        memcpy(dst + done, reader->buf + reader->pos, take);
-        reader->pos += take;
+        memcpy(dst + done, reader->buf + *reader->pos, take);
+        *reader->pos += take;
         done += take;
     }
 
@@ -602,16 +603,16 @@ static int stream_body_count(struct http_reader *reader, struct http_stream *str
             return reader->timed_out ? HTTP_TIMEOUT : HTTP_SHORT;
         }
 
-        take = reader->used - reader->pos;
+        take = *reader->used - *reader->pos;
         if ((k_u64_t)take > count) {
             take = (k_size_t)count;
         }
 
-        if (sink_take(stream, reader->buf + reader->pos, take) != (int)take) {
+        if (sink_take(stream, reader->buf + *reader->pos, take) != (int)take) {
             return HTTP_SINK;
         }
 
-        reader->pos += take;
+        *reader->pos += take;
         count -= (k_u64_t)take;
         stream->length += (k_u64_t)take;
     }
@@ -634,13 +635,13 @@ static int stream_body_until_close(struct http_reader *reader, struct http_strea
             return reader->timed_out ? HTTP_TIMEOUT : HTTP_ERROR;
         }
 
-        take = reader->used - reader->pos;
+        take = *reader->used - *reader->pos;
 
-        if (sink_take(stream, reader->buf + reader->pos, take) != (int)take) {
+        if (sink_take(stream, reader->buf + *reader->pos, take) != (int)take) {
             return HTTP_SINK;
         }
 
-        reader->pos = reader->used;
+        *reader->pos = *reader->used;
         stream->length += (k_u64_t)take;
     }
 }
@@ -829,6 +830,114 @@ static bool redirect_status(int status)
     return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
 }
 
+void http_conn_init(struct http_conn *conn, const struct http_transport *transport)
+{
+    if (conn == NULL) {
+        return;
+    }
+
+    memset(conn, 0, sizeof(*conn));
+    conn->plain = transport;
+}
+
+static void conn_drop(struct http_conn *conn)
+{
+    if (conn == NULL) {
+        return;
+    }
+
+    if (conn->alive && conn->wire.close != NULL && conn->ctx != NULL) {
+        conn->wire.close(conn->ctx);
+    }
+
+    conn->ctx = NULL;
+    conn->alive = false;
+    conn->server_close = false;
+    conn->buf_pos = 0;
+    conn->buf_used = 0;
+    conn->idle_since_ms = 0;
+}
+
+void http_conn_close(struct http_conn *conn)
+{
+    if (conn == NULL) {
+        return;
+    }
+
+    conn_drop(conn);
+    conn->host[0] = '\0';
+    conn->port = 0;
+    conn->tls = false;
+}
+
+static bool header_token(const char *value, const char *token)
+{
+    k_size_t n = strlen(token);
+
+    while (*value != '\0') {
+        k_size_t i = 0;
+
+        while (*value == ' ' || *value == '\t' || *value == ',') {
+            value++;
+        }
+
+        if (*value == '\0') {
+            break;
+        }
+
+        while (value[i] != '\0' && value[i] != ',' && value[i] != ' ' && value[i] != '\t') {
+            i++;
+        }
+
+        if (i == n) {
+            k_size_t k;
+
+            for (k = 0; k < n; k++) {
+                if (ascii_lower(value[k]) != ascii_lower(token[k])) {
+                    break;
+                }
+            }
+
+            if (k == n) {
+                return true;
+            }
+        }
+
+        value += i;
+    }
+
+    return false;
+}
+
+static bool response_keep_alive(const char *head)
+{
+    char value[64];
+    bool http11 = strncmp(head, "HTTP/1.1", 8) == 0;
+    bool has = header_field(head, "Connection:", value, sizeof(value));
+
+    if (has && header_token(value, "close")) {
+        return false;
+    }
+
+    if (http11) {
+        return true;
+    }
+
+    return has && header_token(value, "keep-alive");
+}
+
+static bool conn_idle_expired(const struct http_conn *conn)
+{
+    return conn != NULL && conn->alive && conn->idle_timeout_ms > 0u && conn->idle_since_ms > 0u &&
+           k_sysinfo_uptime_ms() - conn->idle_since_ms >= (k_u64_t)conn->idle_timeout_ms;
+}
+
+static bool conn_matches(const struct http_conn *conn, const struct http_url *parts)
+{
+    return conn->alive && conn->ctx != NULL && conn->port == parts->port &&
+           conn->tls == parts->tls && strcmp(conn->host, parts->host) == 0;
+}
+
 int http_stream(struct http_stream *stream)
 {
     char head[HTTP_HEAD_MAX];
@@ -837,8 +946,8 @@ int http_stream(struct http_stream *stream)
     char request[HTTP_HOST_MAX + HTTP_PATH_MAX + 96];
     struct http_transport secure;
     const struct http_transport *plain;
+    struct http_conn *conn;
     int max_redirects;
-    int rc;
 
     if (stream == NULL || stream->url == NULL) {
         return HTTP_INVALID;
@@ -862,6 +971,10 @@ int http_stream(struct http_stream *stream)
     }
 
     plain = stream->transport;
+    conn = stream->conn;
+    if (conn != NULL && conn->plain == NULL) {
+        conn->plain = plain;
+    }
 
     /* The answer always starts empty, whatever the caller left there. */
     stream->status = 0;
@@ -875,8 +988,14 @@ int http_stream(struct http_stream *stream)
         struct http_url parts;
         struct http_reader reader;
         const struct http_transport *transport;
+        k_size_t local_used = 0;
+        k_size_t local_pos = 0;
+        char local_buf[HTTP_READ_MAX];
         void *ctx = NULL;
+        bool reused = false;
+        bool keep = false;
         int n;
+        int rc;
 
         if (http_parse_url(current, &parts) != HTTP_OK) {
             return HTTP_INVALID;
@@ -893,12 +1012,53 @@ int http_stream(struct http_stream *stream)
             return HTTP_TLS;
         }
 
+        if (conn != NULL) {
+            if (conn->alive &&
+                (conn->server_close || !conn_matches(conn, &parts) || conn_idle_expired(conn))) {
+                conn_drop(conn);
+            }
+
+            if (conn->alive && conn_matches(conn, &parts) && !conn->server_close) {
+                transport = &conn->wire;
+                ctx = conn->ctx;
+                reused = true;
+            }
+        }
+
+        if (!reused) {
+            if (transport->open(transport, parts.host, parts.port, &ctx) != 0) {
+                if (conn != NULL) {
+                    conn_drop(conn);
+                }
+                return parts.tls ? HTTP_TLS : HTTP_ERROR;
+            }
+
+            if (conn != NULL) {
+                conn->plain = plain;
+                conn->wire = *transport;
+                conn->ctx = ctx;
+                conn->alive = true;
+                conn->server_close = false;
+                conn->tls = parts.tls;
+                conn->port = parts.port;
+                conn->buf_pos = 0;
+                conn->buf_used = 0;
+                conn->idle_since_ms = 0;
+                memcpy(conn->host, parts.host, strlen(parts.host) + 1);
+            }
+        }
+
         n = snprintf(request, sizeof(request),
                      "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: MicroOS\r\n"
-                     "Accept: */*\r\nConnection: close\r\n",
-                     parts.path, parts.host);
+                     "Accept: */*\r\nConnection: %s\r\n",
+                     parts.path, parts.host, conn != NULL ? "keep-alive" : "close");
 
         if (n < 0 || (k_size_t)n >= sizeof(request)) {
+            if (conn != NULL) {
+                conn_drop(conn);
+            } else {
+                transport->close(ctx);
+            }
             return HTTP_TOO_LONG;
         }
 
@@ -907,6 +1067,11 @@ int http_stream(struct http_stream *stream)
                                 "Range: bytes=%llu-\r\n", (unsigned long long)stream->resume_from);
 
             if (more < 0 || (k_size_t)more >= sizeof(request) - (k_size_t)n) {
+                if (conn != NULL) {
+                    conn_drop(conn);
+                } else {
+                    transport->close(ctx);
+                }
                 return HTTP_TOO_LONG;
             }
 
@@ -914,64 +1079,133 @@ int http_stream(struct http_stream *stream)
         }
 
         if ((k_size_t)n + 2 >= sizeof(request)) {
+            if (conn != NULL) {
+                conn_drop(conn);
+            } else {
+                transport->close(ctx);
+            }
             return HTTP_TOO_LONG;
         }
 
         memcpy(request + n, "\r\n", 3);
         n += 2;
 
-        if (transport->open(transport, parts.host, parts.port, &ctx) != 0) {
-            return parts.tls ? HTTP_TLS : HTTP_ERROR;
-        }
-
         if (transport->send(ctx, request, (k_size_t)n) != n) {
-            transport->close(ctx);
+            if (conn != NULL) {
+                conn_drop(conn);
+                if (reused) {
+                    /* The peer closed the idle socket: reopen once. */
+                    continue;
+                }
+            } else {
+                transport->close(ctx);
+            }
             return HTTP_ERROR;
         }
 
         reader.transport = transport;
         reader.ctx = ctx;
         reader.timed_out = false;
-        reader.used = 0;
-        reader.pos = 0;
         reader.deadline = 0;
+        if (conn != NULL) {
+            reader.buf = conn->buf;
+            reader.used = &conn->buf_used;
+            reader.pos = &conn->buf_pos;
+            reader.cap = HTTP_CONN_BUF_MAX;
+        } else {
+            reader.buf = local_buf;
+            reader.used = &local_used;
+            reader.pos = &local_pos;
+            reader.cap = sizeof(local_buf);
+        }
         if (stream->timeout_ms > 0u) {
             reader.deadline = k_sysinfo_uptime_ms() + (k_u64_t)stream->timeout_ms;
         }
 
+        head[0] = '\0';
         rc = stream_head(&reader, head, sizeof(head));
         if (rc != HTTP_OK) {
-            transport->close(ctx);
+            if (conn != NULL) {
+                bool retry = reused && rc == HTTP_NO_ANSWER && head[0] == '\0';
+
+                conn_drop(conn);
+                if (retry) {
+                    continue;
+                }
+            } else {
+                transport->close(ctx);
+            }
             return rc;
         }
 
         stream->status = parse_status(head);
         if (stream->status < 0) {
-            transport->close(ctx);
+            if (conn != NULL) {
+                conn_drop(conn);
+            } else {
+                transport->close(ctx);
+            }
             return HTTP_NO_ANSWER;
         }
+
+        keep = response_keep_alive(head);
 
         if (redirect_status(stream->status)) {
             char location[HTTP_PATH_MAX];
 
             if (!header_field(head, "Location:", location, sizeof(location)) ||
                 location[0] == '\0') {
-                transport->close(ctx);
+                if (conn != NULL) {
+                    conn_drop(conn);
+                } else {
+                    transport->close(ctx);
+                }
                 return HTTP_REDIRECT;
             }
 
             if (stream->redirects >= (k_size_t)max_redirects) {
-                transport->close(ctx);
+                if (conn != NULL) {
+                    conn_drop(conn);
+                } else {
+                    transport->close(ctx);
+                }
                 return HTTP_REDIRECT;
             }
 
             rc = redirect_url(&parts, location, next, sizeof(next));
             if (rc != HTTP_OK) {
-                transport->close(ctx);
+                if (conn != NULL) {
+                    conn_drop(conn);
+                } else {
+                    transport->close(ctx);
+                }
                 return rc;
             }
 
-            transport->close(ctx);
+            if (keep) {
+                /*
+                 * A redirect answer may still carry a body; drain it so the
+                 * next request sees the next head, not the tail of this one.
+                 */
+                rc = stream_body(&reader, stream, head, false);
+                if (rc == HTTP_OK && conn != NULL) {
+                    conn->server_close = !keep;
+                    conn->idle_since_ms = k_sysinfo_uptime_ms();
+                } else if (conn != NULL) {
+                    conn_drop(conn);
+                } else {
+                    transport->close(ctx);
+                }
+            } else if (conn != NULL) {
+                conn_drop(conn);
+            } else {
+                transport->close(ctx);
+            }
+
+            if (rc != HTTP_OK) {
+                return rc;
+            }
+
             memcpy(current, next, strlen(next) + 1);
             stream->redirects++;
 
@@ -989,12 +1223,20 @@ int http_stream(struct http_stream *stream)
                 stream->resumed = true;
             } else if (stream->status == 200) {
                 if (stream->sink.reset == NULL) {
-                    transport->close(ctx);
+                    if (conn != NULL) {
+                        conn_drop(conn);
+                    } else {
+                        transport->close(ctx);
+                    }
                     return HTTP_ERROR;
                 }
 
                 if (stream->sink.reset(stream->sink.ctx) != 0) {
-                    transport->close(ctx);
+                    if (conn != NULL) {
+                        conn_drop(conn);
+                    } else {
+                        transport->close(ctx);
+                    }
                     return HTTP_SINK;
                 }
 
@@ -1004,7 +1246,16 @@ int http_stream(struct http_stream *stream)
 
         rc = stream_body(&reader, stream, head, stream->status >= 200 && stream->status < 300);
 
-        transport->close(ctx);
+        if (conn != NULL) {
+            if (rc == HTTP_OK && keep) {
+                conn->server_close = false;
+                conn->idle_since_ms = k_sysinfo_uptime_ms();
+            } else {
+                conn_drop(conn);
+            }
+        } else {
+            transport->close(ctx);
+        }
 
         return rc;
     }

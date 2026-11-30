@@ -96,6 +96,7 @@ void test_settings(void);
 void test_net(void);
 void test_dhcp(void);
 void test_httpd(void);
+void test_http_keepalive(void);
 void test_ota(void);
 void test_pkg(void);
 #if MICRO_OS_TLS && MICRO_OS_NET
