@@ -2856,12 +2856,16 @@ static int mfs_format_locked(const struct k_blockdev *dev, k_u32_t max_records, 
  * root (30 November). The view of the block layer presents the blocks of the
  * volume over the sectors of the medium, and the filesystem above it sees one
  * grain as it always did.
+ *
+ * The view is heap-allocated on mount: 88 bytes of static DRAM are expensive
+ * on the ESP32, and a mount that needs no view pays nothing.
  */
-static struct k_blockdev_view g_block_view;
-static bool g_block_view_open;
+static struct k_blockdev_view *g_block_view;
 
 static const struct k_blockdev *block_device(const struct k_blockdev *dev)
 {
+    struct k_blockdev_view *view;
+
     if (dev == NULL || dev->sector_size == MFS_BLOCK_SIZE) {
         return dev;
     }
@@ -2870,17 +2874,24 @@ static const struct k_blockdev *block_device(const struct k_blockdev *dev)
         return dev; /* the mount refuses it below, with its own sentence */
     }
 
-    if (g_block_view_open) {
-        k_blockdev_view_close(&g_block_view);
-        g_block_view_open = false;
+    if (g_block_view != NULL) {
+        k_blockdev_view_close(g_block_view);
+        kmm_free(g_block_view);
+        g_block_view = NULL;
     }
 
-    if (k_blockdev_view_open(&g_block_view, dev, MFS_BLOCK_SIZE) != 0) {
+    view = (struct k_blockdev_view *)kmm_alloc(sizeof(*view), KMM_PRIORITY_SYSTEM);
+    if (view == NULL) {
         return dev;
     }
 
-    g_block_view_open = true;
-    return k_blockdev_view_device(&g_block_view);
+    if (k_blockdev_view_open(view, dev, MFS_BLOCK_SIZE) != 0) {
+        kmm_free(view);
+        return dev;
+    }
+
+    g_block_view = view;
+    return k_blockdev_view_device(g_block_view);
 }
 
 static int mfs_mount_locked(const struct k_blockdev *dev)
@@ -3172,9 +3183,10 @@ static void mfs_unmount_locked(void)
      * forgotten is a view given back, or the next mount of a medium of another
      * grain would find the view of the volume before it.
      */
-    if (g_block_view_open) {
-        k_blockdev_view_close(&g_block_view);
-        g_block_view_open = false;
+    if (g_block_view != NULL) {
+        k_blockdev_view_close(g_block_view);
+        kmm_free(g_block_view);
+        g_block_view = NULL;
     }
 
     /*

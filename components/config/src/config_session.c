@@ -455,7 +455,7 @@ static int session_run_none(k_u8_t tty)
 
 static int session_run_program(k_u8_t tty)
 {
-    static const char *argv[] = {"/bin/sh", NULL};
+    static const char *const argv[] = {"/bin/sh", NULL};
     struct task *self = task_self();
 
     if (tty == TASK_TTY_CONSOLE) {

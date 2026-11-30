@@ -24,10 +24,14 @@
 
 /*
  * The table of the system calls. The index is the number of the call, so
- * the dispatcher is a single lookup. The numbers are the contract, they are
- * written down in kernel/ksys.h and they never change.
+ * the dispatcher is a single lookup. The handlers and the names live in two
+ * arrays instead of one array of structs: on a 32-bit machine a struct of a
+ * number, a name and a handler is 12 bytes with no padding, and dropping the
+ * unused number field saves 4 bytes per call - 224 bytes of DRAM on the
+ * ESP32, where the window of a program leaves very little room.
  */
-static struct ksys_entry g_table[KSYS_COUNT];
+static ksys_handler_fn g_handlers[KSYS_COUNT];
+static const char *g_names[KSYS_COUNT];
 static k_u32_t g_registered;
 
 /* --- the checks at the edge --- */
@@ -3122,13 +3126,12 @@ int ksys_register(k_u32_t number, const char *name, ksys_handler_fn handler)
         return KERR_INVAL;
     }
 
-    if (g_table[number].handler == NULL) {
+    if (g_handlers[number] == NULL) {
         g_registered++;
     }
 
-    g_table[number].number = number;
-    g_table[number].name = name;
-    g_table[number].handler = handler;
+    g_names[number] = name;
+    g_handlers[number] = handler;
 
     return 0;
 }
@@ -3138,7 +3141,7 @@ k_ssize_t ksys_call(k_u32_t number, ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2,
 {
     k_ssize_t rc;
 
-    if (number >= KSYS_COUNT || g_table[number].handler == NULL) {
+    if (number >= KSYS_COUNT || g_handlers[number] == NULL) {
         return KERR_NOSYS;
     }
 
@@ -3150,7 +3153,7 @@ k_ssize_t ksys_call(k_u32_t number, ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2,
      */
     task_cpu_tick(task_self());
 
-    rc = g_table[number].handler(a0, a1, a2, a3, a4, a5);
+    rc = g_handlers[number](a0, a1, a2, a3, a4, a5);
 
     /*
      * The way out of the kernel is the point where a task answers its
@@ -3170,7 +3173,7 @@ const char *ksys_name(k_u32_t number)
         return NULL;
     }
 
-    return g_table[number].name;
+    return g_names[number];
 }
 
 k_u32_t ksys_count(void)
@@ -3180,7 +3183,8 @@ k_u32_t ksys_count(void)
 
 void ksys_init(void)
 {
-    memset(g_table, 0, sizeof(g_table));
+    memset(g_handlers, 0, sizeof(g_handlers));
+    memset(g_names, 0, sizeof(g_names));
     g_registered = 0;
 
     /*
