@@ -173,6 +173,14 @@ test-valgrind: test
 release-gate:
 	sh tools/release_gate.sh $(RELEASE_GATE_ARGS)
 
+# The tag of a release goes on a commit the cloud has tested: the run `ci` of
+# GitHub Actions is the gate, and a `make ci` on a laptop is a development loop
+# (it is the same list, and it costs half an hour of the host the person uses).
+# The target refuses a commit without a green run, and the release workflow
+# tests the tag again before it publishes.
+release-tag:
+	tools/release_tag.sh $(TAG)
+
 # The second host configuration (ADR 0010): the optional features off. It is
 # a target of its own, not a part of `make ci` at first: it proves that the
 # sources still build without the PSRAM, the MOX1 runtime and the network,

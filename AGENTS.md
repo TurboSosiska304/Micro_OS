@@ -86,6 +86,7 @@ make x86-smoke                 # boot the kernel on x86-64 in QEMU
 make sim                       # run the kernel simulator
 make smoke                     # boot the simulator and check its answers
 make integrity                 # repo checks: bundle, images, partitions, git, hygiene, format
+make release-tag TAG=vX.Y.Z    # tag a commit the cloud's `ci` run has passed
 make ci                        # build, test, test-asan, smoke, integrity
 make format                    # clang-format the C sources
 make idf-build                 # ESP32 firmware (needs ESP-IDF exported)
@@ -174,6 +175,18 @@ Changing it is an architectural change (see below).
   writing a driver.
 * `docs/memory.md`, `docs/libc.md`, `docs/syscall-abi.md` — contracts worth
   not breaking.
+
+## The gate of a release is the cloud
+
+`ci.yml` runs the same list as `make ci` (test, valgrind, asan, tsan, smp, the
+minimal subset, smoke, coverage, the QEMU gates) on every push to `mainline`
+and `release_candidate`. That run is the gate of a release; `make ci` on a
+laptop is a development loop and costs half an hour of the host the person is
+using, and a gate that depends on the load of the machine produces failures of
+the machine and nobody believes the green either way. `make release-tag
+TAG=vX.Y.Z` asks GitHub for the `ci` run of the exact commit and refuses the
+tag unless it is green; the release workflow tests the tag once more before it
+publishes.
 
 ## Commits
 
