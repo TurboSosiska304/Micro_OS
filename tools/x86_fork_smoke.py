@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -97,10 +98,18 @@ def main(argv: list) -> int:
         print(f"fork-smoke: no kernel in {args.build}; run `make x86-build`", file=sys.stderr)
         return 2
 
+    # The gate boots a copy: the boot writes its log into /etc of the volume,
+    # and the image of `make x86-disk` is an input of `make reproducible`.
+    run_image = os.path.join(args.build, f"fork-smoke.img")
+    shutil.copyfile(args.image, run_image)
+
     report = Report(args.verbose)
 
     try:
-        with Machine(args.build, args.image, extra_args=["-cpu", args.cpu]) as machine:
+        # The boot writes the log of the boot into /etc of the volume: the
+        # image of `make x86-disk` stays the one the tool wrote, and the boot
+        # is the copy's.
+        with Machine(args.build, run_image, extra_args=["-cpu", args.cpu]) as machine:
             banner = machine.open(args.timeout)
             report.expect("the machine boots to a shell", "the kernel is up" in banner, banner)
 
@@ -168,6 +177,9 @@ def main(argv: list) -> int:
         if detail:
             for line in str(detail).strip().splitlines()[-6:]:
                 print(f"    {line}")
+
+    if os.path.exists(run_image):
+        os.remove(run_image)
 
     print(f"fork-smoke: {len(report.checks) - len(failed)} of {len(report.checks)} checks passed")
     return 0 if not failed else 1

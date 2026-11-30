@@ -403,6 +403,8 @@ x86-disk: x86-build build $(PORTS_STAMP)
 # it again from nothing and compares the two files.
 reproducible: x86-disk
 	@tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; \
+	rm -f $(X86_PROGRAMS_IMAGE) $(X86_PROGRAMS_EXT2_IMAGE); \
+	$(MAKE) --no-print-directory x86-disk >/dev/null || exit 1; \
 	cp $(X86_PROGRAMS_IMAGE) "$$tmp/first.img"; \
 	cp $(X86_PROGRAMS_EXT2_IMAGE) "$$tmp/first-ext2.img"; \
 	rm -f $(X86_PROGRAMS_IMAGE) $(X86_PROGRAMS_EXT2_IMAGE); \
