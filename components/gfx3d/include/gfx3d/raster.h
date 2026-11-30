@@ -43,13 +43,37 @@ typedef uint16_t gfx3d_pixel_t;
  * on every vertex; Gouraud shading passes different colors and the
  * rasterizer interpolates the red, green and blue channels by barycentric
  * weight in integer arithmetic.
+ *
+ * u and v are texture coordinates in Q16.16. inv_w is the perspective
+ * denominator 1/w in Q16.16, carried so the textured rasterizer can
+ * interpolate 1/w, u/w and v/w in screen space and recover perspective-
+ * correct coordinates per pixel. The flat/Gouraud path does not read these
+ * fields.
  */
 typedef struct gfx3d_vertex {
     gfx3d_fixed_t x;
     gfx3d_fixed_t y;
     gfx3d_fixed_t z;
     gfx3d_pixel_t color;
+    gfx3d_fixed_t u;
+    gfx3d_fixed_t v;
+    gfx3d_fixed_t inv_w;
 } gfx3d_vertex;
+
+/* Texture wrap mode: how u/v outside [0, 1) are mapped to a texel. */
+typedef enum gfx3d_wrap { GFX3D_WRAP_REPEAT = 0, GFX3D_WRAP_CLAMP = 1 } gfx3d_wrap;
+
+/*
+ * An RGB565 texture. pixels is a row-major array of width * height pixels,
+ * indexed as y * width + x. width and height must be greater than zero for
+ * sampling; a zero-dimension texture is never read.
+ */
+typedef struct gfx3d_texture {
+    const gfx3d_pixel_t *pixels;
+    uint32_t width;
+    uint32_t height;
+    gfx3d_wrap wrap;
+} gfx3d_texture;
 
 /*
  * A render target: an RGB565 color buffer and a depth buffer of the same
@@ -156,5 +180,37 @@ uint32_t gfx3d_draw_triangle_clip(gfx3d_target *target, gfx3d_vec4 c0, gfx3d_pix
                                   gfx3d_pixel_t color2, gfx3d_fixed_t viewport_x,
                                   gfx3d_fixed_t viewport_y, gfx3d_fixed_t viewport_w,
                                   gfx3d_fixed_t viewport_h, uint32_t *culled);
+
+/*
+ * Rasterize a textured triangle with perspective-correct interpolation.
+ *
+ * The vertex u, v (Q16.16) and inv_w (1/w, Q16.16) are interpolated as
+ * 1/w, u/w and v/w in screen space by barycentric weight, and u, v are
+ * recovered per pixel by dividing by the interpolated 1/w. This keeps
+ * texture coordinates correct under perspective; affine interpolation of u,v
+ * would slide the texture across a surface that recedes from the camera.
+ *
+ * The depth test, back-face culling and bounds rule are identical to
+ * gfx3d_draw_triangle. The vertex color is ignored; the color comes from
+ * the texture sample.
+ */
+void gfx3d_draw_triangle_textured(gfx3d_target *target, const gfx3d_texture *tex, gfx3d_vertex v0,
+                                  gfx3d_vertex v1, gfx3d_vertex v2, uint32_t *culled);
+
+/*
+ * Clip a textured clip-space triangle against the near plane and rasterize
+ * the result. u, v and inv_w are interpolated along clipped edges and the
+ * surviving vertices are drawn with gfx3d_draw_triangle_textured.
+ *
+ * Returns the number of triangles rasterized after clipping: 0, 1 or 2.
+ */
+uint32_t gfx3d_draw_triangle_textured_clip(gfx3d_target *target, const gfx3d_texture *tex,
+                                           gfx3d_vec4 c0, gfx3d_fixed_t u0, gfx3d_fixed_t v0,
+                                           gfx3d_pixel_t color0, gfx3d_vec4 c1, gfx3d_fixed_t u1,
+                                           gfx3d_fixed_t v1, gfx3d_pixel_t color1, gfx3d_vec4 c2,
+                                           gfx3d_fixed_t u2, gfx3d_fixed_t v2, gfx3d_pixel_t color2,
+                                           gfx3d_fixed_t viewport_x, gfx3d_fixed_t viewport_y,
+                                           gfx3d_fixed_t viewport_w, gfx3d_fixed_t viewport_h,
+                                           uint32_t *culled);
 
 #endif /* MICRO_OS_GFX3D_RASTER_H */
