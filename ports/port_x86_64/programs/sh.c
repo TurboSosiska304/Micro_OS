@@ -337,6 +337,77 @@ static int sh_apply_redir(const char *in_path, const char *out_path)
     return 0;
 }
 
+static int sh_builtin_exec(int argc, char **argv, const char *in_path, const char *out_path)
+{
+    char path[SH_PATH_MAX];
+    int saved_in = -1;
+    int saved_out = -1;
+    int rc;
+
+    if (argc < 2) {
+        return 0;
+    }
+
+    if (in_path != NULL) {
+        saved_in = 9;
+        if (dup2(STDIN_FILENO, saved_in) < 0) {
+            saved_in = -1;
+        }
+    }
+    if (out_path != NULL) {
+        saved_out = 10;
+        if (dup2(STDOUT_FILENO, saved_out) < 0) {
+            saved_out = -1;
+        }
+    }
+
+    if (sh_apply_redir(in_path, out_path) != 0) {
+        if (saved_in >= 0) {
+            (void)dup2(saved_in, STDIN_FILENO);
+            close(saved_in);
+        }
+        if (saved_out >= 0) {
+            (void)dup2(saved_out, STDOUT_FILENO);
+            close(saved_out);
+        }
+        return 1;
+    }
+
+    if (sh_resolve(argv[1], path, sizeof(path)) != 0) {
+        if (saved_in >= 0) {
+            (void)dup2(saved_in, STDIN_FILENO);
+            close(saved_in);
+        }
+        if (saved_out >= 0) {
+            (void)dup2(saved_out, STDOUT_FILENO);
+            close(saved_out);
+        }
+        fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
+        return 127;
+    }
+
+    execve(path, &argv[1], environ);
+
+    if (errno == ENOENT) {
+        fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
+        rc = 127;
+    } else {
+        rc = 126;
+        fprintf(stderr, "sh: exec: %s: %s\n", argv[1], strerror(errno));
+    }
+
+    if (saved_in >= 0) {
+        (void)dup2(saved_in, STDIN_FILENO);
+        close(saved_in);
+    }
+    if (saved_out >= 0) {
+        (void)dup2(saved_out, STDOUT_FILENO);
+        close(saved_out);
+    }
+
+    return rc;
+}
+
 static int sh_run_external(char **argv, const char *in_path, const char *out_path)
 {
     char path[SH_PATH_MAX];
@@ -364,6 +435,9 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
     }
 
     if (waitpid(pid, &status, 0) < 0) {
+        if (errno == ECHILD) {
+            return 0;
+        }
         fprintf(stderr, "sh: waitpid: %s\n", strerror(errno));
         return 1;
     }
@@ -430,6 +504,10 @@ int main(int argc, char **argv, char **envp)
         }
         if (strcmp(av[0], "help") == 0) {
             sh_builtin_help();
+            continue;
+        }
+        if (strcmp(av[0], "exec") == 0) {
+            (void)sh_builtin_exec(ac, av, in_path, out_path);
             continue;
         }
 
