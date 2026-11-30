@@ -30,8 +30,36 @@
 static inline gfx3d_wide_t edge_fn(gfx3d_fixed_t ax, gfx3d_fixed_t ay, gfx3d_fixed_t bx,
                                    gfx3d_fixed_t by, gfx3d_fixed_t px, gfx3d_fixed_t py)
 {
-    return (gfx3d_wide_t)(bx - ax) * (gfx3d_wide_t)(py - ay) -
-           (gfx3d_wide_t)(by - ay) * (gfx3d_wide_t)(px - ax);
+    /*
+     * The differences are taken in 64 bits: a Q16.16 coordinate may be as
+     * large as the clipped plane allows, and the difference of two of them
+     * does not fit in 32 bits - the overflow is what the sanitizer of the
+     * suite found here first.
+     */
+    return ((gfx3d_wide_t)bx - ax) * ((gfx3d_wide_t)py - ay) -
+           ((gfx3d_wide_t)by - ay) * ((gfx3d_wide_t)px - ax);
+}
+
+/*
+ * The barycentric sum: (w0*v0 + w1*v1 + w2*v2) / area, where the weights are
+ * Q32.32 and the values are Q16.16. A single product may be as large as
+ * 2^62 * 2^16, which does not fit in 64 bits; the sum and the division are
+ * done in 128 bits. The sanitizer of the suite found the overflow in the
+ * colour interpolation first, and a wrapped product is a wrong pixel, not a
+ * slower one.
+ */
+static inline gfx3d_wide_t bary(gfx3d_wide_t w0, gfx3d_wide_t w1, gfx3d_wide_t w2, gfx3d_fixed_t v0,
+                                gfx3d_fixed_t v1, gfx3d_fixed_t v2, gfx3d_wide_t area)
+{
+#if defined(__SIZEOF_INT128__)
+    __int128 sum = (__int128)w0 * v0 + (__int128)w1 * v1 + (__int128)w2 * v2;
+
+    return (gfx3d_wide_t)(sum / (__int128)area);
+#else
+    /* A machine without 128-bit arithmetic is the board, and the board has no
+     * 3D (plan-gpu): the build stops here rather than lie about a pixel. */
+#error "the rasterizer needs 128-bit arithmetic for the barycentric weights"
+#endif
 }
 
 void gfx3d_target_clear(gfx3d_target *target, gfx3d_pixel_t pixel)
@@ -207,7 +235,6 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
             gfx3d_wide_t w0;
             gfx3d_wide_t w1;
             gfx3d_wide_t w2;
-            gfx3d_wide_t z_num;
             int32_t z;
 
             /*
@@ -235,23 +262,16 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
              * a sum of signed products, truncation is the same as floor for
              * the non-negative numerator produced by inside points.
              */
-            z_num = w0 * (gfx3d_wide_t)v0.z + w1 * (gfx3d_wide_t)v1.z + w2 * (gfx3d_wide_t)v2.z;
-            z = (int32_t)(z_num / area);
+            z = (int32_t)bary(w0, w1, w2, v0.z, v1.z, v2.z, area);
 
             if (z >= row_z[x]) {
                 continue;
             }
 
             {
-                uint32_t r = (uint32_t)((w0 * (gfx3d_wide_t)r0 + w1 * (gfx3d_wide_t)r1 +
-                                         w2 * (gfx3d_wide_t)r2) /
-                                        area);
-                uint32_t g = (uint32_t)((w0 * (gfx3d_wide_t)g0 + w1 * (gfx3d_wide_t)g1 +
-                                         w2 * (gfx3d_wide_t)g2) /
-                                        area);
-                uint32_t b = (uint32_t)((w0 * (gfx3d_wide_t)b0 + w1 * (gfx3d_wide_t)b1 +
-                                         w2 * (gfx3d_wide_t)b2) /
-                                        area);
+                uint32_t r = (uint32_t)bary(w0, w1, w2, r0, r1, r2, area);
+                uint32_t g = (uint32_t)bary(w0, w1, w2, g0, g1, g2, area);
+                uint32_t b = (uint32_t)bary(w0, w1, w2, b0, b1, b2, area);
 
                 row_px[x] = (gfx3d_pixel_t)((r << 11) | (g << 5) | b);
             }
