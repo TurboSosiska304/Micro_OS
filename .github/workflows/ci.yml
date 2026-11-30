@@ -39,7 +39,12 @@ jobs:
   host:
     name: tests and integrity
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The gate grew: 440 checks of the x86-64 smoke, the disk gates (nvme,
+    # ahci, usb, ports), power, the shell and the getty. The job of the cloud
+    # of 30 November ran 35m14s and was cancelled by the limit at the last
+    # steps, which reads as a red gate and is not one. The limit is of the
+    # runner, not of the tree.
+    timeout-minutes: 60
     steps:
       - name: the repository
         uses: actions/checkout@v4
