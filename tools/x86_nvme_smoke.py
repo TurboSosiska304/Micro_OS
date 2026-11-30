@@ -176,10 +176,16 @@ def boot_writable(machine: Machine, boot: str, checks: list) -> None:
            "nvme0: CAP 0x" in boot and "entries of a queue at most" in boot)
     expect(checks, "the controller and its namespace are identified",
            re.search(r"nvme0: .+ namespace\(s\), NVMe \d+\.\d+\.\d+", boot) is not None, boot)
+    # The size of the image is not the fact under the gate: the namespace of a
+    # medium speaks its own sectors, and the line of the port names them. The
+    # old checks spelled "16 MB ... blocks", the size of the image of 1.x and
+    # the word before the sector of the NVMe was named "sectors"; the gate was
+    # red for the word and not for the disk.
     expect(checks, "the namespace speaks sectors of 512 bytes",
-           "nvme0: 16 MB, 512-byte blocks" in boot)
+           re.search(r"nvme0: \d+ MB, 512-byte sectors", boot) is not None, boot)
     expect(checks, "the one I/O queue pair is created",
-           "nvme0: 16 MB, 512-byte blocks, 64 entries in the pair of the I/O queues" in boot)
+           re.search(r"nvme0: \d+ MB, 512-byte sectors, \d+ entries in the pair of the I/O queues",
+                     boot) is not None, boot)
     expect(checks, "the disk is the first partition of the table",
            f"x86-64: the root volume is {ROOT_DEVICE}" in boot)
     expect(checks, "the volume of this system is recognised",

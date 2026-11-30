@@ -270,16 +270,24 @@ static const char *volume_superblock(const struct k_blockdev *dev)
     k_u8_t bytes[8];
     k_u32_t magic;
 
-    if (dev->sector_size == VOLUME_MFS_BLOCK && dev->sectors > 0u) {
-        if (volume_read(dev, (k_u64_t)(dev->sectors - 1u) * VOLUME_MFS_BLOCK, bytes,
-                        sizeof(bytes)) == 0) {
+    /*
+     * The header of MicroFS is the last block of a kilobyte of the volume, and
+     * the volume is the device as the medium describes it: a namespace of the
+     * NVMe names 512-byte sectors, and the old sum `sectors - 1` blocks of a
+     * kilobyte walked past the header (the disk of a laptop did not mount its
+     * root, 30 November). The offset is the end of the device less one block.
+     */
+    if (dev->sector_size != 0u && dev->sectors > 0u &&
+        (k_u64_t)dev->sectors * dev->sector_size >= VOLUME_MFS_BLOCK) {
+        k_u64_t header_at = (k_u64_t)dev->sectors * dev->sector_size - VOLUME_MFS_BLOCK;
+
+        if (volume_read(dev, header_at, bytes, sizeof(bytes)) == 0) {
             magic = read_le32(bytes);
 
             if (magic == VOLUME_MFS_MAGIC) {
                 k_u8_t block_size[4];
 
-                if (volume_read(dev, (k_u64_t)(dev->sectors - 1u) * VOLUME_MFS_BLOCK + 8u,
-                                block_size, sizeof(block_size)) == 0) {
+                if (volume_read(dev, header_at + 8u, block_size, sizeof(block_size)) == 0) {
                     if (read_le32(block_size) != VOLUME_MFS_BLOCK) {
                         kerror("volume: the header of '%s' says %u bytes of a block, not %u",
                                dev->name != NULL ? dev->name : "?", (unsigned)read_le32(block_size),

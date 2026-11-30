@@ -2849,10 +2849,46 @@ static int mfs_format_locked(const struct k_blockdev *dev, k_u32_t max_records, 
     return dev_sync();
 }
 
+/*
+ * The volume is a run of blocks of a kilobyte, and a medium may describe its
+ * sectors smaller than that: the namespace of an NVMe of a laptop names 512
+ * bytes, and a mount that refused it left the disk of the laptop without a
+ * root (30 November). The view of the block layer presents the blocks of the
+ * volume over the sectors of the medium, and the filesystem above it sees one
+ * grain as it always did.
+ */
+static struct k_blockdev_view g_block_view;
+static bool g_block_view_open;
+
+static const struct k_blockdev *block_device(const struct k_blockdev *dev)
+{
+    if (dev == NULL || dev->sector_size == MFS_BLOCK_SIZE) {
+        return dev;
+    }
+
+    if (dev->sector_size == 0u || MFS_BLOCK_SIZE % dev->sector_size != 0u) {
+        return dev; /* the mount refuses it below, with its own sentence */
+    }
+
+    if (g_block_view_open) {
+        k_blockdev_view_close(&g_block_view);
+        g_block_view_open = false;
+    }
+
+    if (k_blockdev_view_open(&g_block_view, dev, MFS_BLOCK_SIZE) != 0) {
+        return dev;
+    }
+
+    g_block_view_open = true;
+    return k_blockdev_view_device(&g_block_view);
+}
+
 static int mfs_mount_locked(const struct k_blockdev *dev)
 {
     struct mfs_superblock sb;
     int rc;
+
+    dev = block_device(dev);
 
     if (dev == NULL || dev->ops == NULL || dev->ops->read == NULL) {
         return MFS_EINVAL;
@@ -3131,6 +3167,16 @@ static int mfs_sync_locked(void);
 
 static void mfs_unmount_locked(void)
 {
+    /*
+     * The view of the grain of the volume belongs to the mount: a volume
+     * forgotten is a view given back, or the next mount of a medium of another
+     * grain would find the view of the volume before it.
+     */
+    if (g_block_view_open) {
+        k_blockdev_view_close(&g_block_view);
+        g_block_view_open = false;
+    }
+
     /*
      * The changes that are only in the memory have to reach the flash
      * before the volume is forgotten: an unmounted volume that comes back

@@ -139,16 +139,23 @@ static bool probe_mfs(const struct k_blockdev *dev)
 
     /*
      * The volume is a run of blocks of one kilobyte (the contract of the
-     * filesystem), and its header is the last block: a device of another
-     * unit could not hold the volume even if these four bytes matched.
+     * filesystem), and its header is the last block of the medium: the
+     * sectors of the device may be smaller (the namespace of an NVMe names
+     * 512 bytes), so the offset is the end of the device less one block and
+     * not `sectors - 1` blocks - that sum walked past the header and the
+     * disk of a laptop found no root of its own (30 November).
      */
-    if (dev->sector_size != ROOT_MFS_BLOCK_SIZE || dev->sectors == 0) {
+    if (dev == NULL || dev->sector_size == 0u || dev->sectors == 0u) {
         return false;
     }
 
-    if (read_bytes(dev, (k_u64_t)(dev->sectors - 1u) * ROOT_MFS_BLOCK_SIZE, header,
-                   sizeof(header)) != 0) {
-        return false;
+    {
+        k_u64_t bytes = (k_u64_t)dev->sectors * dev->sector_size;
+
+        if (bytes < ROOT_MFS_BLOCK_SIZE ||
+            read_bytes(dev, bytes - ROOT_MFS_BLOCK_SIZE, header, sizeof(header)) != 0) {
+            return false;
+        }
     }
 
     return read_le32(header) == ROOT_MFS_MAGIC;
