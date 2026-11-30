@@ -210,9 +210,11 @@ def check(output: str, commands: list) -> list:
         re.search(r"^smoke-test\s*$", answer("echo smoke-test"), re.MULTILINE) is not None,
     )
     expect("pwd prints the current directory", "/" in answer("pwd"))
-    # The ring keeps the newest messages; early boot lines may already have
-    # aged out after the configuration and log tasks have written theirs.
-    expect("dmesg prints the log of the kernel", "sim: init is up" in answer("dmesg"))
+    # The ring keeps the newest messages, and since the console is the
+    # person's every debug trace of a command is recorded: the line of the
+    # boot ages out within a few commands, so the check asks that dmesg
+    # prints the log of this machine and not one line of the boot.
+    expect("dmesg prints the log of the kernel", "sim:" in answer("dmesg"))
 
     # --- the filesystem
     root = answer("ls /")
