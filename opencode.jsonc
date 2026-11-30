@@ -7,6 +7,20 @@
       // Serena: semantic code navigation for large C/C++ code bases through
       // clangd (symbols, references, call hierarchy) instead of reading whole
       // files. Project settings live in .serena/project.yml.
+      // Telegram: the reports and the alarm of the autopilot go through the
+      // bot, not through a curl of the shell. The server is the one of the
+      // global config; the project names it again because a project `mcp`
+      // replaces the global one instead of adding to it. The token and the
+      // chat live in ~/.config/opencode/tg_mcp.env.
+      "telegram": {
+        "type": "local",
+        "command": ["python3", "/home/nik/Projects/opencode/tg_mcp/server.py"],
+        "timeout": {
+          "startup": 60000,
+          "catalog": 30000,
+          "execution": 120000
+        }
+      },
       "serena": {
         "type": "local",
         "command": [
