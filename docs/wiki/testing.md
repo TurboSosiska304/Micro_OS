@@ -315,7 +315,7 @@ machine once and types a cycle of commands until the clock says stop:
   and removed; once per boot the volume starts with **no free block**, one
   write is refused with `ENOSPC`, the filler leaves, `fsck -y` repairs and
   the volume is used again;
-* signals: `exec /bin/signals` and Ctrl+C typed into the console while the
+* signals: `signals` and Ctrl+C typed into the console while the
   program runs;
 * the network: `ping 10.0.2.2`, the HTTP client against a page of the
   process, the `httpd` page reached through `hostfwd`, and DNS when this
@@ -425,7 +425,7 @@ session of the releases before 1.2.
 
 The script does what `tools/device-test.sh` does (finds ESP-IDF, builds,
 flashes) and then `tools/board_soak_session.py` resets the board once and
-spends one boot with it: `exec /bin/hello` with arguments, `cat` of a file
+spends one boot with it: `hello` with arguments, `cat` of a file
 written by the shell, files appended and removed, `mkdir`/`rm -r`, the
 foreign image's `exec format error`, `fsck`, `telnet on/off`, `wifi status`,
 `display rotate`, `mfetch`, `modules`, `sleep`, `abi`, `ps` and `ulimit`.

@@ -200,7 +200,7 @@ redirect still has no descriptor 0 of the console.
 
 The shell looks a bare name in `PATH` **before** its own table for the ten
 commands: `ls /etc` at the prompt is `/bin/ls`, the same file
-`exec /bin/ls /etc` runs. The command of the shell is the fallback of a
+`ls /etc` is. The command of the shell is the fallback of a
 machine without programs (the simulator) or a file that is not there (the
 board). What the shell keeps for itself is the state and the special
 commands: `cd`, `path`, `df`, `mount`, `fsck`, `stat`, `write`, `mkdir`,
@@ -316,7 +316,7 @@ be refused. `tools/device-test.sh` runs `hello` at the boot (twice, through
 `/log/.foreign` answers `ENOEXEC` before a byte of it runs:
 
 ```text
-microos> exec /bin/hello one two
+microos> hello one two
 PROGRAM: hello from /bin
 PROGRAM: arch xtensa, no protection
 PROGRAM: /bin/hello is 2152 bytes, mode 493
@@ -340,7 +340,7 @@ the boot console of the board.
 ## `exec` at the console
 
 ```text
-microos> exec hello
+microos> hello
 PROGRAM: hello from /bin
 PROGRAM: cpl 3
 PROGRAM: argc 1, argv[0] hello
@@ -348,31 +348,31 @@ PROGRAM: envp 4, PATH=/bin
 PROGRAM: pid 4, up 2869 ms
 PROGRAM: slept 10 ms, up 2880 ms
 the program has finished
-microos> exec /bin/cat /etc/setting
+microos> cat /etc/setting
 hello
 hostname=x86_64
 console=vga
 the program has finished
-microos> exec /bin/echo one two
+microos> echo one two
 one two
 the program has finished
-microos> exec /bin/wc -l /etc/setting
+microos> wc -l /etc/setting
 3 /etc/setting
 the program has finished
-microos> exec /bin/pwd
+microos> pwd
 /
 the program has finished
-microos> exec /bin/zcat /etc/greeting.gz
+microos> zcat /etc/greeting.gz
 Micro OS: the first port of a program
 zlib 1.3.1, MicroFS and ring 3
 the bytes of this file were inflated by the library of the guest
 the program has finished
-microos> exec /bin/spawn
+microos> spawn
 spawn: starting /bin/hello with its own environment
 PROGRAM: argc 2, argv[0] hello
 PROGRAM: envp 2, PATH=/custom
 the program has finished
-microos> exec crash
+microos> crash
 PROGRAM: crash writes to address zero
 the program faulted: vector 14 at 0x0000000000000000
 the program has finished
@@ -452,7 +452,7 @@ shell has no `export` yet.
 `execve(path, argv, envp)` is number 25, and the environment is its third
 argument, as in POSIX. Both vectors are copied at the edge of the call: at most
 eight words and 512 bytes each, and a bad one is `EFAULT` or `E2BIG` before the
-file is read. `exec /bin/cat /etc/setting` passes no environment, and the
+file is read. `cat /etc/setting` passes no environment, and the
 kernel fills in the one of the system.
 
 ## The library of a program
@@ -518,10 +518,10 @@ records the release, the digest and the two optimization passes the image
 leaves out.
 
 ```text
-microos> exec /bin/pcre2grep -i h.LLO /etc/setting
+microos> pcre2grep -i h.LLO /etc/setting
 hello
 the program has finished
-microos> exec /bin/pcre2grep -o -g 1 ^hostname=(x86_64)$ /etc/setting
+microos> pcre2grep -o -g 1 ^hostname=(x86_64)$ /etc/setting
 x86_64
 the program has finished
 ```
@@ -574,7 +574,7 @@ the raw mode. All four answer on this machine since 1.9 (ADR 0051), so the
 editor of somebody else runs here with no patch of its source:
 
 ```text
-microos> exec /bin/ports/kilo /tmp/k.txt
+microos> ports/kilo /tmp/k.txt
 ```
 
 `kilo` (antirez, BSD-2-Clause) is not a program of the release image: it is a
@@ -584,7 +584,7 @@ built by the SDK with `tools/ports_build.sh`, and run by `make tty-smoke` and
 typed, Ctrl+S saves it, Ctrl+Q leaves, and `cat /tmp/k.txt` prints it back.
 
 There is no `vi` on this machine. The console editor is `kilo` in
-`/bin/ports`, and the editor of a window is `/bin/edit`; `exec /bin/vi`
+`/bin/ports`, and the editor of a window is `/bin/edit`; `vi`
 answers `no such file or directory`. The name is documented here instead of
 being added as an alias: an alias would promise a second editor the image
 does not carry.

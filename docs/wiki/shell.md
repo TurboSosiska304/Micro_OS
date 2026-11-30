@@ -105,7 +105,7 @@ an error made while opening the output reach that error file.
 The ten commands of sbase (`ls`, `cat`, `grep`, `head`, `tail`, `wc`, `sort`,
 `find`, `sed`, `xargs`) are programs of the x86-64 disk, and the shell looks
 their bare name in `PATH` **before** its own table: `ls /etc` at the prompt is
-`/bin/ls`, the same file `exec /bin/ls /etc` runs. The port is asked first
+`/bin/ls`, the same file `ls /etc` runs. The port is asked first
 (`k_port_exec_supported()`): the simulator cannot enter an image and keeps
 the command of the shell, and the board has no `ls` of sbase in its `/bin`
 and falls back the same way. A file that exists but cannot run is an error
@@ -170,7 +170,7 @@ named); the whole of it is printed now, and `make x86-smoke` reads `/bin` with
 the shell and asks `help` for every name of it, so the two cannot drift apart.
 A program is not a command of the shell and was missing from this list before
 1.2.1. There is no `vi`: the editor is `kilo` in `/bin/ports` (or `/bin/edit`
-in a window), and `exec /bin/vi` answers `no such file or directory`.
+in a window), and `vi` answers `no such file or directory`.
 
 `help NAME` answers with the command of the shell, the program, or both. A
 name that is only a program says where it is:
@@ -344,8 +344,8 @@ file without the bit is passed over, as in Linux. A search that found nothing
 says where it looked:
 
 ```text
-microos> exec hello
-exec: hello: not found in /bin:/bin/ports:/usr/bin
+microos> hello
+hello: not found in /bin:/bin/ports:/usr/bin
 ```
 
 On the board and in the simulator there is no program to run: a fresh volume

@@ -169,7 +169,7 @@ microos> pkg -Syu
 :: installed /usr/bin/hello (1.1.0)
 microos> pkg -Q
 hello 1.1.0
-microos> exec hello
+microos> hello
 PROGRAM: hello from /bin
 ```
 
