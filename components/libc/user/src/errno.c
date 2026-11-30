@@ -19,8 +19,8 @@ int *__ulibc_errno(void)
 
 /*
  * The sentences of the codes the system has. A code this list does not know
- * is the sentence "unknown error": the table covers the ABI and does not
- * have to grow with a number the kernel does not use.
+ * is still named: the number is the fact the caller got, so the sentence
+ * carries it instead of hiding it behind a word that could mean anything.
  *
  * `ESRCH` and `EEXIST` are one number in the ABI of this system (3, the way
  * kernel/errno.h names it), so there is one sentence for the two: a name that
@@ -28,6 +28,41 @@ int *__ulibc_errno(void)
  * signal sent to no task is the rare one, and it says its own sentence in the
  * shell.
  */
+static char g_unknown_error_s[32];
+
+static char *strerror_unknown(int code)
+{
+    char digits[12];
+    char *out = g_unknown_error_s;
+    const char *prefix = "unknown error ";
+    unsigned int value;
+    int at = 0;
+    int i;
+
+    while (*prefix != '\0') {
+        *out++ = *prefix++;
+    }
+
+    if (code < 0) {
+        *out++ = '-';
+        value = (unsigned int)(-(long)code);
+    } else {
+        value = (unsigned int)code;
+    }
+
+    do {
+        digits[at++] = (char)('0' + (int)(value % 10u));
+        value /= 10u;
+    } while (value != 0u && at < (int)sizeof(digits));
+
+    for (i = at - 1; i >= 0; i--) {
+        *out++ = digits[i];
+    }
+
+    *out = '\0';
+    return g_unknown_error_s;
+}
+
 char *strerror(int code)
 {
     switch (code) {
@@ -81,6 +116,8 @@ char *strerror(int code)
         return "no space left";
     case ESPIPE:
         return "illegal seek";
+    case EROFS:
+        return "read-only file system";
     case EPIPE:
         return "broken pipe";
     case ENAMETOOLONG:
@@ -91,7 +128,9 @@ char *strerror(int code)
         return "directory not empty";
     case ENOTSUP:
         return "not supported";
+    case ETIMEDOUT:
+        return "timed out";
     default:
-        return "unknown error";
+        return strerror_unknown(code);
     }
 }
