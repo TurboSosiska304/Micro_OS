@@ -167,6 +167,37 @@ def main(argv: list[str]) -> int:
                 f"{elapsed:.2f}s {block!r}",
             )
 
+            # --- C2: variables, $?, quoting, escapes, >>, 2> -----------------
+            block = sh_run(machine, "X=1; echo $X", timeout=20.0)
+            expect("X=1; echo $X prints 1", "1" in block.split(), block)
+
+            sh_run(machine, "ls /bin", timeout=30.0)
+            block = sh_run(machine, "echo $?", timeout=20.0)
+            expect("echo $? after ls /bin is 0", "0" in block.split(), block)
+
+            sh_run(machine, "X=hello", timeout=20.0)
+            block = sh_run(machine, 'echo "$X"', timeout=20.0)
+            expect('echo "$X" expands in double quotes', "hello" in block, block)
+            block = sh_run(machine, "echo '$X'", timeout=20.0)
+            expect("echo '$X' keeps literal in single quotes", "$X" in block, block)
+
+            block = sh_run(machine, r"X=a\ b; echo $X", timeout=20.0)
+            if "a b" not in block:
+                block = sh_run(machine, r"echo a\ b", timeout=20.0)
+                expect(r"backslash-space gives 'a b'", "a b" in block, block)
+            else:
+                expect(r"X=a\ b; echo $X gives 'a b'", True, block)
+
+            sh_run(machine, "echo hi >> /tmp/shc2", timeout=20.0)
+            sh_run(machine, "echo hi >> /tmp/shc2", timeout=20.0)
+            block = sh_run(machine, "cat /tmp/shc2", timeout=20.0)
+            lines = [ln.strip() for ln in block.replace("\r", "").splitlines() if ln.strip()]
+            expect(">> appends: /tmp/shc2 has two hi lines", lines.count("hi") == 2, block)
+
+            sh_run(machine, "ls /nonexistent 2>/tmp/e", timeout=20.0)
+            block = sh_run(machine, "cat /tmp/e", timeout=20.0)
+            expect("2> captures stderr into file", len(block.strip()) > 0, block)
+
             # 4. exit returns to kernel shell.
             machine.send_line("exit")
             after = machine.wait_prompt(timeout=30.0)

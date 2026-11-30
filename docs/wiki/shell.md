@@ -654,17 +654,23 @@ from stdin, and returns to the kernel shell on `exit` or EOF. It reports
 What it does:
 
 * builtins: `cd [dir]`, `exit [n]`, `export NAME=VALUE`, `help`;
+* variables: a leading `NAME=value` word assigns to the shell environment and
+  is exported to children; `$NAME`, `${NAME}`, `$?` (last status) and `$$`
+  (shell pid) expand outside single quotes;
+* quotes and escaping: `"..."` keeps spaces and expands `$...`; `'...'` is
+  literal; `\x` outside quotes takes `x` literally;
 * external commands: `PATH` lookup (`/bin:/bin/ports:/usr/bin` default),
   `fork()` + `execve()`, `waitpid()`;
-* redirections: `< file`, `> file` (including inside pipelines and sequences);
+* redirections: `< file`, `> file`, `>> file`, `2> file`, `2>> file`
+  (including inside pipelines and sequences);
 * pipelines: `cmd1 | cmd2 | cmd3`, `pipe()` + `fork()` per stage, status of
   the last stage;
 * sequences: `;`, `&&`, `||` with left-to-right status;
 * background: `cmd &`, prints `[job] <pid>`, no wait;
-* `#` comments and empty lines;
-* single/double quotes (no backslash escaping).
+* `#` comments and empty lines.
 
-What it does not do (yet): `$VAR` expansion, globbing, `if`/`for`, scripts,
-here-docs, backslash escaping, job control (`fg`/`bg`/`jobs`), `$!`.
+What it does not do (yet): globbing, `if`/`for`/`while`, scripts, here-docs,
+job control (`fg`/`bg`/`jobs`), `$!`, command substitution, general fd
+juggling beyond `2>`/`2>>`.
 
 [Back to the wiki index](README.md)
