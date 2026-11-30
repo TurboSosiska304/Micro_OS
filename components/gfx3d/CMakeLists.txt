@@ -7,6 +7,7 @@
 set(MICRO_OS_GFX3D_SRCS
     src/vec.c
     src/mat.c
+    src/raster.c
 )
 
 if(ESP_PLATFORM)

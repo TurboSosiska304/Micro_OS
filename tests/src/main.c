@@ -153,6 +153,7 @@ static void run_tests(void *arg)
     test_file();
     test_sqlite();
     test_gfx3d();
+    test_gfx3d_raster();
 
     g_result = ktest_summary();
     atomic_store_explicit(&g_done, true, memory_order_release);

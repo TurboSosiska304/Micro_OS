@@ -114,5 +114,6 @@ void test_bc(void);
 void test_file(void);
 void test_sqlite(void);
 void test_gfx3d(void);
+void test_gfx3d_raster(void);
 
 #endif /* MICRO_OS_TESTS_H */
