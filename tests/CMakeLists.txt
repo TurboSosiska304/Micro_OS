@@ -105,6 +105,7 @@ if(NOT ESP_PLATFORM)
         cases/test_file.c
         cases/test_sqlite.c
         cases/test_gfx3d.c
+        cases/test_gfx3d_raster.c
     )
 
     # The tests of a component that a build leaves out are left out with it:
@@ -695,6 +696,7 @@ target_compile_definitions(microos_tests PRIVATE
     KTEST_ABI_GOLDEN="${CMAKE_SOURCE_DIR}/tests/corpus/abi.txt"
     KTEST_MOX_FIXTURE="${CMAKE_SOURCE_DIR}/tests/corpus/mox1/frozen-x86_64.hex"
     KTEST_GFX3D_CORPUS="${CMAKE_SOURCE_DIR}/tests/corpus/gfx3d/math.txt"
+    KTEST_GFX3D_RASTER_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/gfx3d"
 )
 
     # --- the library of a program, the pure part --------------------------
