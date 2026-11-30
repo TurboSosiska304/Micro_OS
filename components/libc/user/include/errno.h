@@ -38,6 +38,7 @@
 #define ENOTTY 25
 #define ENOSPC 28
 #define ESPIPE 29
+#define EROFS 30
 #define EPIPE 32
 #define EDOM 33
 #define ERANGE 34
@@ -45,5 +46,6 @@
 #define ENOSYS 38
 #define ENOTEMPTY 39
 #define ENOTSUP 95
+#define ETIMEDOUT 110
 
 #endif /* MICRO_OS_LIBC_USER_ERRNO_H */

@@ -199,6 +199,19 @@ long __ulibc_syscall6(long number, long a0, long a1, long a2, long a3, long a4, 
         node_fill(NULL, (void *)(uintptr_t)a1, node, &answer);
         return answer;
     }
+    case KSYS_FSTAT: {
+        int fd = (int)a0;
+        int node;
+        long answer;
+
+        if (fd < 3 || fd >= 3 + SHIM_OPEN_MAX || !g_open_s[fd - 3].used) {
+            return KERR_BADF;
+        }
+
+        node = g_open_s[fd - 3].node;
+        node_fill(NULL, (void *)(uintptr_t)a1, node, &answer);
+        return answer;
+    }
     default:
         return 0;
     }

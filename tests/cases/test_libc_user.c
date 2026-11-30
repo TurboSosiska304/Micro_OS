@@ -28,6 +28,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -878,6 +879,44 @@ static void test_termios_layout(void)
     KT_CHECK_INT_EQ(FIONREAD, 0x541B);
 }
 
+/*
+ * The errors of the system have a name and the type of an object has a flag:
+ * a directory answers S_ISDIR through stat and through fstat of an open
+ * descriptor, a code the kernel has is named, and a code nobody knows carries
+ * its number so the sentence is not empty.
+ */
+static void test_errno_and_dir_type(void)
+{
+    struct stat info;
+    char *text;
+    int fd;
+
+    ktest_begin("libc_user: strerror names the codes and stat names a directory");
+
+    text = strerror(ENOTSUP);
+    KT_CHECK(text != NULL);
+    KT_CHECK(strlen(text) > 0);
+    KT_CHECK(strstr(text, "supported") != NULL);
+
+    text = strerror(9999);
+    KT_CHECK(text != NULL);
+    KT_CHECK(strstr(text, "9999") != NULL);
+
+    KT_CHECK_INT_EQ(stat("/tmp", &info), 0);
+    KT_CHECK(S_ISDIR(info.st_mode));
+    KT_CHECK(!S_ISREG(info.st_mode));
+
+    fd = open("/tmp", O_RDONLY | O_DIRECTORY);
+    KT_CHECK(fd >= 0);
+    if (fd >= 0) {
+        memset(&info, 0, sizeof(info));
+        KT_CHECK_INT_EQ(fstat(fd, &info), 0);
+        KT_CHECK(S_ISDIR(info.st_mode));
+        KT_CHECK(!S_ISREG(info.st_mode));
+        close(fd);
+    }
+}
+
 void test_libc_user(void)
 {
     ktest_begin("libc_user");
@@ -891,4 +930,5 @@ void test_libc_user(void)
     test_glob();
     test_words();
     test_termios_layout();
+    test_errno_and_dir_type();
 }
