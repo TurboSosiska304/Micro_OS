@@ -312,6 +312,7 @@ void port_x86_64_ap_trampoline_install(void)
     int n;
 
     if (installed) {
+        kwarn("x86-64: the AP trampoline is installed once, the second install is ignored");
         return;
     }
 
@@ -1414,6 +1415,24 @@ static int smp_wake(void)
     return (finished == created && after_ipi > before_ipi) ? KSHELL_OK : KSHELL_ERROR;
 }
 
+/*
+ * The second bring-up of the machine. The guards of this file are the promise
+ * that a reboot or a wild jump cannot send INIT/SIPI to cores that already run
+ * the scheduler: two calls are no worse than one, and the cores answer after
+ * them with the same count. The line is the proof the gate reads.
+ */
+static int smp_again(void)
+{
+    smp_print_lock();
+    kshell_printf("smp: a second bring-up is asked for; the guards have to keep the cores\n");
+    smp_print_unlock();
+
+    port_x86_64_ap_trampoline_install();
+    port_x86_64_smp_init();
+
+    return smp_status();
+}
+
 static int cmd_smp(int argc, char **argv)
 {
     if (argc < 2) {
@@ -1436,8 +1455,12 @@ static int cmd_smp(int argc, char **argv)
         return smp_wake();
     }
 
+    if (strcmp(argv[1], "again") == 0) {
+        return smp_again();
+    }
+
     smp_print_lock();
-    kshell_printf("smp: usage: smp [workers <n>|ping|irq [keyboard <cpu>]|wake]\n");
+    kshell_printf("smp: usage: smp [workers <n>|ping|irq [keyboard <cpu>]|wake|again]\n");
     smp_print_unlock();
 
     return KSHELL_USAGE;
@@ -1451,7 +1474,7 @@ int port_x86_64_smp_register(void)
      * core, so that two cores never create it at once. */
     g_print_lock = k_port_mutex_create();
 
-    rc = kshell_register("smp", "the cores of the machine: smp [workers <n>|ping|irq|wake]",
+    rc = kshell_register("smp", "the cores of the machine: smp [workers <n>|ping|irq|wake|again]",
                          cmd_smp);
 
     return rc;
