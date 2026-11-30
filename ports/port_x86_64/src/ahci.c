@@ -697,7 +697,7 @@ static int ahci_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count
             kdebug("ahci0: another write refused at %u", (unsigned)sector);
         }
 
-        return -1;
+        return KERR_ROFS;
     }
 
     if (!g_install && !k_volume_write_above_table(&g_disk_id, sector, count)) {
@@ -707,7 +707,7 @@ static int ahci_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count
                   (unsigned)sector);
         }
 
-        return -1;
+        return KERR_ROFS;
     }
 
     if (k_mutex_lock(&g_ahci_lock) != 0) {

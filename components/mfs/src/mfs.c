@@ -331,11 +331,18 @@ int mfs_priv_block_read(k_u32_t block, void *buf)
 
 static int dev_write(k_u32_t block, const void *buf)
 {
+    int rc;
+
     if (g.dev == NULL || block >= g.sb.total_blocks) {
         return MFS_EIO;
     }
 
-    if (g.dev->ops->write(g.dev->ctx, block, buf, 1) != 0) {
+    rc = g.dev->ops->write(g.dev->ctx, block, buf, 1);
+    if (rc != 0) {
+        if (rc == KERR_ROFS || k_blockdev_gated(g.dev)) {
+            return MFS_EROFS;
+        }
+
         return MFS_EIO;
     }
 
@@ -5592,6 +5599,8 @@ const char *mfs_strerror(int error)
         return "operation not supported";
     case MFS_ENOMEM:
         return "out of memory";
+    case MFS_EROFS:
+        return "read-only file system";
     default:
         return "unknown error";
     }

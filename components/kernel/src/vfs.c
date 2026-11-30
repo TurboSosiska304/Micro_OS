@@ -1717,6 +1717,10 @@ int vfs_chmod(const char *path, k_u32_t mode)
         return KERR_NOTSUP;
     }
 
+    if (!m->rw) {
+        return KERR_ROFS;
+    }
+
     /*
      * The mode belongs to the owner of the object and to root. A task of
      * another uid cannot reach the object at all, and one that can reach it
@@ -1762,6 +1766,10 @@ int vfs_chown(const char *path, k_u32_t owner)
         return KERR_NOTSUP;
     }
 
+    if (!m->rw) {
+        return KERR_ROFS;
+    }
+
     rc = m->ops->chown(m->ctx, path, owner);
 
     return rc;
@@ -1792,6 +1800,10 @@ int vfs_chgrp(const char *path, k_u32_t group)
      */
     if (m->ops->chgrp == NULL) {
         return KERR_NOTSUP;
+    }
+
+    if (!m->rw) {
+        return KERR_ROFS;
     }
 
     /*
