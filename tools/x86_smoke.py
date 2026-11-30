@@ -579,7 +579,7 @@ EXPECTED = [
     # it (ADR 0020); the line is the proof that the check ran and passed.
     "Micro OS: image signature ok (sha-256, ed25519)",
     board_line(),
-    "port: x86_64, contract 1.17",
+    "port: x86_64, contract 1.18",
     "[ ok ] sched",
     "subsystem(s) ready",
     "the kernel is up",
@@ -3993,9 +3993,12 @@ def cmd_chmod_reboot_checks(loader: str, kernel: str, image: str, timeout: float
         repr(chmod_0644[:200]),
     )
     hello_denied = answer("hello", 0)
+    # The finder of a program says `Permission denied` when the name is there
+    # and the bit of execution is not (the debt of 30 November: it said "not
+    # found", which sent the person to look at the wrong thing).
     expect(
         "hello after chmod 0644 is not permitted",
-        "not permitted" in hello_denied.lower() or "command not found" in hello_denied.lower(),
+        "permission denied" in hello_denied.lower(),
         repr(hello_denied[:300]),
     )
     chmod_0755 = answer("/bin/chmod 0755 /bin/hello")
