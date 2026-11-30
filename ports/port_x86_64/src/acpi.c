@@ -245,12 +245,18 @@ int port_x86_64_acpi_reset(void)
             kinfo("acpi: reset by the register of the FADT, the port 0x%x", (unsigned)address);
             port_outb((k_u16_t)address, value);
             wrote = true;
-        } else if (address != 0u && space == GAS_SPACE_MEMORY && address < 0x40000000u) {
-            /* The identity map of the low gigabyte covers the byte of the
-             * firmware that the FADT names on a machine of ACPI 2.0. */
-            kinfo("acpi: reset by the register of the FADT, the byte 0x%x", (unsigned)address);
-            *(volatile k_u8_t *)(uintptr_t)address = value;
-            wrote = true;
+        } else if (address != 0u && space == GAS_SPACE_MEMORY) {
+            /*
+             * A memory-mapped reset register is a physical address. Writing it
+             * through the identity map is only safe when the address is not in
+             * RAM the kernel uses: the low gigabyte is identity mapped and
+             * writable, so a bad or strange FADT value would corrupt kernel
+             * memory. The I/O port case above and the 0xCF9 fallback below
+             * cover the machines this port has met; a memory-space register is
+             * logged and skipped instead of written blindly.
+             */
+            kwarn("acpi: the memory reset register at 0x%x is not written through the identity map",
+                  (unsigned)address);
         } else if (address != 0u) {
             kwarn("acpi: the reset register at 0x%x is not one this port writes",
                   (unsigned)address);

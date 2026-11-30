@@ -2479,11 +2479,12 @@ void k_port_power(enum k_power_action action)
     case K_POWER_REBOOT:
         kinfo("x86-64: the machine restarts");
 
-        if (port_x86_64_acpi_reset() == 0) {
-            k_port_halt();
-        }
+        (void)port_x86_64_acpi_reset();
 
+        /* The keyboard controller reset, the fallback of every PC since 1984.
+         * If any of the writes above took, the machine is already gone. */
         port_outb(0x64, 0xFE);
+
         kerror("x86-64: the reset did not take, the processor stops");
         k_port_halt();
         break;
