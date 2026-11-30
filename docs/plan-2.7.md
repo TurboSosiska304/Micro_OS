@@ -27,7 +27,7 @@ change (the ABI rule of `AGENTS.md`).
 | Lane | Work | Gate |
 |---|---|---|
 | **P1 Format and loader** | `execve` loads MOX1 (ADR 0005, 0016 | right argv; bad image refused |
-| **P2 Per-file uid, gid, mode** | Inode carries uid/gid/mode. | no-`x` -> `EACCES` execve. |
+| **P2 Per-file uid, gid, mode** | Inode carries uid/gid/mode. | no-`x` -> `EPERM` execve (the code of this ABI, `docs/syscall-abi.md`: POSIX would say `EACCES`, and the frozen table wins). |
 | **P3 The shell as a program** | Shell is a `/bin` program; | after boot shell is a |
 | **P4 `/bin` loaded on demand** | `/bin` is files on the volume. | gate program not in kernel. |
 
