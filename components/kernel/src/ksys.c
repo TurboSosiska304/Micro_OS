@@ -15,6 +15,7 @@
 #include "kernel/port.h"
 #include "kernel/port/exec.h"
 #include "kernel/port_task.h"
+#include "kernel/power.h"
 #include "kernel/sched.h"
 #include "kernel/task.h"
 #include "kernel/tty.h"
@@ -1838,6 +1839,40 @@ static k_ssize_t sys_reboot(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_ar
     return 0;
 }
 
+static k_ssize_t sys_power(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
+                           ksys_arg_t a4, ksys_arg_t a5)
+{
+    enum k_power_action action;
+    bool force;
+
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    switch ((k_u32_t)a0) {
+    case KSYS_POWER_OFF:
+        action = K_POWER_OFF;
+        break;
+    case KSYS_POWER_HALT:
+        action = K_POWER_HALT;
+        break;
+    case KSYS_POWER_REBOOT:
+        action = K_POWER_REBOOT;
+        break;
+    default:
+        return KERR_INVAL;
+    }
+
+    if (a1 != 0u && a1 != (ksys_arg_t)KSYS_POWER_FORCE) {
+        return KERR_INVAL;
+    }
+
+    force = a1 != 0u;
+
+    return (k_ssize_t)k_power_shutdown(action, force);
+}
+
 /*
  * The program of the child of a fork. The child starts here, marks itself
  * and then runs the program of the parent. The mark is set before the
@@ -3250,6 +3285,7 @@ void ksys_init(void)
     ksys_register(KSYS_SETPGID, "setpgid", sys_setpgid);
     ksys_register(KSYS_FSYNC, "fsync", sys_fsync);
     ksys_register(KSYS_SETSID, "setsid", sys_setsid);
+    ksys_register(KSYS_POWER, "power", sys_power);
 }
 
 /* --- the wrappers --- */
@@ -3395,6 +3431,11 @@ k_u64_t ksys_uptime(void)
 int ksys_reboot(void)
 {
     return (int)ksys_call(KSYS_REBOOT, 0, 0, 0, 0, 0, 0);
+}
+
+int ksys_power(k_u32_t action, k_u32_t flags)
+{
+    return (int)ksys_call(KSYS_POWER, (ksys_arg_t)action, (ksys_arg_t)flags, 0, 0, 0, 0);
 }
 
 int ksys_fork(void)

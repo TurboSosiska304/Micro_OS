@@ -120,7 +120,7 @@ chose.
 | 13 | `yield` | - | 0 |
 | 14 | `sleep` | `ms` | 0 |
 | 15 | `uptime` | - | the time since the boot in milliseconds |
-| 16 | `reboot` | - | never returns |
+| 16 | `reboot` | - | never returns (hard reset, no sync) |
 | 17 | `fork` | - | the number of the child, or an error |
 | 18 | `getppid` | - | the number of the parent, 0 at the root |
 | 19 | `waitpid` | `pid, status` | the number of the child, or an error |
@@ -160,6 +160,7 @@ chose.
 | 53 | `setpgid` | `pid, pgid` | 0, or an error |
 | 54 | `fsync` | `fd` | 0, or an error |
 | 55 | `setsid` | - | the new session id, or an error |
+| 56 | `power` | `action, flags` | 0 never on success; a negative error when the machine stays up |
 
 The numbers 0 to 22 are frozen, 23 to 26 were the next free ones; pipes took
 27 and 28 (ADR 0014), signals the three after them (ADR 0015), the limits of
@@ -179,8 +180,16 @@ controlling terminal; it answers `EPERM` when the caller is already a process
 group leader. The tree has no separate controlling-tty field on the task -
 the console tty carries a session id and a foreground group, and a task with
 its own tty state carries them there - so the detach clears that owner when it
-belonged to the old session. A call that is not in the table is `ENOSYS`,
-never a guess at what it might have meant.
+belonged to the old session. `power` took 56: it asks the kernel to take the
+machine down cleanly. The first argument is the action (`KSYS_POWER_OFF` 0,
+`KSYS_POWER_HALT` 1, `KSYS_POWER_REBOOT` 2) and the second is flags
+(`KSYS_POWER_FORCE` 1 skips the clean sequence). The kernel syncs the volumes,
+flushes the disks, asks tasks to end, stops the machine log, unmounts every
+mount, flushes the disks again and only then asks the port for the last step;
+on success it does not return, on failure it returns a negative error and the
+machine stays up. `reboot` (16) remains the hard reset and does not flush. A
+call that is not in the table is `ENOSYS`, never a guess at what it might have
+meant.
 
 ## The control commands of `ioctl`
 

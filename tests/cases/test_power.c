@@ -15,6 +15,7 @@
 
 #include "kernel/blockdev.h"
 #include "kernel/errno.h"
+#include "kernel/ksys.h"
 #include "kernel/power.h"
 
 #define TEST_SECTORS 8
@@ -86,9 +87,9 @@ static void test_power_sync_all(void)
 
 /*
  * The negative of the whole lane: a disk that does not answer the flush is
- * a machine that stays on. The call of the clean end has to say so before a
- * task is signalled - the pre-flight flush is the one that decides - and
- * the machine has to be running when it returns.
+ * a machine that stays on. The pre-flight sync reports the failure honestly.
+ * On a port that cannot power down, k_power_shutdown refuses before the
+ * clean sequence for the same reason it must never simulate a shutdown.
  */
 static void test_power_flush_failure_keeps_the_machine_on(void)
 {
@@ -104,7 +105,11 @@ static void test_power_flush_failure_keeps_the_machine_on(void)
     KT_CHECK(s_sync_calls >= 1);
 
     rc = k_power_shutdown(K_POWER_OFF, false);
-    KT_CHECK_INT_EQ(rc, KERR_IO);
+    if (k_port_power_supported(K_POWER_OFF)) {
+        KT_CHECK_INT_EQ(rc, KERR_IO);
+    } else {
+        KT_CHECK_INT_EQ(rc, KERR_NOTSUP);
+    }
     KT_CHECK(!k_power_ending());
 
     KT_CHECK_INT_EQ(k_blockdev_unregister(&s_device), 0);
@@ -120,9 +125,33 @@ static void test_power_action_names(void)
     KT_CHECK_STR_EQ(k_power_action_name(K_POWER_REBOOT), "reboot");
 }
 
+/*
+ * The host is a process, not a board: it must refuse power actions honestly
+ * instead of exiting and pretending the machine went down.
+ */
+static void test_power_host_not_supported(void)
+{
+    if (ksys_name(KSYS_POWER) == NULL) {
+        ksys_init();
+    }
+
+    KT_CHECK_INT_EQ(k_power_shutdown(K_POWER_OFF, false), KERR_NOTSUP);
+    KT_CHECK(!k_power_ending());
+    KT_CHECK_INT_EQ(k_power_shutdown(K_POWER_HALT, false), KERR_NOTSUP);
+    KT_CHECK(!k_power_ending());
+    KT_CHECK_INT_EQ(k_power_shutdown(K_POWER_REBOOT, false), KERR_NOTSUP);
+    KT_CHECK(!k_power_ending());
+
+    KT_CHECK_INT_EQ((int)ksys_call(KSYS_POWER, KSYS_POWER_OFF, 0, 0, 0, 0, 0), KERR_NOTSUP);
+    KT_CHECK_INT_EQ((int)ksys_call(KSYS_POWER, KSYS_POWER_HALT, 0, 0, 0, 0, 0), KERR_NOTSUP);
+    KT_CHECK_INT_EQ((int)ksys_call(KSYS_POWER, KSYS_POWER_REBOOT, KSYS_POWER_FORCE, 0, 0, 0, 0),
+                    KERR_NOTSUP);
+}
+
 void test_power(void)
 {
     test_power_action_names();
     test_power_sync_all();
     test_power_flush_failure_keeps_the_machine_on();
+    test_power_host_not_supported();
 }

@@ -78,7 +78,21 @@
 #define KSYS_SETPGID 53       /* setpgid(pid, pgid) */
 #define KSYS_FSYNC 54         /* fsync(fd) */
 #define KSYS_SETSID 55        /* setsid() -> the new session id */
-#define KSYS_COUNT 56         /* the number of the system calls */
+#define KSYS_POWER 56         /* power(action, flags) - clean halt/off/reboot */
+#define KSYS_COUNT 57         /* the number of the system calls */
+
+/*
+ * The action of KSYS_POWER. The numbers are the ABI of the call and are not
+ * the values of enum k_power_action inside the kernel: the handler maps them,
+ * so the port keeps its own order.
+ */
+#define KSYS_POWER_OFF 0u
+#define KSYS_POWER_HALT 1u
+#define KSYS_POWER_REBOOT 2u
+
+/* The flags of KSYS_POWER: skip the clean sequence and take the machine down
+ * now. A caller that has no reason to lose data does not pass this. */
+#define KSYS_POWER_FORCE 1u
 
 /*
  * The resources of a limit. One number names one resource and the calls move
@@ -391,6 +405,13 @@ int ksys_yield(void);
 int ksys_sleep(ksys_arg_t ms);
 k_u64_t ksys_uptime(void);
 int ksys_reboot(void);
+/*
+ * Cleanly take the machine down: sync volumes, flush disks, unmount, then ask
+ * the port to power off, halt or reboot. Returns a negative error on failure;
+ * on success it does not return. The flags may carry KSYS_POWER_FORCE to skip
+ * the clean sequence.
+ */
+int ksys_power(k_u32_t action, k_u32_t flags);
 int ksys_fork(void);
 int ksys_getppid(void);
 k_i32_t ksys_getpgid(k_u32_t pid);

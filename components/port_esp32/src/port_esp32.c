@@ -223,6 +223,11 @@ void k_port_reset(void)
  * kernel on FreeRTOS: the processor stays in the task of the shutdown and
  * the board keeps its power for a person who reads the sentence.
  */
+bool k_port_power_supported(enum k_power_action action)
+{
+    return action == K_POWER_HALT || action == K_POWER_OFF || action == K_POWER_REBOOT;
+}
+
 void k_port_power(enum k_power_action action)
 {
     switch (action) {
@@ -265,7 +270,7 @@ const char *k_port_arch(void)
  * wrong meaning, the way vermagic does for a module of Linux.
  */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 17u
+#define PORT_API_MINOR 18u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_esp32 does not speak the contract of this kernel");

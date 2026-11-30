@@ -2453,6 +2453,11 @@ void k_port_reset(void)
 #define BOCHS_PM1A_CNT_PORT 0xB004u
 #define ACPI_S5_REQUEST 0x2000u
 
+bool k_port_power_supported(enum k_power_action action)
+{
+    return action == K_POWER_HALT || action == K_POWER_OFF || action == K_POWER_REBOOT;
+}
+
 void k_port_power(enum k_power_action action)
 {
     switch (action) {
@@ -2508,7 +2513,7 @@ const char *k_port_arch(void)
 }
 
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 17u
+#define PORT_API_MINOR 18u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_x86_64 does not speak the contract of this kernel");

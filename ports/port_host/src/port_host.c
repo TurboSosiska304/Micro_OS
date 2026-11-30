@@ -274,19 +274,28 @@ void k_port_reset(void)
     exit(HOST_POWER_REBOOT_EXIT_CODE);
 }
 
+bool k_port_power_supported(enum k_power_action action)
+{
+    K_UNUSED(action);
+
+    /*
+     * The host is a process: taking it down or rebooting it is not the
+     * same as powering a machine, and pretending it is would hide bugs in
+     * tests that expect a real power transition. The syscall reports the
+     * refusal honestly.
+     */
+    return false;
+}
+
 void k_port_power(enum k_power_action action)
 {
-    switch (action) {
-    case K_POWER_HALT:
-        k_port_halt();
-        break;
-    case K_POWER_OFF:
-        exit(HOST_POWER_OFF_EXIT_CODE);
-        break;
-    case K_POWER_REBOOT:
-        k_port_reset();
-        break;
-    }
+    K_UNUSED(action);
+
+    /*
+     * Not supported: k_power_shutdown() checks k_port_power_supported()
+     * before it reaches the clean sequence, so this should never be
+     * called. Returning without exiting is the honest no-op.
+     */
 }
 
 const char *k_port_name(void)
@@ -380,7 +389,7 @@ k_u32_t k_port_cpu_id(void)
  * for a module of Linux.
  */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 17u
+#define PORT_API_MINOR 18u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_host does not speak the contract of this kernel");

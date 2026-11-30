@@ -246,6 +246,12 @@ void k_port_halt(void) {}
 
 void k_port_reset(void) {}
 
+bool k_port_power_supported(enum k_power_action action)
+{
+    K_UNUSED(action);
+    return false;
+}
+
 void k_port_power(enum k_power_action action)
 {
     K_UNUSED(action);
@@ -265,7 +271,7 @@ const char *k_port_arch(void)
 
 /* The contract this port was written for. */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 17u
+#define PORT_API_MINOR 18u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_null does not speak the contract of this kernel");

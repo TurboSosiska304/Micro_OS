@@ -114,6 +114,9 @@ pid_t waitpid(pid_t pid, int *status, int options);
 int execvp(const char *file, char *const argv[]);
 void _exit(int code) __attribute__((__noreturn__));
 int reboot(void);
+int reboot_hard(void);
+int poweroff(void);
+int halt(void);
 unsigned sleep(unsigned seconds);
 int usleep(unsigned microseconds);
 
