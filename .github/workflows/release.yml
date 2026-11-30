@@ -194,6 +194,11 @@ jobs:
             *-*) flags="--prerelease" ;;
             *) flags="" ;;
           esac
+          # A candidate tag may be moved while the candidates are not yet
+          # proven (the owner's rule): the release of the tag is replaced, the
+          # tag itself stays. A final tag is cut once, so the delete is a
+          # no-op for it.
+          gh release delete "$GITHUB_REF_NAME" --yes --cleanup-tag=false 2>/dev/null || true
           gh release create "$GITHUB_REF_NAME" dist/* \
             --title "Micro OS $GITHUB_REF_NAME" \
             --notes "Micro OS $GITHUB_REF_NAME. Two machines: the firmware for the M5Stack StickC Plus2 and the kernel for QEMU x86-64.\n\nThe board: MicroOS-<version>.bin is the merged image and flash.sh writes it with the signature trailer. The bundle also carries micro_os.bin, progs.bin, bootloader.bin, the partition table and the sums of all of them. The layout of 1.1 has two application slots and a progs partition: a board of 1.0 loses its MicroFS volume once at the move - back it up, then use flash.sh --erase-volume, or run mkfs -y at the shell. The NVS (WiFi, /etc, the version floor) survives a flash and an update. An update over USB with a rollback is ota_usb.py: it writes the inactive slot, and a boot that never confirms itself, or an image whose signature does not match, returns the board to the previous slot. The signature trailer is a check of the download by the loader and the application, not secure boot; microos-sign.pub verifies it with tools/microos_sign.\n\nThe PC: MicroOS-x86_64-<version>.tar.gz carries the kernel, the loader and run.sh; the x86-64 loader verifies SHA-256 and Ed25519 before it copies a byte." \
