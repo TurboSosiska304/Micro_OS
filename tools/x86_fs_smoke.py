@@ -88,6 +88,9 @@ def machine_command(image: str) -> list:
         "-m",
         "256",
         "-nographic",
+            # The session of a boot without the word is /bin/sh (2.7); this
+            # gate drives the kernel shell.
+            "-append", "shell=kshell",
         "-no-reboot",
         "-drive",
         f"file={image},format=raw,if=ide,index=0,cache=writeback",

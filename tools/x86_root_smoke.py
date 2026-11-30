@@ -118,6 +118,9 @@ def run_machine(image: str, commands: list, timeout: float, build: str) -> str:
         "-m",
         "256",
         "-nographic",
+            # The session of a boot without the word is /bin/sh (2.7); this
+            # gate drives the kernel shell.
+            "-append", "shell=kshell",
         "-no-reboot",
         # A raw image on the primary channel, with the cache of the host on
         # purpose: the writes of the guest are a few files of a test and the

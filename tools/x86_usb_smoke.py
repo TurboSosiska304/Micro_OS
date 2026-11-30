@@ -224,6 +224,9 @@ class Machine:
             "-m",
             "256",
             "-no-reboot",
+            # The session of a boot without the word is /bin/sh (2.7); this
+            # gate drives the kernel shell.
+            "-append", "shell=kshell",
             # The point of the test: a machine whose firmware has no PS/2
             # controller at all. The keyboard of the person is the device of
             # the xHCI below and nothing else.

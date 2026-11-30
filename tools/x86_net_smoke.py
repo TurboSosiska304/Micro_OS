@@ -787,6 +787,9 @@ def run_machine(loader: str, kernel: str, steps: list, forwards: list, timeout: 
         "-m",
         "256",
         "-nographic",
+            # The session of a boot without the word is /bin/sh (2.7); this
+            # gate drives the kernel shell.
+            "-append", "shell=kshell",
         "-no-reboot",
     ]
     if image is not None:

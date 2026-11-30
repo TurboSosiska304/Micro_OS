@@ -174,6 +174,9 @@ def run_machine(image: str, commands: list, timeout: float) -> str:
         "-m",
         "256",
         "-nographic",
+            # The session of a boot without the word is /bin/sh (2.7); this
+            # gate drives the kernel shell.
+            "-append", "shell=kshell",
         "-no-reboot",
         # The machine of the bus: the q35 of the SATA controller of a chipset,
         # the default machine of the IDE channel, the virtio card and the
