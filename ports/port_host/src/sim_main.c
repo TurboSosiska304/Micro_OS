@@ -260,6 +260,7 @@ static void init_task(void *arg)
      * screen file turns the console of the display on below.
      */
     (void)settings_load_all();
+    (void)config_tz_load(CONFIG_DIR);
 
     /*
      * The volumes of the table of /etc/fstab: the root is mounted, so the
@@ -294,6 +295,11 @@ static void init_task(void *arg)
     if (net_register() != 0) {
         kwarn("sim: not every command of the network is registered");
     }
+#if MICRO_OS_NET_NTP
+    /* The clock of the boot: if the network is there, ask NTP once. A timeout
+     * or a missing server is one line in the log, not a stopped boot. */
+    net_ntp_boot_sync();
+#endif
 #endif
 
     if (s_volume_mounted && initd_run(INITD_DIR) < 0) {

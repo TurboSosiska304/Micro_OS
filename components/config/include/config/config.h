@@ -78,6 +78,15 @@ int config_persist(const char *dir);
 int config_sync(const char *dir);
 
 /*
+ * Read `/etc/timezone` (or `dir/timezone`) and apply it to the wall clock.
+ * The file holds an offset such as `UTC+3` or `UTC-5`; a missing file, an
+ * empty file or a name that is not an offset leaves the clock at UTC. Returns
+ * 0 when an offset was applied, 1 when UTC was kept, or a negative error when
+ * the file could not be read.
+ */
+int config_tz_load(const char *dir);
+
+/*
  * Install the store of the port and register the `config` command of the
  * shell. The boot calls this once, before it restores /etc.
  */

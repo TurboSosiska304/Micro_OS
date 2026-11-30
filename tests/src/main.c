@@ -129,6 +129,7 @@ static void run_tests(void *arg)
     test_initd();
     test_config();
     test_settings();
+    test_timezone();
     test_gpu_intel();
     test_gpu_intel_ggtt();
 #if MICRO_OS_NET

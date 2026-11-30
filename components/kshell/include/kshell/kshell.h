@@ -159,16 +159,18 @@ int kshell_register_memtest(void);
 /* Register `mfetch`, the report about the system with the logo. */
 int kshell_register_mfetch(void);
 
-/* Register `date`, the wall clock of the kernel as a command (UTC). */
+/* Register `date`, the wall clock of the kernel as a command. */
 int kshell_register_time(void);
 
 /*
- * A moment of the wall clock as the line of `date` - `YYYY-MM-DD HH:MM:SS` of
- * UTC - or false when the number is outside the calendar the command reads
- * (1970..2099, which is the chip of the board and the epoch of the seconds).
- * The pure half of the command, so that a test can check the calendar of a
- * fixed number without a clock of the host under it.
+ * A moment of the wall clock as a line of `date` - `YYYY-MM-DD HH:MM:SS` -
+ * shifted by `offset_minutes` from UTC. The shift is applied before the
+ * calendar is read, so `UTC+3` moves the line three hours forward. Returns
+ * false when the resulting moment is outside 1970..2099.
  */
+bool kshell_time_line_at(k_u64_t unix_seconds, int offset_minutes, char *buf, k_size_t size);
+
+/* The same moment as UTC, kept for callers that do not name a zone. */
 bool kshell_time_line(k_u64_t unix_seconds, char *buf, k_size_t size);
 
 /*

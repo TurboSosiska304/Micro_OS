@@ -325,6 +325,7 @@ static void init_task(void *arg)
      * the console of the panel.
      */
     (void)settings_load_all();
+    (void)config_tz_load(CONFIG_DIR);
 
     /*
      * The other volumes: /etc/fstab is read after the root, whose /etc
@@ -359,6 +360,13 @@ static void init_task(void *arg)
     if (initd_run(INITD_DIR) < 0) {
         kwarn("init: the scripts of %s did not run", INITD_DIR);
     }
+
+#if MICRO_OS_NET_NTP
+    /* The clock of the boot: ask NTP once when the network is there. A
+     * timeout or a missing server is one line in the log, not a stopped
+     * boot. The scripts above may have brought the network up. */
+    net_ntp_boot_sync();
+#endif
 
     /* And finally the console: a session that starts as root, and another
      * one after every `logout`, which is the way back from a user. */
