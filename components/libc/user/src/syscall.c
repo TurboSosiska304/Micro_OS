@@ -449,6 +449,11 @@ long uptime(void)
     return __ulibc_result(__ulibc_syscall6(KSYS_UPTIME, 0, 0, 0, 0, 0, 0));
 }
 
+int reboot(void)
+{
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_REBOOT, 0, 0, 0, 0, 0, 0));
+}
+
 int execve(const char *path, char *const argv[], char *const envp[])
 {
     const char *resolved = resolve_path(path);

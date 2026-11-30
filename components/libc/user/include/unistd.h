@@ -113,6 +113,7 @@ pid_t wait(int *status);
 pid_t waitpid(pid_t pid, int *status, int options);
 int execvp(const char *file, char *const argv[]);
 void _exit(int code) __attribute__((__noreturn__));
+int reboot(void);
 unsigned sleep(unsigned seconds);
 int usleep(unsigned microseconds);
 

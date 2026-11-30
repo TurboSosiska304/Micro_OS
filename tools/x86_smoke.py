@@ -3936,6 +3936,161 @@ def users_checks(loader: str, kernel: str, image: str, timeout: float) -> list:
     return checks
 
 
+def cmd_chmod_reboot_checks(loader: str, kernel: str, image: str, timeout: float) -> list:
+    """The /bin/chmod and /bin/reboot programs of the image (2.7.0 lane).
+
+    `chmod` is a file of /bin, not a word of the kernel shell: the check runs
+    it by path so a builtin of the same name cannot answer for it. `reboot`
+    asks the port for a hard reset through KSYS_REBOOT; with QEMU -no-reboot
+    the reset ends the machine, which is the end of the session and not a
+    failure of the gate.
+    """
+    checks = []
+
+    def expect(name: str, condition: bool, detail: str = "") -> None:
+        checks.append((name, bool(condition), detail))
+
+    # --- chmod: a program of /bin changes the mode of a file -----------------
+    chmod_image = os.path.join(BUILD, "cmd-chmod.img")
+    shutil.copyfile(image, chmod_image)
+    commands = [
+        "/bin/chmod 0644 /bin/hello",
+        "hello",
+        "/bin/chmod 0755 /bin/hello",
+        "hello",
+    ]
+    try:
+        output = run_machine(loader, kernel, chmod_image, min(timeout, 90.0), commands)
+    except FileNotFoundError:
+        expect("/bin/chmod is tested", False, "qemu-system-x86_64 is not installed")
+        output = ""
+    finally:
+        if os.path.exists(chmod_image):
+            os.remove(chmod_image)
+
+    blocks = output.split(PROMPT)[1:]
+    expect(
+        "/bin/chmod boots a shell",
+        len(blocks) >= len(commands),
+        f"{len(blocks)} block(s) for {len(commands)} command(s)",
+    )
+
+    def answer(command: str, occurrence: int = 0) -> str:
+        indexes = [index for index, line in enumerate(commands) if line == command]
+        if occurrence >= len(indexes):
+            return ""
+        index = indexes[occurrence]
+        return blocks[index] if index < len(blocks) else ""
+
+    chmod_0644 = answer("/bin/chmod 0644 /bin/hello")
+    expect(
+        "/bin/chmod 0644 /bin/hello runs as a program",
+        "error" not in chmod_0644.lower() and "invalid" not in chmod_0644.lower(),
+        repr(chmod_0644[:200]),
+    )
+    hello_denied = answer("hello", 0)
+    expect(
+        "hello after chmod 0644 is not permitted",
+        "not permitted" in hello_denied.lower() or "command not found" in hello_denied.lower(),
+        repr(hello_denied[:300]),
+    )
+    chmod_0755 = answer("/bin/chmod 0755 /bin/hello")
+    expect(
+        "/bin/chmod 0755 /bin/hello runs as a program",
+        "error" not in chmod_0755.lower() and "invalid" not in chmod_0755.lower(),
+        repr(chmod_0755[:200]),
+    )
+    hello_ok = answer("hello", 1)
+    expect(
+        "hello after chmod 0755 runs again",
+        "PROGRAM: hello from /bin" in hello_ok,
+        repr(hello_ok[:300]),
+    )
+
+    # --- reboot: a hard reset through KSYS_REBOOT, QEMU -no-reboot exits -----
+    reboot_image = os.path.join(BUILD, "cmd-reboot.img")
+    shutil.copyfile(image, reboot_image)
+    command = machine_argv(loader, kernel, reboot_image)
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    assert process.stdout is not None
+    assert process.stdin is not None
+    fd = process.stdout.fileno()
+    transcript = b""
+    sent = False
+    deadline = time.monotonic() + min(timeout, 60.0)
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if not ready:
+                if process.poll() is not None:
+                    break
+                continue
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            transcript += chunk
+            text_out = transcript.decode("utf-8", errors="replace")
+            if (not sent) and prompt_count(text_out) > 0:
+                process.stdin.write(b"/bin/reboot\n")
+                process.stdin.flush()
+                sent = True
+            if process.poll() is not None:
+                break
+        # Drain remaining output.
+        try:
+            rest = process.stdout.read()
+            if rest:
+                transcript += rest
+        except Exception:
+            pass
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        else:
+            process.wait()
+        try:
+            process.stdout.close()
+        except Exception:
+            pass
+        try:
+            process.stdin.close()
+        except Exception:
+            pass
+
+    reboot_text = transcript.decode("utf-8", errors="replace")
+    returncode = process.returncode
+    if os.path.exists(reboot_image):
+        os.remove(reboot_image)
+
+    expect(
+        "/bin/reboot was sent to the shell",
+        sent,
+        reboot_text[-200:],
+    )
+    expect(
+        "/bin/reboot resets the machine (QEMU exits, -no-reboot)",
+        returncode == 0,
+        f"returncode={returncode} tail={reboot_text[-300:]!r}",
+    )
+    expect(
+        "/bin/reboot does not panic the kernel",
+        "panic" not in reboot_text.lower() and "KERNEL PANIC" not in reboot_text,
+        reboot_text[-300:],
+    )
+
+    return checks
+
+
 def main(argv: list) -> int:
     global DISK, CPU, BUILD
     parser = argparse.ArgumentParser(description="the smoke test of the x86-64 port")
@@ -4011,6 +4166,7 @@ def main(argv: list) -> int:
         + zstd_compat_checks(loader, kernel, args.timeout)
         + oversize_checks(loader, kernel, args.timeout)
         + users_checks(loader, kernel, args.image, args.timeout)
+        + cmd_chmod_reboot_checks(loader, kernel, args.image, args.timeout)
     )
     failed = [item for item in checks if not item[1]]
 
