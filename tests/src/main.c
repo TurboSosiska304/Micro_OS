@@ -138,6 +138,7 @@ static void run_tests(void *arg)
     MICRO_OS_NET_MQTT
     test_net();
     test_httpd();
+    test_http_keepalive();
     test_ota();
     test_pkg();
 #if MICRO_OS_TLS && MICRO_OS_NET

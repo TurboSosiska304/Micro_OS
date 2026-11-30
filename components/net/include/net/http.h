@@ -80,6 +80,38 @@ struct http_transport {
     const void *user; /* the transport below, for a layer that wraps one */
 };
 
+/*
+ * The bytes of a response a persistent connection may have read ahead. The
+ * reader of the stream takes HTTP_READ_MAX at a time, so a buffer of the same
+ * size is enough to hold the start of the next answer.
+ */
+#define HTTP_CONN_BUF_MAX 256u
+
+/*
+ * A persistent HTTP/1.1 connection. Several exchanges reuse the same socket
+ * while both sides keep it alive: the client sends "Connection: keep-alive",
+ * the server does not answer "Connection: close", and the body of each answer
+ * ends at a boundary the protocol names (Content-Length or the chunked end).
+ *
+ * The buffer holds bytes read past the end of the previous body, so the head
+ * of the next answer is not lost when two answers arrive in one read.
+ */
+struct http_conn {
+    const struct http_transport *plain; /* the transport below TLS, or the wire itself */
+    struct http_transport wire;         /* the transport actually used: TLS wrapper or plain */
+    void *ctx;
+    char host[HTTP_HOST_MAX];
+    int port;
+    bool tls;
+    bool alive;              /* the socket is open and may carry another request */
+    bool server_close;       /* the last answer asked the connection to close */
+    k_u32_t idle_timeout_ms; /* 0 means no idle limit of its own */
+    k_u64_t idle_since_ms;   /* uptime when the connection became idle */
+    k_size_t buf_pos;
+    k_size_t buf_used;
+    char buf[HTTP_CONN_BUF_MAX];
+};
+
 struct http_response {
     int status;      /* 200, 404, ... */
     k_size_t length; /* the bytes of the body that are in the buffer */
@@ -128,6 +160,14 @@ struct http_stream {
     k_u64_t resume_from;
     int max_redirects;
     k_u32_t timeout_ms;
+    /*
+     * A persistent connection. When it is not NULL, the exchange reuses its
+     * socket when the peer and the scheme are the same and the connection is
+     * still alive; the socket is left open after an answer that keeps it, and
+     * it is closed and reset on Connection: close, on an idle timeout, or on
+     * an error the caller cannot recover from on this wire.
+     */
+    struct http_conn *conn;
 
     int status;     /* the status of the last answer */
     k_u64_t length; /* the bytes of the body that the sink took */
@@ -139,6 +179,12 @@ struct http_stream {
 
 /* The URL as its parts; HTTP_INVALID for anything but a plain http URL. */
 int http_parse_url(const char *url, struct http_url *out);
+
+/* Prepare a connection for reuse. The socket is opened on the first request. */
+void http_conn_init(struct http_conn *conn, const struct http_transport *transport);
+
+/* Close the socket if it is open and forget the read-ahead buffer. */
+void http_conn_close(struct http_conn *conn);
 
 /*
  * GET the URL and copy the body of the answer into `body` (at most `size`
@@ -158,6 +204,11 @@ int http_get(const struct http_transport *transport, const char *url, char *body
  * The budget of `timeout_ms` is checked between the reads of the transport:
  * a recv that waits longer than the budget is the port's business, and the
  * next read after it answers HTTP_TIMEOUT.
+ *
+ * When `stream->conn` is set, the exchange may reuse the connection's open
+ * socket. The connection is kept alive after a complete answer unless the
+ * server asked for close, the idle budget expired, or the exchange failed in
+ * a way that leaves the wire out of sync.
  *
  * Returns HTTP_OK when the body the server promised was handed to the sink,
  * HTTP_SHORT when the connection ended in the middle of it, HTTP_TIMEOUT when
