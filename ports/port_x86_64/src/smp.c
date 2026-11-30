@@ -39,6 +39,7 @@
 #include "kernel/port/cpu.h"
 #include "kernel/port/lock.h"
 #include "kernel/port/mem.h"
+#include "kernel/power.h"
 #include "kernel/sched.h"
 #include "kernel/task.h"
 #include "kshell/kshell.h"
@@ -316,6 +317,14 @@ void port_x86_64_ap_trampoline_install(void)
         return;
     }
 
+    /* A machine going down must not touch the low page the APs start from: a
+     * second install during shutdown is the same class of bug as a second
+     * INIT/SIPI, and the power path is the one that found it. */
+    if (k_power_ending()) {
+        kwarn("x86-64: the AP trampoline is not installed while the machine goes down");
+        return;
+    }
+
     installed = true;
 
     /* The blob also carries the zeroed parameter block on the next page. */
@@ -506,6 +515,14 @@ void port_x86_64_smp_init(void)
 
     if (g_smp_init_done) {
         kwarn("x86-64: smp init called again, ignored");
+        return;
+    }
+
+    /* Sending INIT/SIPI to cores that already run the scheduler - or to cores
+     * on a machine that is taking itself down - corrupts the machine. The boot
+     * is the only time this runs; the shutdown path is never one. */
+    if (k_power_ending()) {
+        kwarn("x86-64: smp init is not run while the machine goes down");
         return;
     }
 

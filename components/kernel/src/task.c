@@ -1564,10 +1564,16 @@ int task_signal_job(k_u32_t job, int sig)
  * The pids are collected under the critical section for the same reason as
  * the job above; the signal itself goes out through task_signal_send(),
  * which checks the state again.
+ *
+ * The caller is also skipped when it is the current task: a task that is
+ * taking the machine down (SYS_POWER) must not be killed by its own signal,
+ * and the self pointer and the current task are the same task on every path
+ * to this function (docs/debts.md, the reboot).
  */
 int task_signal_all_ex(const struct task *except, int sig, k_u32_t from_pid, int si_code)
 {
     k_u32_t pids[TASK_MAX_TASKS];
+    const struct task *self = task_self();
     k_size_t count = 0;
     k_size_t i;
     int sent = 0;
@@ -1581,7 +1587,7 @@ int task_signal_all_ex(const struct task *except, int sig, k_u32_t from_pid, int
     for (i = 0; i < TASK_MAX_TASKS; i++) {
         struct task *t = &g_tasks[i];
 
-        if (!t->in_use || t == except) {
+        if (!t->in_use || t == except || t == self) {
             continue;
         }
 

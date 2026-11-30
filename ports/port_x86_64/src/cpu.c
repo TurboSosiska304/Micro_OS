@@ -208,12 +208,18 @@ static k_u8_t acpi_checksum(const void *table, k_u32_t length)
     return sum;
 }
 
+static const void *acpi_readable(k_u64_t address);
+
 static const struct acpi_rsdp *rsdp_find_in(k_u64_t from, k_u64_t to)
 {
     k_u64_t address;
 
     for (address = from; address + ACPI_RSDP_MIN_LENGTH <= to; address += 16u) {
-        const struct acpi_rsdp *rsdp = (const struct acpi_rsdp *)(uintptr_t)address;
+        const struct acpi_rsdp *rsdp = (const struct acpi_rsdp *)acpi_readable(address);
+
+        if (rsdp == NULL) {
+            continue;
+        }
 
         if (memcmp(rsdp->signature, ACPI_RSDP_SIGNATURE, 8) != 0) {
             continue;
@@ -250,9 +256,9 @@ static const struct acpi_rsdp *rsdp_find(void)
      * the search, which is the whole of the BIOS path.
      */
     if (boot != NULL && boot->rsdp != 0u) {
-        rsdp = (const struct acpi_rsdp *)(uintptr_t)boot->rsdp;
+        rsdp = (const struct acpi_rsdp *)acpi_readable(boot->rsdp);
 
-        if (memcmp(rsdp->signature, ACPI_RSDP_SIGNATURE, 8) == 0 &&
+        if (rsdp != NULL && memcmp(rsdp->signature, ACPI_RSDP_SIGNATURE, 8) == 0 &&
             acpi_checksum(rsdp, ACPI_RSDP_MIN_LENGTH) == 0) {
             return rsdp;
         }
@@ -262,7 +268,14 @@ static const struct acpi_rsdp *rsdp_find(void)
 
     /* The extended BIOS area first: that is where a machine of this size
      * keeps the tables, and the scan of a kilobyte is the rule. */
-    memcpy(&ebda, (const void *)(uintptr_t)ACPI_EBDA_POINTER, sizeof(ebda));
+    {
+        const void *ebda_ptr = acpi_readable(ACPI_EBDA_POINTER);
+
+        ebda = 0u;
+        if (ebda_ptr != NULL) {
+            memcpy(&ebda, ebda_ptr, sizeof(ebda));
+        }
+    }
 
     if (ebda != 0u) {
         k_u64_t base = (k_u64_t)ebda << 4;
@@ -323,15 +336,19 @@ static const void *acpi_readable(k_u64_t address)
     page = address & ~ACPI_PAGE_MASK;
     offset = address & ACPI_PAGE_MASK;
 
-    if (g_acpi_mapped != page) {
-        if (port_x86_64_paging_map_device(ACPI_WINDOW_VIRT, page, ACPI_WINDOW_SIZE) == 0u) {
-            kwarn("acpi: the table at 0x%x:%08x is not in the map of the port",
-                  (unsigned)(address >> 32), (unsigned)(address & 0xFFFFFFFFu));
-            return NULL;
-        }
-
-        g_acpi_mapped = page;
+    /*
+     * The window is one 2 MiB page of the high half. Remap it every time: a
+     * device unmap or a re-init of the paging can clear the PDE while the
+     * cached page number stays the same, and the read of an ACPI table is not
+     * a hot path. The map also flushes the TLB for that page.
+     */
+    if (port_x86_64_paging_map_device(ACPI_WINDOW_VIRT, page, ACPI_WINDOW_SIZE) == 0u) {
+        kwarn("acpi: the table at 0x%x:%08x is not in the map of the port",
+              (unsigned)(address >> 32), (unsigned)(address & 0xFFFFFFFFu));
+        return NULL;
     }
+
+    g_acpi_mapped = page;
 
     return (const void *)(uintptr_t)(ACPI_WINDOW_VIRT + offset);
 }
