@@ -64,4 +64,24 @@ k_u64_t k_clock_now_unix(void);
 /* Is there a clock at all? */
 bool k_clock_present(void);
 
+/*
+ * The offset of the local time from UTC, in minutes. A place east of
+ * Greenwich has a positive offset (UTC+3 is 180), a place west a negative
+ * one. The offset is a setting of the machine: it is read from /etc at the
+ * boot and changed by the commands of the shell, and it moves the date a
+ * person reads without touching the seconds the clock keeps. The default is
+ * 0, which is UTC.
+ */
+int k_clock_tz_get(void);
+void k_clock_tz_set(int offset_minutes);
+
+/*
+ * Parse an offset of the form "UTC", "UTC+3", "UTC-5", "UTC+03:00" or
+ * "UTC+0330". A bare signed number is taken as hours. The minutes are kept
+ * in `out` on success; a text that is not an offset is refused with -1 and
+ * `out` is left at 0 so the caller can fall back to UTC without a branch of
+ * its own.
+ */
+int k_clock_tz_parse(const char *text, int *offset_minutes);
+
 #endif /* MICRO_OS_KERNEL_CLOCK_H */

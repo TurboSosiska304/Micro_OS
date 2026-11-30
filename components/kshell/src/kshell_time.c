@@ -73,8 +73,9 @@ static void date_civil_from_days(k_i64_t days, k_i64_t *year, unsigned *month, u
     *day = d;
 }
 
-bool kshell_time_line(k_u64_t unix_seconds, char *buf, k_size_t size)
+bool kshell_time_line_at(k_u64_t unix_seconds, int offset_minutes, char *buf, k_size_t size)
 {
+    k_i64_t local;
     k_i64_t days;
     k_i64_t year;
     unsigned month;
@@ -85,8 +86,14 @@ bool kshell_time_line(k_u64_t unix_seconds, char *buf, k_size_t size)
         return false;
     }
 
-    days = (k_i64_t)(unix_seconds / 86400u);
-    second_of_day = (unsigned)(unix_seconds % 86400u);
+    local = (k_i64_t)unix_seconds + (k_i64_t)offset_minutes * 60;
+    if (local < 0) {
+        buf[0] = '\0';
+        return false;
+    }
+
+    days = local / 86400;
+    second_of_day = (unsigned)(local % 86400);
 
     date_civil_from_days(days, &year, &month, &day);
 
@@ -99,6 +106,11 @@ bool kshell_time_line(k_u64_t unix_seconds, char *buf, k_size_t size)
                    second_of_day / 3600u, (second_of_day / 60u) % 60u, second_of_day % 60u);
 
     return true;
+}
+
+bool kshell_time_line(k_u64_t unix_seconds, char *buf, k_size_t size)
+{
+    return kshell_time_line_at(unix_seconds, 0, buf, size);
 }
 
 /* A field of `digits` decimal digits, or false: the parser of the input of a
@@ -194,12 +206,15 @@ static bool date_parse(const char *day_text, const char *time_text, k_u64_t *out
 
 /* The line of the moment of the kernel, or the sentence of a machine that has
  * no clock: a number that is only the seconds since the boot is not a date,
- * and printing it as one would be a lie of 1970. */
-static int date_print(void)
+ * and printing it as one would be a lie of 1970. `utc` selects the universal
+ * time; otherwise the offset of /etc/timezone is applied. */
+static int date_print(bool utc)
 {
     char line[32];
+    int offset = utc ? 0 : k_clock_tz_get();
 
-    if (!k_clock_present() || !kshell_time_line(k_clock_now_unix(), line, sizeof(line))) {
+    if (!k_clock_present() ||
+        !kshell_time_line_at(k_clock_now_unix(), offset, line, sizeof(line))) {
         kshell_printf("date: this machine has no clock\n");
         return KSHELL_ERROR;
     }
@@ -215,7 +230,11 @@ static int cmd_date(int argc, char **argv)
     char line[32];
 
     if (argc == 1) {
-        return date_print();
+        return date_print(false);
+    }
+
+    if (argc == 2 && strcmp(argv[1], "-u") == 0) {
+        return date_print(true);
     }
 
     if (argc == 4 && strcmp(argv[1], "set") == 0) {
@@ -234,7 +253,7 @@ static int cmd_date(int argc, char **argv)
             return KSHELL_ERROR;
         }
 
-        if (!kshell_time_line(k_clock_now_unix(), line, sizeof(line))) {
+        if (!kshell_time_line_at(k_clock_now_unix(), k_clock_tz_get(), line, sizeof(line))) {
             kshell_printf("date set: the clock does not answer\n");
             return KSHELL_ERROR;
         }
@@ -244,7 +263,7 @@ static int cmd_date(int argc, char **argv)
         return KSHELL_OK;
     }
 
-    kshell_printf("usage: date | date set <YYYY-MM-DD> <HH:MM:SS>\n");
+    kshell_printf("usage: date [-u] | date set <YYYY-MM-DD> <HH:MM:SS>\n");
 
     return KSHELL_USAGE;
 }
@@ -252,13 +271,14 @@ static int cmd_date(int argc, char **argv)
 int kshell_register_time(void)
 {
     static const struct kshell_help date_help = {
-        .summary = "the date and the time of the machine (UTC)",
-        .usage = "date [set <YYYY-MM-DD> <HH:MM:SS>]",
-        .detail = "Without a word the moment of the clock of the kernel, in the seconds of Unix\n"
-                  "read as UTC. `date set` writes a new moment through the kernel, which is\n"
-                  "where the chip of the machine (the RTC of the board, the CMOS of x86-64)\n"
-                  "and the NTP client meet; a machine with no clock says so instead of\n"
-                  "printing the seconds since the boot as a date of 1970.\n",
+        .summary = "the date and the time of the machine",
+        .usage = "date [-u] | date set <YYYY-MM-DD> <HH:MM:SS>",
+        .detail = "Without a word the moment of the clock of the kernel, shown in the local\n"
+                  "time of /etc/timezone; `date -u` shows the same moment as UTC. `date set`\n"
+                  "writes a new moment through the kernel, which is where the chip of the\n"
+                  "machine (the RTC of the board, the CMOS of x86-64) and the NTP client\n"
+                  "meet; a machine with no clock says so instead of printing the seconds\n"
+                  "since the boot as a date of 1970.\n",
     };
 
     return kshell_register_help("date", &date_help, cmd_date);

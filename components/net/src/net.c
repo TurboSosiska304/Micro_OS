@@ -332,6 +332,16 @@ int net_ntp_sync(const char *server, k_u64_t *unix_seconds)
 {
     return net_ntp_sync_port(server, NTP_PORT, unix_seconds);
 }
+#else
+int net_ntp_sync_set(const char *server, k_u16_t port, k_u64_t *unix_seconds)
+{
+    (void)server;
+    (void)port;
+    (void)unix_seconds;
+    return -1;
+}
+
+void net_ntp_boot_sync(void) {}
 #endif /* MICRO_OS_NET_NTP */
 
 #if MICRO_OS_NET_HTTP_SERVER || MICRO_OS_NET_MQTT
@@ -816,6 +826,35 @@ static int cmd_ota(int argc, char **argv)
 static int ntp_store_time(k_u64_t unix_seconds)
 {
     return k_clock_set_unix(unix_seconds);
+}
+
+int net_ntp_sync_set(const char *server, k_u16_t port, k_u64_t *unix_seconds)
+{
+    k_u64_t seconds = 0;
+    int rc;
+
+    rc = net_ntp_sync_port(server, port, &seconds);
+    if (rc != 0) {
+        return rc;
+    }
+
+    if (unix_seconds != NULL) {
+        *unix_seconds = seconds;
+    }
+
+    return ntp_store_time(seconds);
+}
+
+void net_ntp_boot_sync(void)
+{
+    static const char server[] = "pool.ntp.org";
+
+    if (net_ntp_sync_set(server, NTP_PORT, NULL) != 0) {
+        kinfo("ntp: boot sync skipped (no answer from %s)", server);
+        return;
+    }
+
+    kinfo("ntp: clock set from %s", server);
 }
 
 /*
