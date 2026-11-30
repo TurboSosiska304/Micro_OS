@@ -15,11 +15,14 @@
  *   - external commands: search PATH (/bin:/bin/ports:/usr/bin default, or
  *     $PATH from the environment), fork() + execve(), parent waitpid();
  *     the status is printed only when it is not 0;
- *   - redirects: > file and < file via open+dup2.
+ *   - redirects: > file and < file via open+dup2;
+ *   - sequences: ;, &&, || with left-to-right status;
+ *   - pipelines: cmd1 | cmd2 | cmd3, status of the last stage;
+ *   - background: cmd &, prints [job] <pid>, no wait;
+ *   - # comments and empty lines.
  *
- * What it does not do in this strip: pipes, &&, ;, job control, command
- * substitution, here-docs, backslash escaping, globbing. A line is one
- * simple command.
+ * What it does not do in this strip: job control, $!/$VAR expansion,
+ * globbing, if/for, scripts, here-docs, backslash escaping.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -33,6 +36,23 @@
 #define SH_LINE_MAX 512
 #define SH_ARGS_MAX 64
 #define SH_PATH_MAX 256
+#define SH_STAGE_MAX 8
+
+/* Separator that follows a pipeline in a command list. */
+enum {
+    SH_SEP_END = 0,
+    SH_SEP_SEQ, /* ; */
+    SH_SEP_AND, /* && */
+    SH_SEP_OR,  /* || */
+    SH_SEP_BG,  /* & */
+};
+
+typedef struct {
+    char *argv[SH_ARGS_MAX];
+    int argc;
+    char *in_path;
+    char *out_path;
+} sh_stage_t;
 
 static unsigned long sh_cpl(void)
 {
@@ -81,16 +101,42 @@ static int sh_readline(char *buf, int cap)
     return len;
 }
 
-/* Parse a line into argv words in-place. Supports single and double quotes
- * with no backslash escaping. Returns argc. Sets *in_path / *out_path to
- * redirection targets (or NULL) and removes them from argv. */
-static int sh_parse(char *line, char **argv, int max_args, char **in_path, char **out_path)
+/* Strip a # comment outside quotes. A # starts a comment at beginning of
+ * line or after whitespace/control operators. */
+static void sh_strip_comment(char *line)
+{
+    char quote = 0;
+
+    for (char *p = line; *p != '\0'; p++) {
+        if (quote != 0) {
+            if (*p == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p;
+            continue;
+        }
+        if (*p == '#') {
+            if (p == line || p[-1] == ' ' || p[-1] == '\t' || p[-1] == ';' || p[-1] == '&' ||
+                p[-1] == '|') {
+                *p = '\0';
+                return;
+            }
+        }
+    }
+}
+
+/* Parse one simple command (a pipeline stage) in-place. Fills stage with
+ * argv/argc and redirection paths. Returns 0 on success, -1 on syntax error. */
+static int sh_parse_stage(char *s, sh_stage_t *st)
 {
     int argc = 0;
-    char *p = line;
+    char *p = s;
 
-    *in_path = NULL;
-    *out_path = NULL;
+    st->in_path = NULL;
+    st->out_path = NULL;
 
     while (*p != '\0') {
         char *start;
@@ -130,14 +176,14 @@ static int sh_parse(char *line, char **argv, int max_args, char **in_path, char 
                 }
             }
             if (op == '<') {
-                *in_path = target;
+                st->in_path = target;
             } else {
-                *out_path = target;
+                st->out_path = target;
             }
             continue;
         }
 
-        if (argc >= max_args - 1) {
+        if (argc >= SH_ARGS_MAX - 1) {
             break;
         }
 
@@ -176,11 +222,128 @@ static int sh_parse(char *line, char **argv, int max_args, char **in_path, char 
         if (*p != '\0') {
             *p++ = '\0';
         }
-        argv[argc++] = start;
+        st->argv[argc++] = start;
     }
 
-    argv[argc] = NULL;
-    return argc;
+    st->argv[argc] = NULL;
+    st->argc = argc;
+    return 0;
+}
+
+/* Split a pipeline segment by top-level '|' into stages. Modifies seg in
+ * place. Returns number of stages, or -1 on error. */
+static int sh_parse_pipeline(char *seg, sh_stage_t *stages, int max_stages)
+{
+    int n = 0;
+    char *p = seg;
+    char *stage_start = seg;
+    char quote = 0;
+
+    while (*p != '\0') {
+        if (quote != 0) {
+            if (*p == quote) {
+                quote = 0;
+            }
+            p++;
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p++;
+            continue;
+        }
+        if (*p == '|') {
+            /* Treat || as sequence operator, not pipe - caller should not pass it. */
+            if (p[1] == '|') {
+                p += 2;
+                continue;
+            }
+            if (n >= max_stages) {
+                fprintf(stderr, "sh: too many pipeline stages\n");
+                return -1;
+            }
+            *p = '\0';
+            if (sh_parse_stage(stage_start, &stages[n]) != 0) {
+                return -1;
+            }
+            if (stages[n].argc == 0) {
+                fprintf(stderr, "sh: empty pipeline stage\n");
+                return -1;
+            }
+            n++;
+            p++;
+            stage_start = p;
+            continue;
+        }
+        p++;
+    }
+
+    if (n >= max_stages) {
+        fprintf(stderr, "sh: too many pipeline stages\n");
+        return -1;
+    }
+    if (sh_parse_stage(stage_start, &stages[n]) != 0) {
+        return -1;
+    }
+    if (stages[n].argc == 0) {
+        if (n > 0) {
+            fprintf(stderr, "sh: empty pipeline stage\n");
+            return -1;
+        }
+        return 0;
+    }
+    n++;
+    return n;
+}
+
+/* Find the next top-level sequence separator. Sets *sep and *next (pointer to
+ * char after separator). Returns pointer to separator, or end of string. */
+static char *sh_find_sep(char *p, int *sep, char **next)
+{
+    char quote = 0;
+
+    while (*p != '\0') {
+        if (quote != 0) {
+            if (*p == quote) {
+                quote = 0;
+            }
+            p++;
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p++;
+            continue;
+        }
+        if (*p == '&') {
+            if (p[1] == '&') {
+                *sep = SH_SEP_AND;
+                *next = p + 2;
+                return p;
+            }
+            *sep = SH_SEP_BG;
+            *next = p + 1;
+            return p;
+        }
+        if (*p == '|') {
+            if (p[1] == '|') {
+                *sep = SH_SEP_OR;
+                *next = p + 2;
+                return p;
+            }
+            /* single | is inside pipeline, keep scanning */
+            p++;
+            continue;
+        }
+        if (*p == ';') {
+            *sep = SH_SEP_SEQ;
+            *next = p + 1;
+            return p;
+        }
+        p++;
+    }
+
+    *sep = SH_SEP_END;
+    *next = p;
+    return p;
 }
 
 static int sh_builtin_cd(int argc, char **argv)
@@ -241,8 +404,8 @@ static int sh_builtin_export(int argc, char **argv)
 static void sh_builtin_help(void)
 {
     puts("builtins: cd [dir], exit [n], export NAME=VALUE, help");
-    puts("redirects: < file, > file");
-    puts("no pipes, no &&, no ; in this strip");
+    puts("features: < > | ; && || & #");
+    puts("no $VAR, no globbing, no if/for, no scripts");
 }
 
 static int sh_resolve(const char *cmd, char *out, size_t cap)
@@ -337,15 +500,131 @@ static int sh_apply_redir(const char *in_path, const char *out_path)
     return 0;
 }
 
-static int sh_run_external(char **argv, const char *in_path, const char *out_path)
+static int sh_is_builtin(const char *cmd)
+{
+    return strcmp(cmd, "cd") == 0 || strcmp(cmd, "exit") == 0 || strcmp(cmd, "export") == 0 ||
+           strcmp(cmd, "help") == 0;
+}
+
+/* Run a builtin in the current process. Returns status. exit() may not
+ * return. */
+static int sh_run_builtin(sh_stage_t *st)
+{
+    if (strcmp(st->argv[0], "exit") == 0) {
+        int code = 0;
+        if (st->argc > 1) {
+            code = atoi(st->argv[1]);
+        }
+        exit(code);
+    }
+    if (strcmp(st->argv[0], "cd") == 0) {
+        return sh_builtin_cd(st->argc, st->argv);
+    }
+    if (strcmp(st->argv[0], "export") == 0) {
+        return sh_builtin_export(st->argc, st->argv);
+    }
+    if (strcmp(st->argv[0], "help") == 0) {
+        sh_builtin_help();
+        return 0;
+    }
+    return 1;
+}
+
+/* Execute a stage in the current process (used in forked children). Never
+ * returns on success path of exec; exits on error. */
+static void sh_exec_stage(sh_stage_t *st)
 {
     char path[SH_PATH_MAX];
+
+    if (sh_apply_redir(st->in_path, st->out_path) != 0) {
+        _exit(1);
+    }
+
+    if (sh_is_builtin(st->argv[0])) {
+        int code = sh_run_builtin(st);
+        _exit(code);
+    }
+
+    if (sh_resolve(st->argv[0], path, sizeof(path)) != 0) {
+        fprintf(stderr, "sh: %s: not found\n", st->argv[0]);
+        _exit(127);
+    }
+
+    execve(path, st->argv, environ);
+    fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
+    _exit(126);
+}
+
+static int sh_status_code(int status)
+{
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return status;
+}
+
+/* Run a single simple command in foreground (no pipe). Builtins run in the
+ * shell process; external commands fork/exec/wait. */
+static int sh_run_simple(sh_stage_t *st)
+{
     pid_t pid;
     int status = 0;
 
-    if (sh_resolve(argv[0], path, sizeof(path)) != 0) {
-        fprintf(stderr, "sh: %s: not found\n", argv[0]);
-        return 127;
+    if (st->argc == 0) {
+        return 0;
+    }
+
+    /* Builtins without pipeline run in parent to affect shell state. */
+    if (sh_is_builtin(st->argv[0])) {
+        int saved_in = -1;
+        int saved_out = -1;
+        int code;
+
+        /* Apply redirections temporarily for builtins. dup() is not in the
+         * small userland libc, so save to fixed high descriptors. */
+        if (st->in_path != NULL) {
+            saved_in = 10;
+            if (dup2(STDIN_FILENO, saved_in) < 0) {
+                fprintf(stderr, "sh: dup2: %s\n", strerror(errno));
+                return 1;
+            }
+        }
+        if (st->out_path != NULL) {
+            saved_out = 11;
+            if (dup2(STDOUT_FILENO, saved_out) < 0) {
+                fprintf(stderr, "sh: dup2: %s\n", strerror(errno));
+                if (saved_in >= 0) {
+                    close(saved_in);
+                }
+                return 1;
+            }
+        }
+        if (sh_apply_redir(st->in_path, st->out_path) != 0) {
+            if (saved_in >= 0) {
+                dup2(saved_in, STDIN_FILENO);
+                close(saved_in);
+            }
+            if (saved_out >= 0) {
+                dup2(saved_out, STDOUT_FILENO);
+                close(saved_out);
+            }
+            return 1;
+        }
+
+        code = sh_run_builtin(st);
+
+        if (saved_in >= 0) {
+            dup2(saved_in, STDIN_FILENO);
+            close(saved_in);
+        }
+        if (saved_out >= 0) {
+            dup2(saved_out, STDOUT_FILENO);
+            close(saved_out);
+        }
+        return code;
     }
 
     pid = fork();
@@ -353,14 +632,8 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
         fprintf(stderr, "sh: fork: %s\n", strerror(errno));
         return 1;
     }
-
     if (pid == 0) {
-        if (sh_apply_redir(in_path, out_path) != 0) {
-            _exit(1);
-        }
-        execve(path, argv, environ);
-        fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
-        _exit(126);
+        sh_exec_stage(st);
     }
 
     if (waitpid(pid, &status, 0) < 0) {
@@ -379,14 +652,172 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
         fprintf(stderr, "sh: signal %d\n", WTERMSIG(status));
         return 128 + WTERMSIG(status);
     }
-
     return status;
+}
+
+/* Run a pipeline of nstages. If background is set, do not wait and print
+ * [job] <pid> of the last stage. Returns pipeline status. */
+static int sh_run_pipeline(sh_stage_t *stages, int nstages, int background)
+{
+    int pipes[SH_STAGE_MAX - 1][2];
+    pid_t pids[SH_STAGE_MAX];
+    int i;
+    int status = 0;
+    int last_status = 0;
+
+    if (nstages <= 0) {
+        return 0;
+    }
+    if (nstages == 1) {
+        if (!background) {
+            return sh_run_simple(&stages[0]);
+        }
+        /* Background single command: fork and don't wait. */
+        {
+            pid_t pid = fork();
+            if (pid < 0) {
+                fprintf(stderr, "sh: fork: %s\n", strerror(errno));
+                return 1;
+            }
+            if (pid == 0) {
+                sh_exec_stage(&stages[0]);
+            }
+            printf("[job] %d\n", (int)pid);
+            fflush(stdout);
+            return 0;
+        }
+    }
+
+    for (i = 0; i < nstages - 1; i++) {
+        if (pipe(pipes[i]) < 0) {
+            fprintf(stderr, "sh: pipe: %s\n", strerror(errno));
+            while (--i >= 0) {
+                close(pipes[i][0]);
+                close(pipes[i][1]);
+            }
+            return 1;
+        }
+    }
+
+    for (i = 0; i < nstages; i++) {
+        pids[i] = fork();
+        if (pids[i] < 0) {
+            fprintf(stderr, "sh: fork: %s\n", strerror(errno));
+            pids[i] = -1;
+            continue;
+        }
+        if (pids[i] == 0) {
+            if (i > 0) {
+                dup2(pipes[i - 1][0], STDIN_FILENO);
+            }
+            if (i < nstages - 1) {
+                dup2(pipes[i][1], STDOUT_FILENO);
+            }
+            for (int j = 0; j < nstages - 1; j++) {
+                close(pipes[j][0]);
+                close(pipes[j][1]);
+            }
+            sh_exec_stage(&stages[i]);
+        }
+    }
+
+    for (i = 0; i < nstages - 1; i++) {
+        close(pipes[i][0]);
+        close(pipes[i][1]);
+    }
+
+    if (background) {
+        printf("[job] %d\n", (int)pids[nstages - 1]);
+        fflush(stdout);
+        return 0;
+    }
+
+    for (i = 0; i < nstages; i++) {
+        if (pids[i] < 0) {
+            last_status = 1;
+            continue;
+        }
+        if (waitpid(pids[i], &status, 0) < 0) {
+            fprintf(stderr, "sh: waitpid: %s\n", strerror(errno));
+            last_status = 1;
+            continue;
+        }
+        if (i == nstages - 1) {
+            last_status = sh_status_code(status);
+        }
+    }
+
+    return last_status;
+}
+
+/* Execute one parsed line: sequences, pipelines, background. Returns last
+ * foreground status. */
+static int sh_execute_line(char *line)
+{
+    char *p = line;
+    int last_status = 0;
+    int carry = SH_SEP_SEQ; /* first command always runs */
+
+    sh_strip_comment(line);
+
+    while (*p != '\0') {
+        sh_stage_t stages[SH_STAGE_MAX];
+        int nstages;
+        int sep = SH_SEP_END;
+        char *next = p;
+        char *sep_pos;
+        char saved;
+        int run_it;
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+
+        sep_pos = sh_find_sep(p, &sep, &next);
+        saved = *sep_pos;
+        *sep_pos = '\0';
+
+        nstages = sh_parse_pipeline(p, stages, SH_STAGE_MAX);
+        *sep_pos = saved;
+
+        if (nstages < 0) {
+            return 1;
+        }
+        if (nstages == 0) {
+            p = next;
+            if (sep == SH_SEP_END) {
+                break;
+            }
+            continue;
+        }
+
+        run_it = 1;
+        if (carry == SH_SEP_AND && last_status != 0) {
+            run_it = 0;
+        } else if (carry == SH_SEP_OR && last_status == 0) {
+            run_it = 0;
+        }
+
+        if (run_it) {
+            last_status = sh_run_pipeline(stages, nstages, sep == SH_SEP_BG);
+        }
+
+        carry = sep;
+        p = next;
+        if (sep == SH_SEP_END) {
+            break;
+        }
+    }
+
+    return last_status;
 }
 
 int main(int argc, char **argv, char **envp)
 {
     char line[SH_LINE_MAX];
-    char *av[SH_ARGS_MAX];
 
     (void)argc;
     (void)argv;
@@ -398,42 +829,13 @@ int main(int argc, char **argv, char **envp)
     fflush(stdout);
 
     for (;;) {
-        char *in_path = NULL;
-        char *out_path = NULL;
-        int ac;
-
         sh_prompt();
         if (sh_readline(line, (int)sizeof(line)) < 0) {
             write(STDOUT_FILENO, "\n", 1);
             break;
         }
 
-        ac = sh_parse(line, av, SH_ARGS_MAX, &in_path, &out_path);
-        if (ac == 0) {
-            continue;
-        }
-
-        if (strcmp(av[0], "exit") == 0) {
-            int code = 0;
-            if (ac > 1) {
-                code = atoi(av[1]);
-            }
-            exit(code);
-        }
-        if (strcmp(av[0], "cd") == 0) {
-            (void)sh_builtin_cd(ac, av);
-            continue;
-        }
-        if (strcmp(av[0], "export") == 0) {
-            (void)sh_builtin_export(ac, av);
-            continue;
-        }
-        if (strcmp(av[0], "help") == 0) {
-            sh_builtin_help();
-            continue;
-        }
-
-        (void)sh_run_external(av, in_path, out_path);
+        (void)sh_execute_line(line);
     }
 
     return 0;

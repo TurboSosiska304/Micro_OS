@@ -1,8 +1,10 @@
-#!/usr/bin/env python3
-"""Micro OS — smoke gate for /bin/sh as a ring 3 userland program.
+#!/ usr / bin / env python3
+""
+    "Micro OS — smoke gate for /bin/sh as a ring 3 userland program.
 
-The 2.7 P3-L2 gate: the machine carries a small shell as a MOX1 program in
-/bin. The kernel shell starts it with `exec /bin/sh`; the program reads lines
+    The 2.7 P3 -
+    L2 gate : the machine carries a small shell as a MOX1 program in /
+              bin.The kernel shell starts it with `exec / bin / sh`; the program reads lines
 from stdin, runs builtins and external commands, and returns to the kernel
 shell on exit.
 
@@ -18,6 +20,7 @@ import argparse
 import os
 import shutil
 import sys
+import time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
@@ -76,23 +79,22 @@ def main(argv: list[str]) -> int:
         if detail and not cond:
             print(detail[-400:])
 
-    try:
-        with Machine(build, image, disk=args.disk) as machine:
+try : with Machine(build, image, disk = args.disk) as machine:
             banner = machine.open(timeout=min(60.0, args.timeout))
             expect("machine boots to kernel prompt",
                    "microos> " in banner or machine.alive(), banner[-200:])
 
-            # 1/2. exec /bin/sh and see the `$ ` prompt.
+# 1 / 2. exec / bin / sh and see the `$ ` prompt.
             machine.send_line("exec /bin/sh")
             startup = wait_sh_prompt(machine, timeout=min(60.0, args.timeout))
             expect("exec /bin/sh reaches $ prompt", True, startup)
             expect("sh reports ring 3 CPL", "SH: cpl 3" in startup, startup)
 
-            # 3. ls /bin prints files.
+# 3. ls / bin prints files.
             block = sh_run(machine, "ls /bin", timeout=30.0)
             expect("ls /bin prints files", "sh" in block and "ls" in block, block)
 
-            # cd + pwd/external cwd check. pwd exists in /bin per image.
+#cd + pwd / external cwd check.pwd exists in / bin per image.
             block = sh_run(machine, "cd /tmp", timeout=20.0)
             cd_tmp_ok = "cd:" not in block.lower()
             if cd_tmp_ok:
@@ -100,7 +102,7 @@ def main(argv: list[str]) -> int:
                 block = sh_run(machine, "pwd", timeout=20.0)
                 expect("pwd shows /tmp", "/tmp" in block, block)
             else:
-                # /tmp may be absent on some images; fall back per task spec.
+#/ tmp may be absent on some images; fall back per task spec.
                 expect("cd /tmp attempted (may be absent)", True, block)
                 block = sh_run(machine, "cd /", timeout=20.0)
                 expect("cd / succeeds", "cd:" not in block.lower(), block)
@@ -114,20 +116,47 @@ def main(argv: list[str]) -> int:
             lines = [ln.strip() for ln in block.replace("\r", "").splitlines() if ln.strip()]
             expect("pwd shows /", any(ln == "/" for ln in lines), block)
 
-            # External command via PATH.
+#External command via PATH.
             block = sh_run(machine, "ls /bin", timeout=30.0)
             expect("external ls works from /", "cat" in block or "echo" in block or "sh" in block, block)
 
-            # echo builtin/command: echo may be present; use it if so, but don't
-            # require it. Try echo; if not found, that's fine.
+#echo builtin / command : echo may be present; use it if so, but don't
+#require it.Try echo; if not found, that's fine.
             block = sh_run(machine, "echo hello-sh", timeout=20.0)
             if "not found" not in block.lower():
                 expect("echo hello-sh prints", "hello-sh" in block, block)
             else:
-                # echo not available as /bin/echo — acceptable per task.
+#echo not available as / bin / echo — acceptable per task.
                 expect("echo hello-sh prints or echo missing", True, block)
 
-            # 4. exit returns to kernel shell.
+#Pipes and sequences(P3 - L2 C1 strip).
+            block = sh_run(machine, "ls /bin | wc -l", timeout=30.0)
+            lines = [ln.strip() for ln in block.replace("\r", "").splitlines() if ln.strip()]
+            numbers = [ln for ln in lines if ln.isdigit()]
+            expect("ls /bin | wc -l prints a number", len(numbers) > 0, block)
+
+            block = sh_run(machine, "ls /bin | grep sh", timeout=30.0)
+            expect("ls /bin | grep sh prints sh", "sh" in block, block)
+
+            block = sh_run(machine, "false && echo no", timeout=20.0)
+            expect("false && echo no produces no echo", "no" not in block.split(), block)
+
+            block = sh_run(machine, "true && echo yes", timeout=20.0)
+            expect("true && echo yes prints yes", "yes" in block, block)
+
+            block = sh_run(machine, "echo a; echo b", timeout=20.0)
+            expect("echo a; echo b prints two lines", "a" in block and "b" in block, block)
+
+            t0 = time.monotonic()
+            block = sh_run(machine, "sleep 1 &", timeout=20.0)
+            dt = time.monotonic() - t0
+            has_pid = "[job]" in block and any(
+                tok.strip().isdigit() for tok in block.replace("[", " ").replace("]", " ").split()
+            )
+            expect("sleep 1 & prints [job] pid", has_pid, block)
+            expect("sleep 1 & returns prompt quickly", dt < 5.0, f"{dt:.2f}s {block!r}")
+
+# 4. exit returns to kernel shell.
             machine.send_line("exit")
             after = machine.wait_prompt(timeout=30.0)
             expect("exit returns to kernel shell", True, after)

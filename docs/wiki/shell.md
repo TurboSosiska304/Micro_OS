@@ -644,4 +644,27 @@ The commands of the script are the commands of this page, so a script can only
 use what the machine registers. A line that fails is reported in the log and
 does not stop the other lines of the script.
 
+## `/bin/sh` — the userland shell
+
+`/bin/sh` is a small shell as a ring 3 userland program (MOX1 image in `/bin`).
+The kernel shell starts it with `exec /bin/sh`; it prints `$ `, reads lines
+from stdin, and returns to the kernel shell on `exit` or EOF. It reports
+`SH: cpl 3` at startup.
+
+What it does:
+
+* builtins: `cd [dir]`, `exit [n]`, `export NAME=VALUE`, `help`;
+* external commands: `PATH` lookup (`/bin:/bin/ports:/usr/bin` default),
+  `fork()` + `execve()`, `waitpid()`;
+* redirections: `< file`, `> file` (including inside pipelines and sequences);
+* pipelines: `cmd1 | cmd2 | cmd3`, `pipe()` + `fork()` per stage, status of
+  the last stage;
+* sequences: `;`, `&&`, `||` with left-to-right status;
+* background: `cmd &`, prints `[job] <pid>`, no wait;
+* `#` comments and empty lines;
+* single/double quotes (no backslash escaping).
+
+What it does not do (yet): `$VAR` expansion, globbing, `if`/`for`, scripts,
+here-docs, backslash escaping, job control (`fg`/`bg`/`jobs`), `$!`.
+
 [Back to the wiki index](README.md)
