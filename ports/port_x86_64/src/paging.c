@@ -736,6 +736,7 @@ k_u32_t port_x86_64_paging_map_device(k_u64_t vaddr, k_u64_t paddr, k_size_t len
 
         g_kernel_pd_high[index] =
             (chunk & PTE_ADDRESS) | PTE_PRESENT | PTE_WRITABLE | PTE_PAGE_SIZE | PTE_NX;
+        invlpg(PORT_X86_64_KERNEL_BASE + ((k_u64_t)index << 21));
         index++;
         pages++;
     }

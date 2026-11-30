@@ -2431,9 +2431,22 @@ void k_port_halt(void)
 
 void k_port_reset(void)
 {
-    /* The controller of the keyboard resets the machine, and it is the one
-     * port that every PC has had since 1984. */
-    port_outb(0x64, 0xFE);
+    /*
+     * The clean reset of the machine: ACPI when the FADT names a register,
+     * the chipset control port 0xCF9 always, and the halt when none of them
+     * took. The keyboard controller reset (0xFE to 0x64) is not used: it
+     * routes the CPU through the firmware warm-reset path and can re-enter
+     * the kernel on a firmware stack (the page fault of the reboot debt).
+     */
+    (void)port_x86_64_acpi_reset();
+
+    port_outb(0xCF9u, 0x02u);
+    port_outb(0xCF9u, 0x06u);
+
+    for (volatile k_u32_t spin = 0; spin < 20000000u; spin++) {
+        __asm__ volatile("pause");
+    }
+
     k_port_halt();
 }
 
@@ -2488,14 +2501,33 @@ void k_port_power(enum k_power_action action)
     case K_POWER_REBOOT:
         kinfo("x86-64: the machine restarts");
 
+        /*
+         * The reset is asked for and then the processor waits: a write to the
+         * reset port of the chipset or the controller is not always instant,
+         * and the code that follows a reset that did take would run on a
+         * machine that is half way through going away. The keyboard
+         * controller reset (0xFE to 0x64) is not used: on real hardware it
+         * can route the CPU through the firmware warm-reset path and re-enter
+         * the kernel on a firmware stack, which is the page fault this
+         * shutdown is here to prevent.
+         */
         (void)port_x86_64_acpi_reset();
 
-        /* The keyboard controller reset, the fallback of every PC since 1984.
-         * If any of the writes above took, the machine is already gone. */
-        port_outb(0x64, 0xFE);
+        /* The chipset reset control, explicit: a machine whose FADT named no
+         * register still answers 0xCF9, and acpi_reset already tried it but a
+         * second write costs nothing when the first did not take. */
+        port_outb(0xCF9u, 0x02u);
+        port_outb(0xCF9u, 0x06u);
+
+        for (volatile k_u32_t spin = 0; spin < 20000000u; spin++) {
+            __asm__ volatile("pause");
+        }
 
         kerror("x86-64: the reset did not take, the processor stops");
-        k_port_halt();
+        for (;;) {
+            port_cli();
+            port_hlt();
+        }
         break;
     }
 }

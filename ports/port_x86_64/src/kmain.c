@@ -693,10 +693,19 @@ static void init_task(void *arg)
 
 void kmain(k_u64_t boot_info, k_u64_t boot_magic, k_u64_t kernel_phys)
 {
+    static bool entered;
     struct kernel_boot_config cfg;
     const char *root_type = NULL;
     int mounted;
     int defaults;
+
+    if (entered) {
+        kerror("x86-64: kmain re-entered, the machine halts");
+        for (;;) {
+            __asm__ volatile("cli; hlt");
+        }
+    }
+    entered = true;
 
     /* COM1 exists before the kernel does. Keep the first boot line in the
      * capture without hiding it from the person watching the console. */
