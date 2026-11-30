@@ -11,7 +11,7 @@ notes of the release that closed it).
 
 | # | Debt | Lane | Gate | State |
 |---|---|---|---|---|
-| D1 | `fstat` has no call of its own | `KSYS_FSTAT` on the descriptor | host test: `fstat` of an open file names it | closed: `KSYS_FSTAT` 42 reads the open `vfs_file` through `vfs_fstat`, user libc wraps it, `test_fstat_and_exclusive` checks path-equal statx, EBADF, EFAULT and size after write |
+| D1 | `fstat` has no call of its own | `KSYS_FSTAT` on the descriptor | host test: `fstat` of an open file names it | closed: the row was **stale** - `KSYS_FSTAT` (42) has existed since 1.5.0; what the lane added is the direct path from the descriptor (`vfs_fstat` op, `mfs_fstat`) with no walk of a path, and `test_fstat_and_exclusive` (fstat == statx of the path, size after a write, position untouched, `EBADF`, `EFAULT`, `ESPIPE` of a pipe) |
 | D2 | libc knows neither the newest codes nor the directory flag | names in `strerror`, `S_IFDIR` | host test of `open` of a directory | closed: `strerror` names `EROFS` and `ETIMEDOUT` and an unknown code carries its number; `stat`/`fstat` set `S_IFDIR` from `vfs_statx.type` (1 file, 2 dir), `test_libc_user` checks `open`+`fstat`+`stat` on a directory, `strerror(ENOTSUP)` and an unknown code |
 | D3 | the `x` bit of the directories of a path is not walked | every directory on the way down | host tests: 0700, 0711, 0755 | open |
 | D4 | `readlink` answers `EINVAL` | a real `readlink` | host test of a link and of `EINVAL` | open |
