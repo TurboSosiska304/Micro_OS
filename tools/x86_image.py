@@ -64,6 +64,7 @@ PROGRAMS = [
     "poll",
     "mmap",
     "big",
+    "fbtest",
     # The lane of 1.8 of the library: the directory of the task (call 48),
     # the heap that grows with brk, and the memory limit a program charges it
     # to. The three are programs of the library and not of the port.
