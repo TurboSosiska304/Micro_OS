@@ -11,6 +11,8 @@
 #ifndef MICRO_OS_KERNEL_PORT_POWER_H
 #define MICRO_OS_KERNEL_PORT_POWER_H
 
+#include <stdbool.h>
+
 /*
  * What the machine is asked to become. The three are not one call with a
  * flag, because a port may have one of them and not another: a board with
@@ -31,6 +33,14 @@ void k_port_halt(void);
 
 /* Reset the board. Does not return. */
 void k_port_reset(void);
+
+/*
+ * Whether this port can take the machine down in the way the action names.
+ * A process of the host is not a board: it answers false, and the kernel
+ * refuses the request with a honest error instead of leaving the process on
+ * the floor. A port that answers true must not return from k_port_power().
+ */
+bool k_port_power_supported(enum k_power_action action);
 
 /*
  * The last step of the clean end (kernel/power.h): do what the action

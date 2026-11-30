@@ -451,7 +451,22 @@ long uptime(void)
 
 int reboot(void)
 {
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_POWER, KSYS_POWER_REBOOT, 0, 0, 0, 0, 0));
+}
+
+int reboot_hard(void)
+{
     return (int)__ulibc_result(__ulibc_syscall6(KSYS_REBOOT, 0, 0, 0, 0, 0, 0));
+}
+
+int poweroff(void)
+{
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_POWER, KSYS_POWER_OFF, 0, 0, 0, 0, 0));
+}
+
+int halt(void)
+{
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_POWER, KSYS_POWER_HALT, 0, 0, 0, 0, 0));
 }
 
 int execve(const char *path, char *const argv[], char *const envp[])

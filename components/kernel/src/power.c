@@ -118,6 +118,11 @@ int k_power_shutdown(enum k_power_action action, bool force)
         return KERR_BUSY;
     }
 
+    if (!k_port_power_supported(action)) {
+        kwarn("power: %s: this port cannot take the machine down", name);
+        return KERR_NOTSUP;
+    }
+
     g_ending = true;
 
     kinfo("power: the machine goes down: %s", name);

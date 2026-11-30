@@ -32,7 +32,7 @@
 # second door of stat, ADR 0013).
 
 # The number of the calls, compared with ksys_count().
-count 56
+count 57
 
 # The table: number name arity result.
 #
@@ -103,6 +103,7 @@ ksys 52 getpgid 1 int
 ksys 53 setpgid 2 int
 ksys 54 fsync 1 int
 ksys 55 setsid 0 int
+ksys 56 power 2 int
 
 # The errors (kernel/errno.h). EEXIST and ESRCH share the number -3, which is
 # why there are two names on one line of the header: the frozen table had the
@@ -188,6 +189,13 @@ const KSYS_PAGE_SIZE 4096
 # POSIX, so a program that knows the one contract knows the other.
 const KSYS_CLOCK_REALTIME 0
 const KSYS_CLOCK_MONOTONIC 1
+
+# The action and the flags of the clean power call 56 (kernel/ksys.h). The
+# action numbers are the ABI of the call, not the kernel's enum k_power_action.
+const KSYS_POWER_OFF 0
+const KSYS_POWER_HALT 1
+const KSYS_POWER_REBOOT 2
+const KSYS_POWER_FORCE 1
 
 # The header of a program image (kernel/exec.h): the magic as the four bytes
 # of the file read as a little-endian word, the version, the size of the
