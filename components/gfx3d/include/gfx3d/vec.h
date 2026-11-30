@@ -41,7 +41,9 @@ typedef struct gfx3d_vec4 {
 /* Convert an integer to Q16.16. */
 static inline gfx3d_fixed_t gfx3d_fixed_from_int(int32_t value)
 {
-    return (gfx3d_fixed_t)((gfx3d_wide_t)value << 16);
+    /* A multiply and not a shift: a negative value shifted left is not defined
+     * by the language, and the sanitizer of the suite says so. */
+    return (gfx3d_fixed_t)((gfx3d_wide_t)value * 65536);
 }
 
 /* Convert Q16.16 to an integer by truncating toward zero. */
@@ -93,7 +95,7 @@ static inline gfx3d_fixed_t gfx3d_fixed_div(gfx3d_fixed_t a, gfx3d_fixed_t b, bo
     }
 
     {
-        gfx3d_wide_t numerator = ((gfx3d_wide_t)a << 16);
+        gfx3d_wide_t numerator = ((gfx3d_wide_t)a * 65536);
         gfx3d_wide_t quotient;
 
         /* Round to nearest, away from zero, before truncating the quotient. */

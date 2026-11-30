@@ -405,7 +405,7 @@ static gfx3d_fixed_t inv_div(gfx3d_wide_t adj, gfx3d_wide_t det)
      * is the Q16.16 inverse element, and the ±1 LSB gate tolerance covers the
      * rounding that comes from keeping 2x2 minors in Q16.16.
      */
-    gfx3d_wide_t numerator = adj << 16;
+    gfx3d_wide_t numerator = adj * 65536;
     gfx3d_wide_t abs_det = det < 0 ? -det : det;
 
     if ((numerator >= 0) == (det >= 0)) {
