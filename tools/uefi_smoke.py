@@ -246,7 +246,13 @@ class Machine:
 
         while marker not in self.pending:
             if time.monotonic() >= deadline:
-                raise MachineError(f"the machine wrote nothing in {timeout:.0f} s")
+                # The console that said nothing may have said the reason and
+                # stopped before the marker: the tail travels with the error,
+                # because a gate that fails blind is a gate somebody re-runs
+                # until it passes.
+                tail = self.transcript[-2000:]
+                raise MachineError(
+                    f"the machine wrote nothing in {timeout:.0f} s; the console said:\n{tail}")
 
             self._read(timeout)
 
