@@ -1973,6 +1973,19 @@ static k_ssize_t sys_setpgid(ksys_arg_t pid, ksys_arg_t pgid, ksys_arg_t a2, ksy
     return (k_ssize_t)task_setpgid((k_u32_t)pid, (k_u32_t)pgid);
 }
 
+static k_ssize_t sys_setsid(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
+                            ksys_arg_t a4, ksys_arg_t a5)
+{
+    K_UNUSED(a0);
+    K_UNUSED(a1);
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    return (k_ssize_t)task_setsid();
+}
+
 /* --- the credentials of the caller --- */
 
 /*
@@ -3232,6 +3245,7 @@ void ksys_init(void)
     ksys_register(KSYS_GETPGID, "getpgid", sys_getpgid);
     ksys_register(KSYS_SETPGID, "setpgid", sys_setpgid);
     ksys_register(KSYS_FSYNC, "fsync", sys_fsync);
+    ksys_register(KSYS_SETSID, "setsid", sys_setsid);
 }
 
 /* --- the wrappers --- */
@@ -3397,6 +3411,11 @@ k_i32_t ksys_getpgid(k_u32_t pid)
 int ksys_setpgid(k_u32_t pid, k_u32_t pgid)
 {
     return (int)ksys_call(KSYS_SETPGID, (ksys_arg_t)pid, (ksys_arg_t)pgid, 0, 0, 0, 0);
+}
+
+k_i32_t ksys_setsid(void)
+{
+    return (k_i32_t)ksys_call(KSYS_SETSID, 0, 0, 0, 0, 0, 0);
 }
 
 int ksys_waitpid(int pid, int *status, int flags)

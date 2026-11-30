@@ -44,5 +44,6 @@ typedef int sig_atomic_t;
 
 sighandler_t signal(int number, sighandler_t handler);
 int raise(int number);
+int kill(pid_t pid, int number);
 
 #endif /* MICRO_OS_LIBC_USER_SIGNAL_H */

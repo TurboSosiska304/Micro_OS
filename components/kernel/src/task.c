@@ -657,6 +657,44 @@ int task_setpgid(k_u32_t pid, k_u32_t pgid)
     return 0;
 }
 
+k_i32_t task_setsid(void)
+{
+    struct task *self = task_self();
+    k_u32_t old_sid;
+
+    if (self == NULL) {
+        return KERR_PERM;
+    }
+
+    k_port_enter_critical();
+    /*
+     * POSIX: EPERM if the caller is already a process group leader. A fresh
+     * session makes the caller the leader of the session and of a new process
+     * group, both named by its pid, so a group leader cannot join it without
+     * leaving its own group unnamed.
+     */
+    if (self->pid == self->pgid) {
+        k_port_exit_critical();
+        return KERR_PERM;
+    }
+    old_sid = self->sid;
+    self->sid = self->pid;
+    self->pgid = self->pid;
+    k_port_exit_critical();
+
+    /*
+     * Detach the controlling terminal of the old session. This tree has no
+     * separate "controlling tty" field on the task: the console tty keeps a
+     * session id and foreground group, and a task with its own tty state keeps
+     * them there. We clear the tty's session owner when it belonged to the old
+     * session. A task that was never attached to a tty, or a console whose
+     * session model is shared, is left as it was.
+     */
+    k_tty_detach_sid(old_sid);
+
+    return (k_i32_t)self->sid;
+}
+
 /*
  * The trampoline: every task starts running here. It marks the task as
  * running and calls the user entry point.

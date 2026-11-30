@@ -1206,6 +1206,135 @@ static void test_clock_and_usage(void)
     KT_CHECK(usage.utime_ms >= spent + 5u);
 }
 
+/*
+ * setsid (number 55): a child task that is not a process group leader becomes
+ * the leader of a new session and of a new process group, both named by its
+ * own pid. A process group leader is refused with EPERM.
+ */
+static atomic_int g_setsid_child_sid;
+static atomic_int g_setsid_child_pgid;
+static atomic_int g_setsid_child_pid;
+static atomic_int g_setsid_child_rc;
+static atomic_int g_setsid_done;
+
+static void setsid_child(void *arg)
+{
+    struct task *self = task_self();
+
+    K_UNUSED(arg);
+
+    g_setsid_child_pid = self != NULL ? (int)self->pid : -1;
+    g_setsid_child_rc = (int)ksys_setsid();
+    if (self != NULL) {
+        g_setsid_child_sid = (int)self->sid;
+        g_setsid_child_pgid = (int)self->pgid;
+    }
+    g_setsid_done = 1;
+    task_exit(0);
+}
+
+static void test_setsid(void)
+{
+    struct task *child;
+    int waited;
+    int status = -1;
+
+    ktest_begin("ksys: setsid makes a new session and pgid in a child task");
+
+    setup();
+    g_setsid_child_sid = -1;
+    g_setsid_child_pgid = -1;
+    g_setsid_child_pid = -1;
+    g_setsid_child_rc = -1;
+    g_setsid_done = 0;
+
+    child = task_create("setsid", setsid_child, NULL, TASK_PRIO_DEFAULT);
+    KT_CHECK(child != NULL);
+    if (child == NULL) {
+        teardown();
+        return;
+    }
+
+    for (waited = 0; waited < 10000 && g_setsid_done == 0; waited++) {
+        k_sched_sleep_ms(1);
+    }
+
+    KT_CHECK_INT_EQ(g_setsid_done, 1);
+    KT_CHECK(g_setsid_child_pid > 0);
+    KT_CHECK_INT_EQ(g_setsid_child_rc, g_setsid_child_pid);
+    KT_CHECK_INT_EQ(g_setsid_child_sid, g_setsid_child_pid);
+    KT_CHECK_INT_EQ(g_setsid_child_pgid, g_setsid_child_pid);
+
+    {
+        int child_pid = (int)child->pid;
+
+        KT_CHECK_INT_EQ(ksys_waitpid(child_pid, &status, 0), child_pid);
+    }
+
+    /*
+     * A process group leader cannot create a new session: the group would lose
+     * its name. The test runner task is a normal task; make it a group leader
+     * explicitly to check EPERM, then restore it.
+     */
+    {
+        struct task *self = task_self();
+        k_u32_t old_pgid = self != NULL ? self->pgid : 0;
+
+        KT_CHECK(self != NULL);
+        if (self != NULL) {
+            self->pgid = self->pid;
+            KT_CHECK_INT_EQ(ksys_setsid(), KERR_PERM);
+            self->pgid = old_pgid;
+        }
+    }
+
+    teardown();
+}
+
+/*
+ * The libc kill() wrapper: it goes through the syscall and delivers SIGTERM to
+ * a child task, which the parent then reaps with the 128+sig status.
+ */
+static void kill_wrap_victim(void *arg)
+{
+    K_UNUSED(arg);
+
+    for (;;) {
+        (void)ksys_sleep(5);
+    }
+}
+
+static void test_kill_wrapper(void)
+{
+    struct task *child;
+    int child_pid;
+    int status = -1;
+    int rc;
+
+    ktest_begin("ksys: kill() wrapper delivers SIGTERM to a child task");
+
+    setup();
+
+    child = task_create("kwrap", kill_wrap_victim, NULL, TASK_PRIO_DEFAULT);
+    KT_CHECK(child != NULL);
+    if (child == NULL) {
+        teardown();
+        return;
+    }
+    child_pid = (int)child->pid;
+
+    {
+        extern int kill(int pid, int sig);
+
+        rc = kill(child_pid, KSYS_SIGTERM);
+    }
+    KT_CHECK_INT_EQ(rc, 0);
+    KT_CHECK_INT_EQ(ksys_waitpid(child_pid, &status, 0), child_pid);
+    KT_CHECK_INT_EQ(status, 128 + KSYS_SIGTERM);
+
+    teardown();
+}
+
 void test_ksys_process(void)
 {
     test_fork_wait();
@@ -1223,6 +1352,8 @@ void test_ksys_process(void)
     test_signal_chld();
     test_chdir_fork();
     test_clock_and_usage();
+    test_setsid();
+    test_kill_wrapper();
 #if KERNEL_EXEC
     test_execve();
     test_execve_setuid();

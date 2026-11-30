@@ -205,6 +205,13 @@ void k_tty_close(void);
 k_u32_t k_tty_fg_pgrp(void);
 int k_tty_set_fg_pgrp(k_u32_t pgid);
 
+/*
+ * Detach the controlling terminal of the session `sid`: the tty that named it
+ * as its session owner drops that owner and its foreground group. Used by
+ * setsid() so the new session leader has no controlling terminal.
+ */
+void k_tty_detach_sid(k_u32_t sid);
+
 /* The mode the tty of the machine starts in, and the one `cfmakeraw` makes.
  * They are here and not in the library because the kernel gives a fresh task
  * the console's defaults and a test checks them without a program. */

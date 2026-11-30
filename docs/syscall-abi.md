@@ -159,6 +159,7 @@ chose.
 | 52 | `getpgid` | `pid` | the process group of `pid` (0 for the caller), or an error |
 | 53 | `setpgid` | `pid, pgid` | 0, or an error |
 | 54 | `fsync` | `fd` | 0, or an error |
+| 55 | `setsid` | - | the new session id, or an error |
 
 The numbers 0 to 22 are frozen, 23 to 26 were the next free ones; pipes took
 27 and 28 (ADR 0014), signals the three after them (ADR 0015), the limits of
@@ -172,8 +173,14 @@ the owner (ADR 0044). The process group of a task took 52 and 53, the minimal
 slice of job control: a tty has a foreground group and Ctrl+C is delivered to
 it. `fsync` took 54: it brings the data and the metadata of an open file to
 the medium and answers `KERR_NOTSUP` when the medium or the filesystem cannot
-make that promise. A call that is not in the table is `ENOSYS`, never a guess
-at what it might have meant.
+make that promise. `setsid` took 55: it makes the caller the leader of a new
+session and of a new process group (both its pid) and detaches it from its
+controlling terminal; it answers `EPERM` when the caller is already a process
+group leader. The tree has no separate controlling-tty field on the task -
+the console tty carries a session id and a foreground group, and a task with
+its own tty state carries them there - so the detach clears that owner when it
+belonged to the old session. A call that is not in the table is `ENOSYS`,
+never a guess at what it might have meant.
 
 ## The control commands of `ioctl`
 

@@ -1034,6 +1034,30 @@ int k_tty_set_fg_pgrp(k_u32_t pgid)
     return found ? 0 : KERR_PERM;
 }
 
+void k_tty_detach_sid(k_u32_t sid)
+{
+    struct task *self = task_self();
+    struct k_tty *tty;
+
+    if (sid == 0) {
+        return;
+    }
+
+    k_port_enter_critical();
+    if (g_console.sid == sid) {
+        g_console.sid = 0;
+        g_console.fg_pgrp = 0;
+    }
+    if (self != NULL && self->tty_state != NULL) {
+        tty = self->tty_state;
+        if (tty->sid == sid) {
+            tty->sid = 0;
+            tty->fg_pgrp = 0;
+        }
+    }
+    k_port_exit_critical();
+}
+
 void k_tty_task_exit(struct task *t)
 {
     if (t == NULL) {
