@@ -629,10 +629,14 @@ static void test_raster_bounds(void)
     gfx3d_target_clear_depth(&t);
 
     /* A large triangle that extends far outside the 4x4 target. */
-    gfx3d_draw_triangle(
-        &t, (gfx3d_vertex){(gfx3d_fixed_t)(-10 * 65536), (gfx3d_fixed_t)(-10 * 65536), 0, 0xFFFF},
-        (gfx3d_vertex){(gfx3d_fixed_t)(20 * 65536), (gfx3d_fixed_t)(-10 * 65536), 0, 0xFFFF},
-        (gfx3d_vertex){(gfx3d_fixed_t)(-10 * 65536), (gfx3d_fixed_t)(20 * 65536), 0, 0xFFFF}, NULL);
+    gfx3d_draw_triangle(&t,
+                        (gfx3d_vertex){(gfx3d_fixed_t)(-10 * 65536), (gfx3d_fixed_t)(-10 * 65536),
+                                       0, 0xFFFF, 0, 0, 0},
+                        (gfx3d_vertex){(gfx3d_fixed_t)(20 * 65536), (gfx3d_fixed_t)(-10 * 65536), 0,
+                                       0xFFFF, 0, 0, 0},
+                        (gfx3d_vertex){(gfx3d_fixed_t)(-10 * 65536), (gfx3d_fixed_t)(20 * 65536), 0,
+                                       0xFFFF, 0, 0, 0},
+                        NULL);
 
     /* Guard pixels outside the target width but inside the stride must remain
      * untouched, proving the rasterizer never writes past width. */
@@ -671,11 +675,11 @@ static void test_raster_backface(void)
      * the triangle is a back face and must be culled. */
     gfx3d_draw_triangle(&t,
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536 + 32768),
-                                       (gfx3d_fixed_t)(1 * 65536 + 32768), 0, 0xF800},
+                                       (gfx3d_fixed_t)(1 * 65536 + 32768), 0, 0xF800, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(2 * 65536 + 32768),
-                                       (gfx3d_fixed_t)(6 * 65536 + 32768), 0, 0xF800},
+                                       (gfx3d_fixed_t)(6 * 65536 + 32768), 0, 0xF800, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(6 * 65536 + 32768),
-                                       (gfx3d_fixed_t)(2 * 65536 + 32768), 0, 0xF800},
+                                       (gfx3d_fixed_t)(2 * 65536 + 32768), 0, 0xF800, 0, 0, 0},
                         &culled);
 
     for (y = 0; y < H; y++) {
@@ -770,19 +774,19 @@ static void test_raster_depth(void)
      * triangle (1,1),(7,1),(1,7). */
     gfx3d_draw_triangle(&t,
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536), (gfx3d_fixed_t)(1 * 65536),
-                                       (gfx3d_fixed_t)(2 * 65536), far_color},
+                                       (gfx3d_fixed_t)(2 * 65536), far_color, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(7 * 65536), (gfx3d_fixed_t)(1 * 65536),
-                                       (gfx3d_fixed_t)(2 * 65536), far_color},
+                                       (gfx3d_fixed_t)(2 * 65536), far_color, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536), (gfx3d_fixed_t)(7 * 65536),
-                                       (gfx3d_fixed_t)(2 * 65536), far_color},
+                                       (gfx3d_fixed_t)(2 * 65536), far_color, 0, 0, 0},
                         NULL);
     gfx3d_draw_triangle(&t,
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536), (gfx3d_fixed_t)(1 * 65536),
-                                       (gfx3d_fixed_t)(1 * 65536), near_color},
+                                       (gfx3d_fixed_t)(1 * 65536), near_color, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(7 * 65536), (gfx3d_fixed_t)(1 * 65536),
-                                       (gfx3d_fixed_t)(1 * 65536), near_color},
+                                       (gfx3d_fixed_t)(1 * 65536), near_color, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536), (gfx3d_fixed_t)(7 * 65536),
-                                       (gfx3d_fixed_t)(1 * 65536), near_color},
+                                       (gfx3d_fixed_t)(1 * 65536), near_color, 0, 0, 0},
                         NULL);
 
     center = pixels[cy * W + cx];
@@ -791,11 +795,11 @@ static void test_raster_depth(void)
     /* Draw far over near: far must not replace near. */
     gfx3d_draw_triangle(&t,
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536), (gfx3d_fixed_t)(1 * 65536),
-                                       (gfx3d_fixed_t)(3 * 65536), far_color},
+                                       (gfx3d_fixed_t)(3 * 65536), far_color, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(7 * 65536), (gfx3d_fixed_t)(1 * 65536),
-                                       (gfx3d_fixed_t)(3 * 65536), far_color},
+                                       (gfx3d_fixed_t)(3 * 65536), far_color, 0, 0, 0},
                         (gfx3d_vertex){(gfx3d_fixed_t)(1 * 65536), (gfx3d_fixed_t)(7 * 65536),
-                                       (gfx3d_fixed_t)(3 * 65536), far_color},
+                                       (gfx3d_fixed_t)(3 * 65536), far_color, 0, 0, 0},
                         NULL);
     center = pixels[cy * W + cx];
     check_int("farther does not replace", __LINE__, (int32_t)center, (int32_t)near_color);

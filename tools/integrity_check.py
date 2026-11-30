@@ -108,6 +108,10 @@ BINARY_EXTENSIONS = {
     ".jpg",
     ".jpeg",
     ".gif",
+    # A PPM of the corpus is the P6 form of the golden frames: a binary run of
+    # three bytes a pixel with no NUL in a picture of one flat colour, so the
+    # UTF-8 check would read it as text and stop the release.
+    ".ppm",
     ".ico",
     ".pdf",
     ".zip",
