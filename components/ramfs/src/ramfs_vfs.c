@@ -999,6 +999,30 @@ static int ramfs_vfs_statx(void *ctx, const char *path, struct vfs_statx *out)
     return 0;
 }
 
+static int ramfs_vfs_fstat(void *ctx, struct vfs_file *file, struct vfs_statx *out)
+{
+    struct ramfs_file *rf = (struct ramfs_file *)file->priv;
+    struct ramfs_node *node;
+
+    K_UNUSED(ctx);
+
+    if (file == NULL || out == NULL || rf == NULL) {
+        return KERR_INVAL;
+    }
+
+    k_mutex_lock(&g_lock);
+    node = rf->node;
+    if (node == NULL) {
+        k_mutex_unlock(&g_lock);
+        return KERR_BADF;
+    }
+
+    memset(out, 0, sizeof(*out));
+    fill_statx(node, out);
+    k_mutex_unlock(&g_lock);
+    return 0;
+}
+
 static int ramfs_vfs_mkdir(void *ctx, const char *path)
 {
     char buf[VFS_PATH_MAX];
@@ -1426,6 +1450,7 @@ static const struct vfs_operations g_ramfs_ops = {
     .readdir = ramfs_vfs_readdir,
     .stat = ramfs_vfs_stat,
     .statx = ramfs_vfs_statx,
+    .fstat = ramfs_vfs_fstat,
     .mkdir = ramfs_vfs_mkdir,
     .unlink = ramfs_vfs_unlink,
     .rmdir = ramfs_vfs_rmdir,

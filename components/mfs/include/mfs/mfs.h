@@ -640,6 +640,9 @@ int mfs_rmdir(const char *path);
  */
 int mfs_rename(const char *from, const char *to);
 int mfs_stat(const char *path, struct mfs_inode *out, struct mfs_dirent *dirent);
+/* The same information for an open file: the descriptor already names the
+ * record, so the lookup of a path is not repeated. */
+int mfs_fstat(struct mfs_file *file, struct mfs_inode *out, struct mfs_dirent *dirent);
 int mfs_list(const char *path, struct mfs_dirent *out, k_size_t max);
 
 /*

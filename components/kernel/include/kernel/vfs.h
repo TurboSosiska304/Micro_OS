@@ -183,6 +183,13 @@ struct vfs_operations {
      * not have.
      */
     int (*statx)(void *ctx, const char *path, struct vfs_statx *out);
+    /*
+     * The information about an open file. The descriptor already names the
+     * record, so the filesystem reads it directly instead of walking the
+     * path again: a rename that moved the name after the open does not
+     * change the object the descriptor holds.
+     */
+    int (*fstat)(void *ctx, struct vfs_file *file, struct vfs_statx *out);
     int (*mkdir)(void *ctx, const char *path);
     int (*unlink)(void *ctx, const char *path);
     /*
@@ -445,6 +452,12 @@ int vfs_stat(const char *path, struct vfs_stat *out);
  * what "unknown" is in this contract.
  */
 int vfs_statx(const char *path, struct vfs_statx *out);
+/*
+ * The information about an open file. The descriptor already names the
+ * record of the filesystem, so the call goes through the open file and not
+ * through a path lookup.
+ */
+int vfs_fstat(struct vfs_file *file, struct vfs_statx *out);
 /*
  * Create, remove or change an object. Every directory of the path is walked
  * and its `x` bit is checked first, exactly as for the calls above: the

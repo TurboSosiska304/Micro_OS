@@ -5435,6 +5435,42 @@ int mfs_stat(const char *path, struct mfs_inode *out, struct mfs_dirent *dirent)
     return rc;
 }
 
+int mfs_fstat(struct mfs_file *file, struct mfs_inode *out, struct mfs_dirent *dirent)
+{
+    struct mfs_inode inode;
+    int rc;
+
+    if (file == NULL) {
+        return MFS_EINVAL;
+    }
+
+    mfs_lock();
+
+    if (!g.mounted) {
+        mfs_unlock();
+        return MFS_EINVAL;
+    }
+
+    rc = inode_read(file->inode, &inode);
+    if (rc == MFS_OK) {
+        if (dirent != NULL) {
+            memset(dirent, 0, sizeof(*dirent));
+            dirent->inode = file->inode;
+            dirent->size = inode.size;
+            dirent->mode = mfs_inode_mode(&inode);
+            dirent->owner = mfs_inode_owner(&inode);
+            dirent->group = mfs_inode_group(&inode);
+        }
+        if (out != NULL) {
+            *out = inode;
+        }
+    }
+
+    mfs_unlock();
+
+    return rc;
+}
+
 int mfs_chmod(const char *path, k_u32_t mode)
 {
     int rc;
