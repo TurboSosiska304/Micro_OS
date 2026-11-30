@@ -91,6 +91,7 @@ struct pkg_options {
     bool download_only;
     bool dry_run;
     bool allow_downgrade;
+    bool reinstall;
     bool force;
     bool offline;
     bool help;
@@ -129,8 +130,9 @@ static void usage(void)
                   "  log                      what was installed, removed and when\n"
                   "\n"
                   "  --noconfirm --needed --download-only --dry-run --allow-downgrade\n"
-                  "  --ignore NAME --force --offline --root DIR --repo NAME --cachedir DIR\n"
-                  "  --color auto|always|never --quiet --verbose --help --version\n");
+                  "  --reinstall --ignore NAME --force --offline --root DIR --repo NAME\n"
+                  "  --cachedir DIR --color auto|always|never --quiet --verbose --help\n"
+                  "  --version\n");
 }
 
 static bool option_value(int argc, char **argv, int *index, const char *inline_value,
@@ -189,6 +191,7 @@ static bool parse_long(struct pkg_options *options, int argc, char **argv, int *
         {"--download-only", &options->download_only},
         {"--dry-run", &options->dry_run},
         {"--allow-downgrade", &options->allow_downgrade},
+        {"--reinstall", &options->reinstall},
         {"--force", &options->force},
         {"--offline", &options->offline},
         {"--quiet", &options->quiet},
@@ -977,6 +980,13 @@ static int verify_and_install(struct pkg_options *options, const struct pkg_plan
         return PKG_EIO;
     }
 
+    if (!plan->have_installed && pkg_exists(target) && !options->force) {
+        pkg_error("%s is already there and is not owned by %s (use --force to overwrite it)",
+                  target, plan->entry.name);
+        kmm_free(data);
+        return PKG_EEXIST;
+    }
+
     rc = commit_file(target, data, size);
     kmm_free(data);
 
@@ -1123,8 +1133,8 @@ static int install_entry(struct pkg_options *options, const char *repo,
             return PKG_OK;
         }
 
-        if (plan.reinstall && !options->force) {
-            pkg_say("%s is up to date (--force reinstalls it)", entry->name);
+        if (plan.reinstall && !options->reinstall) {
+            pkg_say("%s is up to date (--reinstall reinstalls it)", entry->name);
             return PKG_OK;
         }
     }
@@ -1383,8 +1393,8 @@ static int command_local(struct pkg_options *options)
             return KSHELL_ERROR;
         }
 
-        if (plan.have_installed && plan.reinstall && !options->force) {
-            pkg_say("%s is up to date (--force reinstalls it)", entry.name);
+        if (plan.have_installed && plan.reinstall && !options->reinstall) {
+            pkg_say("%s is up to date (--reinstall reinstalls it)", entry.name);
             continue;
         }
 
@@ -2054,11 +2064,14 @@ static const struct kshell_help g_pkg_help = {
               "  log                      what was installed, removed and when\n"
               "\n"
               "  --noconfirm --needed --download-only --dry-run --allow-downgrade\n"
-              "  --ignore NAME --force --offline --root DIR --repo NAME --cachedir DIR\n"
-              "  --color auto|always|never --quiet --verbose --help --version\n"
+              "  --reinstall --ignore NAME --force --offline --root DIR --repo NAME\n"
+              "  --cachedir DIR --color auto|always|never --quiet --verbose --help\n"
+              "  --version\n"
               "\n"
               "A package without a valid signature does not install, and --nosignature\n"
               "is not a flag. A volume without rename installs in place, with a warning.\n"
+              "--reinstall installs the same version again; --force allows overwriting a\n"
+              "file that is already there but is not owned by this package.\n"
               "A program that asks for the identity of its owner (the setuid flag of its\n"
               "image) installs as root and by root only (ADR 0053).\n",
     .owns_short_h = false,

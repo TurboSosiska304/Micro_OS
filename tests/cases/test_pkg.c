@@ -617,9 +617,9 @@ static void test_local_install(void)
         run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox", NULL, NULL),
         KSHELL_OK);
 
-    /* --force replaces it with the very same bytes, through the rename. */
+    /* --reinstall replaces it with the very same bytes, through the rename. */
     KT_CHECK_INT_EQ(run("--root", TEST_ROOT, "-U", TEST_ROOT "/repo/hello-1.0.0-x86_64.mox",
-                        "--force", NULL, NULL),
+                        "--reinstall", NULL, NULL),
                     KSHELL_OK);
 
     drop_tree();
@@ -655,7 +655,7 @@ static void test_bad_signature(void)
     signature[3] ^= 0x40u;
     KT_CHECK_INT_EQ(file_write(sig_path, signature, sizeof(signature)), (int)sizeof(signature));
 
-    rc = run("--root", TEST_ROOT, "-U", path, "--force", NULL);
+    rc = run("--root", TEST_ROOT, "-U", path, "--reinstall", NULL);
     KT_CHECK_INT_EQ(rc, KSHELL_ERROR);
 
     /* The program is the one of the good install, byte for byte. */
