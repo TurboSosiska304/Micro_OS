@@ -881,6 +881,11 @@ bool k_tty_console_claimed(void)
     return g_console.owner != 0;
 }
 
+k_u32_t k_tty_console_owner(void)
+{
+    return g_console.owner;
+}
+
 bool k_tty_input_ready(void)
 {
     struct k_tty *tty = tty_current();

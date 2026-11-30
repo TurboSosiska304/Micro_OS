@@ -459,6 +459,13 @@ x86-shell-smoke: x86-disk
 	python3 tools/x86_shell_smoke.py --image $(X86_PROGRAMS_IMAGE) --build $(X86_BUILD) \
 		--disk $(X86_DISK_BUS) --timeout 120
 
+# The 2.7 P3-L2 gate: /bin/sh is a userland program (ring 3), started from the
+# kernel shell with exec, able to run builtins and external commands, and to
+# return to the kernel shell on exit.
+x86-sh-smoke: x86-disk
+	python3 tools/x86_sh_smoke.py --build $(X86_BUILD) --image $(X86_PROGRAMS_IMAGE) \
+		--disk $(X86_DISK_BUS) --timeout 180
+
 # The 2.7 release gate: a person builds a program outside the kernel tree
 # with the SDK, puts it on the volume as a file, and the machine runs it by
 # name without the kernel being rebuilt. The smoke builds the program, checks

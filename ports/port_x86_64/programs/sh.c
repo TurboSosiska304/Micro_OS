@@ -1,0 +1,440 @@
+/*
+ * Micro OS — /bin/sh, a small shell that is a userland program.
+ *
+ * It is the 2.7 P3-L2 gate: a shell that lives in /bin as a MOX1 image,
+ * runs in ring 3 like any other program, and gives a person a line to type
+ * at. The kernel shell stays the shell of the machine; this one is a
+ * program the kernel shell can start with `exec /bin/sh`.
+ *
+ * What it does:
+ *   - prints "$ " and reads a line from stdin; EOF exits;
+ *   - splits words by whitespace, with minimal single/double quote pairing
+ *     (no backslash escaping, no $-expansion, no globbing — a quote ends at
+ *     the matching quote or at end of line);
+ *   - builtins: cd, exit, export NAME=VALUE, help;
+ *   - external commands: search PATH (/bin:/bin/ports:/usr/bin default, or
+ *     $PATH from the environment), fork() + execve(), parent waitpid();
+ *     the status is printed only when it is not 0;
+ *   - redirects: > file and < file via open+dup2.
+ *
+ * What it does not do in this strip: pipes, &&, ;, job control, command
+ * substitution, here-docs, backslash escaping, globbing. A line is one
+ * simple command.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define SH_LINE_MAX 512
+#define SH_ARGS_MAX 64
+#define SH_PATH_MAX 256
+
+static unsigned long sh_cpl(void)
+{
+    unsigned short cs;
+
+    __asm__ volatile("mov %%cs, %0" : "=r"(cs));
+    return (unsigned long)(cs & 3u);
+}
+
+static void sh_prompt(void)
+{
+    const char prompt[] = "$ ";
+    (void)write(STDOUT_FILENO, prompt, sizeof(prompt) - 1);
+}
+
+/* Read one line from fd 0 into buf[0..cap-1], NUL-terminated. Returns the
+ * number of bytes before NUL, or -1 on EOF/error with no data read. */
+static int sh_readline(char *buf, int cap)
+{
+    int len = 0;
+
+    if (cap <= 0) {
+        return -1;
+    }
+
+    while (len < cap - 1) {
+        char c;
+        ssize_t got = read(STDIN_FILENO, &c, 1);
+
+        if (got <= 0) {
+            if (len == 0) {
+                return -1;
+            }
+            break;
+        }
+        if (c == '\r') {
+            continue;
+        }
+        if (c == '\n') {
+            break;
+        }
+        buf[len++] = c;
+    }
+
+    buf[len] = '\0';
+    return len;
+}
+
+/* Parse a line into argv words in-place. Supports single and double quotes
+ * with no backslash escaping. Returns argc. Sets *in_path / *out_path to
+ * redirection targets (or NULL) and removes them from argv. */
+static int sh_parse(char *line, char **argv, int max_args, char **in_path, char **out_path)
+{
+    int argc = 0;
+    char *p = line;
+
+    *in_path = NULL;
+    *out_path = NULL;
+
+    while (*p != '\0') {
+        char *start;
+        char quote = 0;
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+
+        /* Redirection tokens: >file, > file, <file, < file. */
+        if (*p == '>' || *p == '<') {
+            char op = *p++;
+            char *target;
+
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+            target = p;
+            if (*p == '"' || *p == '\'') {
+                quote = *p++;
+                target = p;
+                while (*p != '\0' && *p != quote) {
+                    p++;
+                }
+                if (*p == quote) {
+                    *p++ = '\0';
+                }
+            } else {
+                while (*p != '\0' && *p != ' ' && *p != '\t') {
+                    p++;
+                }
+                if (*p != '\0') {
+                    *p++ = '\0';
+                }
+            }
+            if (op == '<') {
+                *in_path = target;
+            } else {
+                *out_path = target;
+            }
+            continue;
+        }
+
+        if (argc >= max_args - 1) {
+            break;
+        }
+
+        start = p;
+        while (*p != '\0') {
+            if (quote != 0) {
+                if (*p == quote) {
+                    char *src = p + 1;
+                    char *dst = p;
+                    while (*src != '\0') {
+                        *dst++ = *src++;
+                    }
+                    *dst = '\0';
+                    quote = 0;
+                    continue;
+                }
+                p++;
+            } else if (*p == '"' || *p == '\'') {
+                quote = *p;
+                {
+                    char *src = p + 1;
+                    char *dst = p;
+                    while (*src != '\0') {
+                        *dst++ = *src++;
+                    }
+                    *dst = '\0';
+                }
+                continue;
+            } else if (*p == ' ' || *p == '\t') {
+                break;
+            } else {
+                p++;
+            }
+        }
+
+        if (*p != '\0') {
+            *p++ = '\0';
+        }
+        argv[argc++] = start;
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+static int sh_builtin_cd(int argc, char **argv)
+{
+    const char *dir = "/";
+
+    if (argc > 1 && argv[1] != NULL && argv[1][0] != '\0') {
+        dir = argv[1];
+    } else {
+        const char *home = getenv("HOME");
+        if (home != NULL && home[0] != '\0') {
+            dir = home;
+        }
+    }
+
+    if (chdir(dir) != 0) {
+        fprintf(stderr, "cd: %s: %s\n", dir, strerror(errno));
+        return 1;
+    }
+
+    return 0;
+}
+
+static int sh_builtin_export(int argc, char **argv)
+{
+    int i;
+
+    if (argc < 2) {
+        extern char **environ;
+        char **e = environ;
+
+        while (e != NULL && *e != NULL) {
+            puts(*e);
+            e++;
+        }
+        return 0;
+    }
+
+    for (i = 1; i < argc; i++) {
+        char *eq = strchr(argv[i], '=');
+
+        if (eq == NULL) {
+            fprintf(stderr, "export: %s: not NAME=VALUE\n", argv[i]);
+            return 1;
+        }
+        *eq = '\0';
+        if (setenv(argv[i], eq + 1, 1) != 0) {
+            *eq = '=';
+            fprintf(stderr, "export: %s: %s\n", argv[i], strerror(errno));
+            return 1;
+        }
+        *eq = '=';
+    }
+
+    return 0;
+}
+
+static void sh_builtin_help(void)
+{
+    puts("builtins: cd [dir], exit [n], export NAME=VALUE, help");
+    puts("redirects: < file, > file");
+    puts("no pipes, no &&, no ; in this strip");
+}
+
+static int sh_resolve(const char *cmd, char *out, size_t cap)
+{
+    const char *path;
+    const char *p;
+
+    if (cmd == NULL || cmd[0] == '\0') {
+        return -1;
+    }
+    if (strchr(cmd, '/') != NULL) {
+        if (strlen(cmd) >= cap) {
+            return -1;
+        }
+        strcpy(out, cmd);
+        return 0;
+    }
+
+    path = getenv("PATH");
+    if (path == NULL || path[0] == '\0') {
+        path = "/bin:/bin/ports:/usr/bin";
+    }
+
+    p = path;
+    while (*p != '\0') {
+        char dir[SH_PATH_MAX];
+        size_t dlen = 0;
+
+        while (*p != '\0' && *p != ':') {
+            if (dlen + 1 < sizeof(dir)) {
+                dir[dlen++] = *p;
+            }
+            p++;
+        }
+        dir[dlen] = '\0';
+        if (*p == ':') {
+            p++;
+        }
+        if (dlen == 0) {
+            strcpy(dir, ".");
+            dlen = 1;
+        }
+
+        if (dlen + 1 + strlen(cmd) + 1 <= cap) {
+            size_t n = 0;
+
+            memcpy(out, dir, dlen);
+            n = dlen;
+            if (n == 0 || out[n - 1] != '/') {
+                out[n++] = '/';
+            }
+            strcpy(out + n, cmd);
+            if (access(out, X_OK) == 0) {
+                return 0;
+            }
+        }
+    }
+
+    return -1;
+}
+
+static int sh_apply_redir(const char *in_path, const char *out_path)
+{
+    if (in_path != NULL) {
+        int fd = open(in_path, O_RDONLY);
+        if (fd < 0) {
+            fprintf(stderr, "sh: %s: %s\n", in_path, strerror(errno));
+            return -1;
+        }
+        if (dup2(fd, STDIN_FILENO) < 0) {
+            fprintf(stderr, "sh: dup2: %s\n", strerror(errno));
+            close(fd);
+            return -1;
+        }
+        close(fd);
+    }
+
+    if (out_path != NULL) {
+        int fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) {
+            fprintf(stderr, "sh: %s: %s\n", out_path, strerror(errno));
+            return -1;
+        }
+        if (dup2(fd, STDOUT_FILENO) < 0) {
+            fprintf(stderr, "sh: dup2: %s\n", strerror(errno));
+            close(fd);
+            return -1;
+        }
+        close(fd);
+    }
+
+    return 0;
+}
+
+static int sh_run_external(char **argv, const char *in_path, const char *out_path)
+{
+    char path[SH_PATH_MAX];
+    pid_t pid;
+    int status = 0;
+
+    if (sh_resolve(argv[0], path, sizeof(path)) != 0) {
+        fprintf(stderr, "sh: %s: not found\n", argv[0]);
+        return 127;
+    }
+
+    pid = fork();
+    if (pid < 0) {
+        fprintf(stderr, "sh: fork: %s\n", strerror(errno));
+        return 1;
+    }
+
+    if (pid == 0) {
+        if (sh_apply_redir(in_path, out_path) != 0) {
+            _exit(1);
+        }
+        execve(path, argv, environ);
+        fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
+        _exit(126);
+    }
+
+    if (waitpid(pid, &status, 0) < 0) {
+        fprintf(stderr, "sh: waitpid: %s\n", strerror(errno));
+        return 1;
+    }
+
+    if (WIFEXITED(status)) {
+        int code = WEXITSTATUS(status);
+        if (code != 0) {
+            fprintf(stderr, "sh: exit %d\n", code);
+        }
+        return code;
+    }
+    if (WIFSIGNALED(status)) {
+        fprintf(stderr, "sh: signal %d\n", WTERMSIG(status));
+        return 128 + WTERMSIG(status);
+    }
+
+    return status;
+}
+
+int main(int argc, char **argv, char **envp)
+{
+    char line[SH_LINE_MAX];
+    char *av[SH_ARGS_MAX];
+
+    (void)argc;
+    (void)argv;
+    if (envp != NULL) {
+        environ = envp;
+    }
+
+    printf("SH: cpl %lu\n", sh_cpl());
+    fflush(stdout);
+
+    for (;;) {
+        char *in_path = NULL;
+        char *out_path = NULL;
+        int ac;
+
+        sh_prompt();
+        if (sh_readline(line, (int)sizeof(line)) < 0) {
+            write(STDOUT_FILENO, "\n", 1);
+            break;
+        }
+
+        ac = sh_parse(line, av, SH_ARGS_MAX, &in_path, &out_path);
+        if (ac == 0) {
+            continue;
+        }
+
+        if (strcmp(av[0], "exit") == 0) {
+            int code = 0;
+            if (ac > 1) {
+                code = atoi(av[1]);
+            }
+            exit(code);
+        }
+        if (strcmp(av[0], "cd") == 0) {
+            (void)sh_builtin_cd(ac, av);
+            continue;
+        }
+        if (strcmp(av[0], "export") == 0) {
+            (void)sh_builtin_export(ac, av);
+            continue;
+        }
+        if (strcmp(av[0], "help") == 0) {
+            sh_builtin_help();
+            continue;
+        }
+
+        (void)sh_run_external(av, in_path, out_path);
+    }
+
+    return 0;
+}
