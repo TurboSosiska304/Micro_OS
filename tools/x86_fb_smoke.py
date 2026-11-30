@@ -98,6 +98,10 @@ class Machine:
             "-initrd", kernel,
             "-m", "256",
             "-no-reboot",
+            # The gate drives the kernel shell: the session program of a boot
+            # without this word is /bin/sh, and its prompt is not `microos> `.
+            # The shell that is a program has its own gate.
+            "-append", "shell=kshell",
             "-display", "none",
             "-vga", "std",
             "-serial", f"unix:{self.serial_path},server=on,wait=off",

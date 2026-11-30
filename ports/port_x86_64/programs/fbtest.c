@@ -1,7 +1,7 @@
 /*
  * Micro OS — the gate of the frame (G1, docs/plan-gpu.md).
  *
- * A program that draws a full 1280x800 frame N times and presents it through
+ * A program that draws a full frame of the screen N times and presents it through
  * /dev/fb0. Each row carries its row number and each frame carries its frame
  * number in the RGB565 pixels, so a screendump taken at any time is either a
  * complete frame of one number or a torn row that mixes two frame numbers.
@@ -64,7 +64,13 @@ int main(int argc, char *const argv[], char *const envp[])
         return 1;
     }
 
-    if (info.width != 1280u || info.height != 800u) {
+    /*
+     * The size of the screen belongs to the machine: the framebuffer of the
+     * QEMU is 1280x800 and the panel of a laptop is 1920x1080, and a gate of
+     * the frame is not a gate of one panel. The frame is whatever the device
+     * reports, and the pattern carries the row in every pixel of the row.
+     */
+    if (info.width == 0u || info.height == 0u || info.width > 4096u || info.height > 4096u) {
         char line[80];
         int n = snprintf(line, sizeof(line), "fbtest: unexpected size %ux%u\n",
                          (unsigned)info.width, (unsigned)info.height);
