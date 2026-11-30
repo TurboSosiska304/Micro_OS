@@ -396,7 +396,7 @@ static int usb_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count)
             kdebug("usb0: another write refused at %u", (unsigned)sector);
         }
 
-        return -1;
+        return KERR_ROFS;
     }
 
     if (!k_volume_write_above_table(&g_storage.disk_id, sector, count)) {
@@ -406,7 +406,7 @@ static int usb_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count)
                   (unsigned)sector);
         }
 
-        return -1;
+        return KERR_ROFS;
     }
 
     if (!g_storage.write_open) {
@@ -414,7 +414,7 @@ static int usb_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count)
               "release is not open yet",
               (unsigned)count, (unsigned)sector);
 
-        return -1;
+        return KERR_ROFS;
     }
 
     /*

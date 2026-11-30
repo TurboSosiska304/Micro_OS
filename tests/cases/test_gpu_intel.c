@@ -365,6 +365,20 @@ static void test_probe_known_intel_degraded(void)
     KT_CHECK_INT_EQ(info.probe_result, GPU_PROBE_DEGRADED);
 }
 
+static void test_slot_geometry_matches(void)
+{
+    ktest_begin("gpu-intel: GGTT slot geometry is compared as the values it was given");
+
+    /* Same geometry reuses the slot. */
+    KT_CHECK(gpu_intel_slot_geometry_matches(1920u, 1080u, 1920u, 1920u, 1080u, 1920u));
+
+    /* 1920 pixels is not 7680 bytes: the pitch unit must not be mixed. */
+    KT_CHECK(!gpu_intel_slot_geometry_matches(1920u, 1080u, 1920u, 1920u, 1080u, 7680u));
+
+    /* A different size is different geometry even when the byte pitch matches. */
+    KT_CHECK(!gpu_intel_slot_geometry_matches(1920u, 1080u, 7680u, 1280u, 720u, 7680u));
+}
+
 void test_gpu_intel(void)
 {
     test_laptop_identity();
@@ -373,4 +387,5 @@ void test_gpu_intel(void)
     test_probe_none_for_other_vendor();
     test_probe_unknown_intel();
     test_probe_known_intel_degraded();
+    test_slot_geometry_matches();
 }

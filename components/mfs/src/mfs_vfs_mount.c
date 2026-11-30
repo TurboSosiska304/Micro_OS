@@ -182,6 +182,8 @@ static int mfs_vfs_mount_type(const char *point, const char *device)
         return KERR_INVAL;
     case MFS_ENOSPC:
         return KERR_NOSPC;
+    case MFS_EROFS:
+        return KERR_ROFS;
     default:
         return KERR_IO;
     }

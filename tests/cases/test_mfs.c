@@ -6,7 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "kernel/blockdev.h"
 #include "kernel/clock.h"
+#include "kernel/errno.h"
 #include "kernel/sched.h"
 #include "kernel/task.h"
 #include "kernel/vfs.h"
@@ -1529,6 +1531,110 @@ static void test_append_and_access(void)
  * filesystem itself knows no platform: the device is whatever the registry
  * holds under that name.
  */
+/* A device that refuses writes once the door is closed, as a foreign disk
+ * does (ADR 0041). The data lives in the RAM volume of the test, only the
+ * write path changes its mind. */
+struct gated_ram {
+    struct mfs_ram_device *ram;
+    bool open;
+};
+
+static int gated_read(void *ctx, k_u32_t sector, void *buf, k_size_t count)
+{
+    struct gated_ram *g = (struct gated_ram *)ctx;
+    k_size_t i;
+
+    for (i = 0; i < count; i++) {
+        k_u32_t s = sector + (k_u32_t)i;
+        if (s >= g->ram->blocks) {
+            return -1;
+        }
+        memcpy((k_u8_t *)buf + i * MFS_BLOCK_SIZE, g->ram->data + (k_size_t)s * MFS_BLOCK_SIZE,
+               MFS_BLOCK_SIZE);
+    }
+
+    g->ram->reads += (k_u32_t)count;
+    return 0;
+}
+
+static int gated_write(void *ctx, k_u32_t sector, const void *buf, k_size_t count)
+{
+    struct gated_ram *g = (struct gated_ram *)ctx;
+    k_size_t i;
+
+    if (!g->open) {
+        return KERR_ROFS;
+    }
+
+    for (i = 0; i < count; i++) {
+        k_u32_t s = sector + (k_u32_t)i;
+        if (s >= g->ram->blocks) {
+            return -1;
+        }
+        memcpy(g->ram->data + (k_size_t)s * MFS_BLOCK_SIZE,
+               (const k_u8_t *)buf + i * MFS_BLOCK_SIZE, MFS_BLOCK_SIZE);
+    }
+
+    g->ram->writes += (k_u32_t)count;
+    return 0;
+}
+
+static int gated_writes(void *ctx, bool open)
+{
+    struct gated_ram *g = (struct gated_ram *)ctx;
+
+    g->open = open;
+    return 0;
+}
+
+static const struct k_blockdev_ops g_gated_ops = {
+    .read = gated_read,
+    .write = gated_write,
+    .writes = gated_writes,
+};
+
+/*
+ * A chmod on a read-only volume is a refusal, not a damaged write: the
+ * filesystem answers MFS_EROFS and the VFS answers KERR_ROFS. The live stick
+ * is such a volume, and its files must not be "changed" with an I/O error.
+ */
+static void test_chmod_rofs_gated(void)
+{
+    struct mfs_ram_device volume;
+    struct gated_ram gate = {0};
+    struct k_blockdev device;
+    struct mfs_file file;
+
+    ktest_begin("mfs: chmod on a read-only volume returns EROFS");
+
+    KT_CHECK_INT_EQ(mfs_ram_init(&volume, TEST_BLOCKS), 0);
+    gate.ram = &volume;
+    gate.open = true;
+
+    device.name = "gated0";
+    device.sector_size = MFS_BLOCK_SIZE;
+    device.sectors = TEST_BLOCKS;
+    device.ops = &g_gated_ops;
+    device.ctx = &gate;
+
+    KT_CHECK_INT_EQ(mfs_format(&device, 64), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_mount(&device), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_create("/hello"), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_open("/hello", MFS_O_WRONLY, &file), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_write(&file, "hi", 2), 2);
+    KT_CHECK_INT_EQ(mfs_close(&file), MFS_OK);
+
+    /* The door closes: the disk is there, but the writes are not. */
+    gate.open = false;
+
+    KT_CHECK_INT_EQ(mfs_chmod("/hello", 0644), MFS_EROFS);
+    KT_CHECK_INT_EQ(mfs_chown("/hello", 0), MFS_EROFS);
+    KT_CHECK_INT_EQ(mfs_chgrp("/hello", 0), MFS_EROFS);
+
+    mfs_unmount();
+    mfs_ram_free(&volume);
+}
+
 static void test_vfs_mount(void)
 {
     struct mfs_ram_device volume;
@@ -1650,6 +1756,7 @@ void test_mfs(void)
     test_default_modes();
     test_chmod();
     test_chmod_chown_bounds();
+    test_chmod_rofs_gated();
     test_volume_without_modes();
     test_timestamps();
     test_legacy_volume_without_time();

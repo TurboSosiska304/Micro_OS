@@ -700,12 +700,13 @@ static void gpu_intel_present_report(const struct gpu_intel_info *info,
                                      const struct k_fb_surface *dst)
 {
     (void)snprintf(s_present_refusal, sizeof(s_present_refusal),
-                   "%s (fb %ubpp pitch %lluB, plane %ubpp pitch %uB)", s_present_detail,
+                   "fb %ubpp/pitch %llu vs plane %ubpp/pitch %u — %s",
                    dst != NULL ? (unsigned)fb_bpp(dst->format) : 0u,
                    dst != NULL ? (unsigned long long)((k_u64_t)dst->pitch *
                                                       (k_u64_t)fb_pixel_bytes(dst->format))
                                : 0ull,
-                   (unsigned)(info->framebuffer.bpp * 8u), (unsigned)info->framebuffer.pitch);
+                   (unsigned)(info->framebuffer.bpp * 8u), (unsigned)info->framebuffer.pitch,
+                   s_present_detail);
     kwarn("gpu: present refused: %s", s_present_refusal);
     kshell_printf("gpu: present refused: %s\n", s_present_refusal);
 }
@@ -748,9 +749,15 @@ static const char *gpu_intel_ready_refusal(const struct gpu_intel_info *info)
     return NULL;
 }
 
-const char *gpu_intel_compatible_refusal(const struct gpu_intel_info *info,
-                                         const struct k_fb_surface *dst,
-                                         const struct k_fb_surface *src)
+bool gpu_intel_slot_geometry_matches(k_u32_t width, k_u32_t height, k_u32_t pitch,
+                                     k_u32_t src_width, k_u32_t src_height, k_u32_t src_pitch)
+{
+    return width == src_width && height == src_height && pitch == src_pitch;
+}
+
+static const char *gpu_intel_compatible_refusal(const struct gpu_intel_info *info,
+                                                const struct k_fb_surface *dst,
+                                                const struct k_fb_surface *src)
 {
     k_u8_t expected = info->framebuffer.format == GPU_INTEL_FORMAT_XRGB_8888 ? FB_FORMAT_XRGB8888
                                                                              : FB_FORMAT_RGB565;
@@ -785,12 +792,6 @@ const char *gpu_intel_compatible_refusal(const struct gpu_intel_info *info,
         return "the source format differs from the plane";
     }
     return NULL;
-}
-
-bool gpu_intel_slot_geometry_matches(k_u32_t slot_width, k_u32_t slot_height, k_u32_t slot_pitch,
-                                     k_u32_t src_width, k_u32_t src_height, k_u32_t src_pitch)
-{
-    return slot_width == src_width && slot_height == src_height && slot_pitch == src_pitch;
 }
 
 static bool gpu_intel_present_ready(const struct gpu_intel_info *info)
@@ -865,20 +866,28 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
         if (slot->base == (k_u64_t)(uintptr_t)src->base) {
             if (!gpu_intel_slot_geometry_matches(slot->width, slot->height, slot->pitch, src->width,
                                                  src->height, src->pitch)) {
-                (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                               "the mapped GGTT slot has different geometry "
-                               "(slot %ux%u pitch %u, src %ux%u pitch %u)",
-                               (unsigned)slot->width, (unsigned)slot->height, (unsigned)slot->pitch,
-                               (unsigned)src->width, (unsigned)src->height, (unsigned)src->pitch);
+                (void)snprintf(
+                    s_present_detail, sizeof(s_present_detail),
+                    "the mapped GGTT slot has different geometry: slot %ux%u pitch %u vs "
+                    "src %ux%u pitch %u",
+                    (unsigned)slot->width, (unsigned)slot->height, (unsigned)slot->pitch,
+                    (unsigned)src->width, (unsigned)src->height, (unsigned)src->pitch);
                 return KERR_NOTSUP;
             }
-            if (port_x86_64_dma_phys(src->base) != slot->physical[0] ||
-                port_x86_64_dma_phys((const k_u8_t *)src->base +
-                                     (k_size_t)(count - 1u) * GPU_INTEL_GTT_PAGE_SIZE) !=
-                    slot->physical[count - 1u]) {
-                (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                               "the mapped GGTT slot has different physical pages");
-                return KERR_NOTSUP;
+            {
+                k_u64_t first = port_x86_64_dma_phys(src->base);
+                k_u64_t last = port_x86_64_dma_phys(
+                    (const k_u8_t *)src->base + (k_size_t)(count - 1u) * GPU_INTEL_GTT_PAGE_SIZE);
+
+                if (first != slot->physical[0] || last != slot->physical[count - 1u]) {
+                    (void)snprintf(
+                        s_present_detail, sizeof(s_present_detail),
+                        "the mapped GGTT slot has different physical pages: first 0x%llx/0x%llx "
+                        "last 0x%llx/0x%llx",
+                        (unsigned long long)slot->physical[0], (unsigned long long)first,
+                        (unsigned long long)slot->physical[count - 1u], (unsigned long long)last);
+                    return KERR_NOTSUP;
+                }
             }
             return 0;
         }
