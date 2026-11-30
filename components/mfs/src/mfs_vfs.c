@@ -465,6 +465,32 @@ static int mfs_statfs_volume(void *ctx, struct vfs_statfs *out)
     return MFS_OK;
 }
 
+static int vfs_fstat_file(void *ctx, struct vfs_file *file, struct vfs_statx *out)
+{
+    struct mfs_file *mf = (struct mfs_file *)file->priv;
+    struct mfs_inode inode;
+    struct mfs_dirent dirent;
+    int rc;
+
+    K_UNUSED(ctx);
+
+    rc = mfs_fstat(mf, &inode, &dirent);
+    if (rc != MFS_OK) {
+        return mfs_to_kerr(rc);
+    }
+
+    out->inode = dirent.inode;
+    out->type = (inode.flags & MFS_INODE_DIR) ? 2 : 1;
+    out->size = inode.size;
+    out->mode = mfs_inode_mode(&inode);
+    out->owner = mfs_inode_owner(&inode);
+    out->group = mfs_inode_group(&inode);
+    out->mtime = inode.mtime;
+    out->ctime = inode.ctime;
+
+    return MFS_OK;
+}
+
 static const struct vfs_operations g_mfs_operations = {
     .open = vfs_open_file,
     .read = vfs_read_file,
@@ -476,6 +502,7 @@ static const struct vfs_operations g_mfs_operations = {
     .readdir = vfs_readdir_dir,
     .stat = vfs_stat_file,
     .statx = vfs_statx_file,
+    .fstat = vfs_fstat_file,
     .mkdir = vfs_make_dir,
     .unlink = vfs_remove,
     .rmdir = vfs_remove_dir,

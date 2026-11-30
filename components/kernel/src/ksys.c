@@ -1272,12 +1272,9 @@ static k_ssize_t sys_statx(ksys_arg_t path, ksys_arg_t buf, ksys_arg_t a2, ksys_
 }
 
 /*
- * The information about an open object. A descriptor of this system keeps the
- * name it was opened with, so the call is the statx of that name: the object
- * that a rename moved since the open answers for the name it had, which is
- * the one fact the descriptor still knows. A pipe has no name and no statx;
- * the library answers a pipe from its own knowledge of it (ESPIPE on a seek)
- * and never reaches this call.
+ * The information about an open object. The descriptor already names the
+ * file record through its open vfs_file, so the filesystem reads the record
+ * directly and no path is walked again.
  */
 static k_ssize_t sys_fstat(ksys_arg_t fd, ksys_arg_t buf, ksys_arg_t a2, ksys_arg_t a3,
                            ksys_arg_t a4, ksys_arg_t a5)
@@ -1303,11 +1300,14 @@ static k_ssize_t sys_fstat(ksys_arg_t fd, ksys_arg_t buf, ksys_arg_t a2, ksys_ar
         return KERR_INVAL;
     }
 
-    if (!k_port_exec_contains((const void *)(uintptr_t)buf, sizeof(stat))) {
+    if (!user_range(buf, sizeof(stat), true)) {
         return KERR_FAULT;
     }
 
-    rc = vfs_statx(file->path, &stat);
+    rc = vfs_fstat(&file->file, &stat);
+    if (rc == KERR_NOTSUP) {
+        rc = vfs_statx(file->path, &stat);
+    }
     if (rc != 0) {
         return rc;
     }
@@ -1318,7 +1318,7 @@ static k_ssize_t sys_fstat(ksys_arg_t fd, ksys_arg_t buf, ksys_arg_t a2, ksys_ar
      * medium can still say the length of the open. The mode, the owner and
      * the moments are the ones of the record and do not wait for a close.
      */
-    if (stat.type == 1) {
+    if (stat.type == VFS_TYPE_FILE) {
         stat.size = file->file.size;
     }
 

@@ -2988,6 +2988,7 @@ static void fd_inheriting_child(void *arg)
 static void test_fstat_and_exclusive(void)
 {
     struct vfs_statx info;
+    struct vfs_statx path_info;
     int fd;
 
     ktest_begin("ksys: fstat describes an open object and O_EXCL refuses a name");
@@ -2999,11 +3000,32 @@ static void test_fstat_and_exclusive(void)
     if (fd >= 0) {
         KT_CHECK_INT_EQ(ksys_write(fd, "fstat", 5), 5);
         KT_CHECK_INT_EQ(ksys_fstat(fd, &info), 0);
-        KT_CHECK_INT_EQ(info.type, 1);
+        KT_CHECK_INT_EQ(ksys_statx("/fstat.txt", &path_info), 0);
+        KT_CHECK_INT_EQ(info.type, path_info.type);
         KT_CHECK_INT_EQ(info.size, 5);
-        KT_CHECK_INT_EQ(info.mode, 0644);
-        KT_CHECK_INT_EQ(info.owner, 0);
+        KT_CHECK_INT_EQ(info.mode, path_info.mode);
+        KT_CHECK_INT_EQ(info.owner, path_info.owner);
+        KT_CHECK_INT_EQ(info.group, path_info.group);
+        KT_CHECK_INT_EQ(info.inode, path_info.inode);
+        KT_CHECK_INT_EQ(info.mtime, path_info.mtime);
+        KT_CHECK_INT_EQ(info.ctime, path_info.ctime);
+        /* The call reads the descriptor; it does not move it. */
+        KT_CHECK_INT_EQ((int)ksys_lseek(fd, 0, KSYS_SEEK_CUR), 5);
         KT_CHECK_INT_EQ(ksys_close(fd), 0);
+    }
+
+    /* EBADF on a closed descriptor and on a number that is not open. */
+    KT_CHECK_INT_EQ(ksys_fstat(fd, &info), KERR_BADF);
+    KT_CHECK_INT_EQ(ksys_fstat(-1, &info), KERR_BADF);
+    KT_CHECK_INT_EQ(ksys_fstat(TASK_MAX_FDS + 5, &info), KERR_BADF);
+    {
+        int efd = ksys_open("/fstat.txt", KSYS_O_RDONLY);
+
+        KT_CHECK(efd >= 0);
+        if (efd >= 0) {
+            KT_CHECK_INT_EQ(ksys_fstat(efd, (void *)(uintptr_t)8), KERR_FAULT);
+            KT_CHECK_INT_EQ(ksys_close(efd), 0);
+        }
     }
 
     /* The name is there: the same exclusive create is an error and leaves
@@ -3014,8 +3036,11 @@ static void test_fstat_and_exclusive(void)
     fd = ksys_open("/fstat.txt", KSYS_O_RDONLY);
     KT_CHECK(fd >= 0);
     if (fd >= 0) {
+        /* Size after write is visible through the open descriptor. */
         KT_CHECK_INT_EQ(ksys_fstat(fd, &info), 0);
         KT_CHECK_INT_EQ(info.size, 5);
+        KT_CHECK_INT_EQ(ksys_statx("/fstat.txt", &path_info), 0);
+        KT_CHECK_INT_EQ(info.size, path_info.size);
         KT_CHECK_INT_EQ(ksys_close(fd), 0);
     }
 
@@ -3026,7 +3051,7 @@ static void test_fstat_and_exclusive(void)
     KT_CHECK(fd >= 0);
     if (fd >= 0) {
         KT_CHECK_INT_EQ(ksys_fstat(fd, &info), 0);
-        KT_CHECK_INT_EQ(info.type, 2);
+        KT_CHECK_INT_EQ(info.type, VFS_TYPE_DIR);
         KT_CHECK_INT_EQ(ksys_close(fd), 0);
     }
     KT_CHECK_INT_EQ(ksys_rmdir("/fstat-dir"), 0);

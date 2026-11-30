@@ -1443,6 +1443,28 @@ int vfs_statx(const char *path, struct vfs_statx *out)
     return statx_raw(path, out);
 }
 
+int vfs_fstat(struct vfs_file *file, struct vfs_statx *out)
+{
+    int rc;
+
+    if (file == NULL || out == NULL) {
+        return KERR_INVAL;
+    }
+
+    if (file->ops == NULL) {
+        return KERR_BADF;
+    }
+
+    memset(out, 0, sizeof(*out));
+
+    if (file->ops->fstat != NULL) {
+        rc = file->ops->fstat(file->fs, file, out);
+        return rc;
+    }
+
+    return KERR_NOTSUP;
+}
+
 int vfs_mkdir(const char *path)
 {
     char persist_buf[VFS_PATH_MAX];
