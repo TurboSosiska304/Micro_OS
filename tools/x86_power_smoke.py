@@ -78,6 +78,7 @@ class Machine:
             "-m",
             "256",
             "-nographic",
+            "-append", "shell=kshell",
             # An `extra` list is a machine of its own (the negative of the
             # ACPI: `-machine pc,acpi=off`), and the bus of the disk is named
             # in it instead of in the default.
