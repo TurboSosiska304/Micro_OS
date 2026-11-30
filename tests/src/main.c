@@ -37,12 +37,19 @@ static void run_tests(void *arg)
     K_UNUSED(arg);
 
     test_version();
+    /*
+     * The cases of the Intel 8265 probe are the build of the WiFi feature:
+     * the subset with MICRO_OS_WIFI=OFF is the kernel without it, and the
+     * header and the probe are not there to run them.
+     */
+#if MICRO_OS_WIFI
     test_wifi_8265_fw();
     test_wifi_8265_fw_file();
     test_wifi_8265_regs();
     test_wifi_8265_power();
     test_wifi_8265_attach();
     test_wifi_8265_virtual();
+#endif
     test_board();
     test_log();
     test_logfile();

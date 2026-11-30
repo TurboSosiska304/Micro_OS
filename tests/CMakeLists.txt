@@ -8,12 +8,6 @@ if(NOT ESP_PLATFORM)
         cases/test_version.c
         cases/test_gpu_intel.c
         cases/test_gpu_intel_ggtt.c
-        cases/test_wifi_8265_fw.c
-        cases/test_wifi_8265_fw_file.c
-        cases/test_wifi_8265_regs.c
-        cases/test_wifi_8265_power.c
-        cases/test_wifi_8265_attach.c
-        cases/test_wifi_8265_virtual.c
         cases/test_board.c
         cases/test_log.c
         cases/test_logfile.c
@@ -135,8 +129,20 @@ if(NOT ESP_PLATFORM)
     if(MICRO_OS_TLS AND MICRO_OS_NET)
         list(APPEND MICRO_OS_TEST_CASES cases/test_tls.c)
     endif()
+    # The cases of the Intel 8265 probe read the headers of the WiFi component
+    # and link the probe itself, so they belong to the build of the feature:
+    # the subset with MICRO_OS_WIFI=OFF is the kernel without the WiFi, and it
+    # must build without the headers of a feature it does not carry.
     if(MICRO_OS_WIFI)
         list(APPEND MICRO_OS_TEST_CASES cases/test_wifi.c)
+        list(APPEND MICRO_OS_TEST_CASES
+            cases/test_wifi_8265_fw.c
+            cases/test_wifi_8265_fw_file.c
+            cases/test_wifi_8265_regs.c
+            cases/test_wifi_8265_power.c
+            cases/test_wifi_8265_attach.c
+            cases/test_wifi_8265_virtual.c
+        )
     endif()
 
     add_executable(microos_tests
@@ -146,7 +152,6 @@ if(NOT ESP_PLATFORM)
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/bt_hci.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_ggtt.c"
-        "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/wifi_8265.c"
         ${MICRO_OS_TEST_CASES}
     )
 
@@ -155,9 +160,17 @@ if(NOT ESP_PLATFORM)
     # test-only clock seam keeps the production port clock unchanged.
     set_source_files_properties(
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel.c"
-        "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/wifi_8265.c"
         PROPERTIES COMPILE_DEFINITIONS MICRO_OS_HOST_TEST=1
     )
+
+    if(MICRO_OS_WIFI)
+        target_sources(microos_tests PRIVATE
+            "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/wifi_8265.c")
+        set_source_files_properties(
+            "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/wifi_8265.c"
+            PROPERTIES COMPILE_DEFINITIONS MICRO_OS_HOST_TEST=1
+        )
+    endif()
 
     set(MICROOS_ZLIB_DIR "${CMAKE_SOURCE_DIR}/third_party/zlib")
     set(MICROOS_ZSTD_DIR "${CMAKE_SOURCE_DIR}/third_party/zstd")
