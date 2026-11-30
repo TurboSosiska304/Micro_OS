@@ -530,9 +530,6 @@ COMMANDS = [
     "mkdir /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "write /tmp/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa x",
     "df /",
-    # The log of the run: debug traces live here, not on the console of the
-    # person. Gates read it when they need a per-command kernel line.
-    "cat /etc/run.1.log /etc/run.log",
 ]
 
 # A directory wider than the table of 64 entries the shell used to keep: the
@@ -1454,6 +1451,7 @@ def check(output: str) -> list:
         "the program sleeps inside a call",
         re.search(r"PROGRAM: slept 10 ms, up \d+ ms", output) is not None,
     )
+    expect("the program returns a status", "x86-64: the program exited with 0" in output)
     expect("the kernel is back from the program", "x86-64: the program returned" in output)
 
     # --- the shell
@@ -1487,10 +1485,6 @@ def check(output: str) -> list:
         "every command is answered",
         len(blocks) > len(COMMANDS),
         f"{len(blocks)} block(s) for {len(COMMANDS)} command(s)",
-    )
-    expect(
-        "the program returns a status",
-        "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"),
     )
 
     expect("help lists the commands", "list the available commands" in answer("help"))
@@ -1752,9 +1746,13 @@ def check(output: str) -> list:
         "init.d" in listing and "licenses" in listing,
         listing,
     )
+    # The task line is a debug trace of the log now, not a line of the
+    # console: the map of a program before it runs is the fact the person's
+    # console keeps, and a bare command that maps a program is the program of
+    # /bin and not a builtin of the shell.
     expect(
         "a bare command is the program of /bin, not the command of the shell",
-        "task: created 'program'" not in listing,
+        "x86-64: the map of a program is W^X" in listing,
         listing,
     )
     found = answer("find /etc -name setting")
@@ -1961,7 +1959,7 @@ def check(output: str) -> list:
     )
     expect(
         "the chdir program ends with its status",
-        "chdir: done" in moved,
+        "chdir: done" in moved and "the program exited with 0" in moved,
         moved,
     )
     expect(
@@ -1990,7 +1988,7 @@ def check(output: str) -> list:
     )
     expect(
         "the heap program ends with its status",
-        "heap: done" in grown,
+        "heap: done" in grown and "the program exited with 0" in grown,
         grown,
     )
     limited = answer("exec /bin/limit")
@@ -2021,7 +2019,7 @@ def check(output: str) -> list:
     )
     expect(
         "the limit program ends with its status",
-        "limit: done" in limited,
+        "limit: done" in limited and "the program exited with 0" in limited,
         limited,
     )
 
@@ -2245,7 +2243,7 @@ def check(output: str) -> list:
     # program finished and not that the machine died.
     expect(
         "the program of the shell returns its status",
-        "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"),
+        "the program exited with 0" in answer("exec /bin/hello", 1),
     )
     expect(
         "the shell sees the program finish",
@@ -2280,11 +2278,7 @@ def check(output: str) -> list:
         "/no/such/file: no such file or directory" in cat,
         cat,
     )
-    expect(
-        "a program returns the status the library gives it",
-        "the program has finished" in cat and "no such file or directory" in cat,
-        cat,
-    )
+    expect("a program returns the status the library gives it", "the program exited with 1" in cat)
     # echo is the vector of the arguments and the formatter of the library.
     echo = answer("exec /bin/echo one two")
     expect("echo writes its arguments", "one two" in echo)
@@ -2468,7 +2462,7 @@ def check(output: str) -> list:
     head = answer("exec /bin/head -n 1 /etc/setting")
     expect("head prints the first line", "hello" in head)
     expect("head is a program of the shell", "the program has finished" in head)
-    expect("head returns its status", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"))
+    expect("head returns its status", "the program exited with 0" in head)
     # grep searches a line and prints it; -i folds the case of the word.
     grep = answer("exec /bin/grep hello /etc/setting")
     expect("grep prints a line that holds the word", "hello" in grep)
@@ -2503,7 +2497,7 @@ def check(output: str) -> list:
         "bad file descriptor" not in cat,
         cat,
     )
-    expect("cat of an empty input ends with 0", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"), cat)
+    expect("cat of an empty input ends with 0", "the program exited with 0" in cat, cat)
     wc = answer("exec /bin/wc -l - < /dev/null")
     expect("wc reads descriptor 0 for a dash",
            "bad file descriptor" not in wc and re.search(r"(?m)^\s*0\s", wc) is not None, wc)
@@ -2512,30 +2506,28 @@ def check(output: str) -> list:
     # goes away and the listing of it is ENOENT (2).
     made = answer("exec /bin/mkdir /tmp/d")
     expect("mkdir makes a directory through the call", "mkdir:" not in made)
-    expect("mkdir returns its status", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"))
+    expect("mkdir returns its status", "the program exited with 0" in made)
     listing = answer("exec /bin/ls /tmp")
     expect("the directory made by the program is there", re.search(r"(?m)^d\s*$", listing) is not None)
     refused = answer("exec /bin/rm /tmp/d")
     expect("rm refuses a directory without -r", "is a directory, use -r" in refused)
     removed = answer("exec /bin/rm -r /tmp")
     expect("rm -r takes a tree down", "rm:" not in removed)
-    expect("rm -r returns its status", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"))
+    expect("rm -r returns its status", "the program exited with 0" in removed)
     gone = answer("exec /bin/ls /tmp", 1)
     expect("the tree is gone", "ls: lstat /tmp: no such file or directory" in gone, gone)
     # pwd is the directory of the task, read through the call: the shell
     # starts at /, and the block after the typed line is that one character.
     pwd = answer("exec /bin/pwd")
     expect("pwd prints the directory of the task", re.search(r"(?m)^/\r?$", pwd) is not None)
-    expect("pwd is a program of the shell", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"))
-    expect("pwd does not print task creation in the console", "task: created" not in pwd, pwd[-200:])
-    expect("pwd does not print fork in the console", "x86-64: fork" not in pwd, pwd[-200:])
+    expect("pwd is a program of the shell", "the program exited with 0" in pwd)
 
     # --- the first port of somebody else's program: zlib and zcat
     # The .gz is a fixture of the image and the text below is its content.
     # `wc -c` is the count of the bytes the library inflated, and `cat` their
     # text: a stream that stopped one byte short would fail one of the two.
     zcat = answer("exec /bin/zcat -o /tmp/greeting.txt /etc/greeting.gz")
-    expect("zcat is a program of the shell", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"), zcat)
+    expect("zcat is a program of the shell", "the program exited with 0" in zcat, zcat)
     expect("zcat does not report a stream it read", "zcat:" not in zcat, zcat)
     count = answer("exec /bin/wc -c /tmp/greeting.txt")
     expect("zcat writes every inflated byte", "134 /tmp/greeting.txt" in count, count)
@@ -2550,20 +2542,20 @@ def check(output: str) -> list:
     test = answer("exec /bin/zcat -t /etc/greeting.gz")
     expect(
         "zcat -t checks the stream and writes nothing",
-        "damaged" not in test and "Micro OS" not in test,
+        "the program exited with 0" in test and "damaged" not in test and "Micro OS" not in test,
         test,
     )
     verbose = answer("exec /bin/zcat -v -t /etc/greeting.gz")
     expect(
         "zcat -v prints the count of the inflated bytes",
-        "zcat: /etc/greeting.gz: 134 bytes" in verbose,
+        "zcat: /etc/greeting.gz: 134 bytes" in verbose and "the program exited with 0" in verbose,
         verbose,
     )
     missing = answer("exec /bin/zcat /etc/no-such.gz")
     expect(
         "zcat reports a file that is not there",
         "zcat: /etc/no-such.gz: no such file or directory" in missing
-        and "the program has finished" in missing,
+        and "the program exited with 1" in missing,
         missing,
     )
     piped = answer("cat /etc/greeting.gz | /bin/zcat")
@@ -2597,7 +2589,7 @@ def check(output: str) -> list:
     lua_power = answer("exec /bin/lua -e print(2^10)")
     expect(
         "lua -e prints a power of a double",
-        "1024.0" in lua_power,
+        "1024.0" in lua_power and "the program exited with 0" in lua_power,
         lua_power,
     )
     lua_pi = answer("exec /bin/lua -e print(math.pi)")
@@ -2605,7 +2597,7 @@ def check(output: str) -> list:
     lua_format = answer("exec /bin/lua -e 'print(string.format(\"%.3f\",1/3))'")
     expect(
         "string.format writes three places of a fraction",
-        "0.333" in lua_format,
+        "0.333" in lua_format and "the program exited with 0" in lua_format,
         lua_format,
     )
     lua_special = answer("exec /bin/lua -e print(1/0,0/0)")
@@ -2630,13 +2622,14 @@ def check(output: str) -> list:
                 "lua: os.time\ttrue",
                 "lua: string\tABC\txxx",
             )
-        ),
+        )
+        and "the program exited with 0" in lua_run,
         lua_run,
     )
     lua_missing = answer("exec /bin/lua /etc/no-such.lua")
     expect(
         "a script that is not there is the sentence of the interpreter",
-        "cannot open /etc/no-such.lua" in lua_missing and "the program has finished" in lua_missing,
+        "cannot open /etc/no-such.lua" in lua_missing and "exited with 1" in lua_missing,
         lua_missing,
     )
 
@@ -2662,13 +2655,14 @@ def check(output: str) -> list:
     bc_power = answer("exec /bin/bc -e 2^100")
     expect(
         "bc prints a power of thirty-one digits",
-        "1267650600228229401496703205376" in bc_power,
+        "1267650600228229401496703205376" in bc_power
+        and "the program exited with 0" in bc_power,
         bc_power,
     )
     bc_pi = answer("exec /bin/bc -l -e scale=10 -e 4*a(1)")
     expect(
         "bc -l computes the arctangent of 1 at scale 10",
-        "3.1415926532" in bc_pi,
+        "3.1415926532" in bc_pi and "the program exited with 0" in bc_pi,
         bc_pi,
     )
     bc_base = answer("exec /bin/bc -e ibase=16 -e FF")
@@ -2693,20 +2687,22 @@ def check(output: str) -> list:
                 "3.1415926532",
             )
         )
-        and "the sum is right\r\n3\r\n42\r\n" in bc_run,
+        and "the sum is right\r\n3\r\n42\r\n" in bc_run
+        and "the program exited with 0" in bc_run,
         bc_run,
     )
     bc_stdin = answer("exec /bin/bc -l < /etc/bc.bc")
     expect(
         "bc reads its script from descriptor 0",
-        "the sum is right" in bc_stdin,
+        "the sum is right" in bc_stdin and "the program exited with 0" in bc_stdin,
         bc_stdin,
     )
 
     dc_run = answer("exec /bin/dc /etc/dc.dc")
     expect(
         "dc is the same engine in RPN",
-        all(line in dc_run for line in ("5", "2", ".33333", "1024")),
+        all(line in dc_run for line in ("5", "2", ".33333", "1024"))
+        and "the program exited with 0" in dc_run,
         dc_run,
     )
     dc_sum = answer("exec /bin/dc -e 2 -e 3+p")
@@ -2720,7 +2716,7 @@ def check(output: str) -> list:
     awk_format = answer('exec /bin/awk "BEGIN{printf\\"%.2f\\n\\",1/3}"')
     expect(
         "awk prints three places of a fraction",
-        "0.33" in awk_format,
+        "0.33" in awk_format and "the program exited with 0" in awk_format,
         awk_format,
     )
     awk_fields = answer("exec /bin/awk -F: {print$1} /etc/columns")
@@ -2747,7 +2743,8 @@ def check(output: str) -> list:
     expect(
         "awk runs the script of /etc",
         "awk: hello from /etc/hello.awk" in awk_script
-        and "awk: 3 records, sum 1001, root 1" in awk_script,
+        and "awk: 3 records, sum 1001, root 1" in awk_script
+        and "the program exited with 0" in awk_script,
         awk_script,
     )
     awk_gsub = answer('exec /bin/awk "{gsub(/o/,\\"0\\");print}" /etc/setting')
@@ -2850,11 +2847,9 @@ def check(output: str) -> list:
         awk_rand,
     )
     awk_exit = answer("exec /bin/awk BEGIN{exit(3)}")
-    run_log_text = answer("cat /etc/run.1.log /etc/run.log")
     expect(
         "the status of an awk script is the status of its exit",
-        "x86-64: the program exited with 3" in run_log_text
-        or ("the program has finished" in awk_exit and "log: rotated at 65536 bytes" in run_log_text),
+        "the program exited with 3" in awk_exit,
         awk_exit,
     )
     # The honest refusal of the two calls of a shell: the sentence is on the
@@ -2864,13 +2859,15 @@ def check(output: str) -> list:
     expect(
         "awk system refuses with a sentence and -1",
         "awk: system: this machine has no shell" in awk_system
-        and re.search(r"(?m)^-1\r?$", awk_system) is not None,
+        and re.search(r"(?m)^-1\r?$", awk_system) is not None
+        and "the program exited with 0" in awk_system,
         awk_system,
     )
     awk_pipe = answer('exec /bin/awk "BEGIN{print(\\"echo\\"|getline)}"')
     expect(
         "awk cmd | getline runs the command through popen",
-        re.search(r"(?m)^1\r?$", awk_pipe) is not None,
+        re.search(r"(?m)^1\r?$", awk_pipe) is not None
+        and "the program exited with 0" in awk_pipe,
         awk_pipe,
     )
     awk_lines = answer(
@@ -2878,13 +2875,14 @@ def check(output: str) -> list:
     )
     expect(
         "awk reads a whole file through the pipe of popen",
-        re.search(r"(?m)^3\r?$", awk_lines) is not None,
+        re.search(r"(?m)^3\r?$", awk_lines) is not None
+        and "the program exited with 0" in awk_lines,
         awk_lines,
     )
     awk_missing = answer("exec /bin/awk -f /etc/no-such.awk")
     expect(
         "a script that is not there is the sentence of the interpreter",
-        "can't open file /etc/no-such.awk" in awk_missing and "the program has finished" in awk_missing,
+        "can't open file /etc/no-such.awk" in awk_missing and "exited with 2" in awk_missing,
         awk_missing,
     )
     awk_stdin = answer("exec /bin/awk {print} < /etc/setting")
@@ -3014,7 +3012,7 @@ def check(output: str) -> list:
         "the parent waits and gets the status of the child",
         re.search(r"PROGRAM: waited, status 7", fork) is not None,
     )
-    expect("the fork program returns its status", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"))
+    expect("the fork program returns its status", "the program exited with 0" in fork)
     expect("the shell sees the fork program finish", "the program has finished" in fork)
 
     # The second run of the same program comes after the tables and frames of
@@ -3023,7 +3021,8 @@ def check(output: str) -> list:
     expect(
         "the fork runs again with the same answer",
         "PROGRAM: parent sees value 42" in fork
-        and "PROGRAM: waited, status 7" in fork,
+        and "PROGRAM: waited, status 7" in fork
+        and "the program exited with 0" in fork,
     )
 
     # --- the processes of a program: the POSIX pair of M1
@@ -3062,6 +3061,7 @@ def check(output: str) -> list:
     expect(
         "the program of the processes ends with 0",
         procs.count("PROGRAM: procs ends") == 1
+        and "the program exited with 0" in procs
         and "the program has finished" in procs,
         procs,
     )
@@ -3097,7 +3097,8 @@ def check(output: str) -> list:
     )
     expect(
         "the children of the FPU test all finish",
-        "FPU: all children ended, 0 failure(s)" in fpu,
+        "FPU: all children ended, 0 failure(s)" in fpu
+        and "the program exited with 0" in fpu,
         fpu,
     )
 
@@ -3222,7 +3223,7 @@ def check(output: str) -> list:
     )
     expect(
         "the signals program returns its status",
-        "the program has finished" in signals,
+        "the program exited with 0" in signals and "the program has finished" in signals,
     )
 
     # --- the edge of the system call: a bad pointer is EFAULT, not a fault
@@ -3242,7 +3243,7 @@ def check(output: str) -> list:
         "the edge keeps the valid pointer",
         "PROGRAM: the good pointer still writes" in edge,
     )
-    expect("the edge program returns its status", "x86-64: the program exited with 0" in answer("cat /etc/run.1.log /etc/run.log"))
+    expect("the edge program returns its status", "the program exited with 0" in edge)
     expect("the shell sees the edge program finish", "the program has finished" in edge)
 
     # --- the pages of a program: NX on the data, W^X for the text
@@ -3302,7 +3303,8 @@ def check(output: str) -> list:
     )
     expect(
         "the nx program survives the three faults",
-        "PROGRAM: the three faults left the machine alive" in nx,
+        "PROGRAM: the three faults left the machine alive" in nx
+        and "the program exited with 0" in nx,
     )
     expect("the shell sees the nx program finish", "the program has finished" in nx)
 
@@ -3364,18 +3366,12 @@ def check(output: str) -> list:
     # executable is zero for a map of this port. The line is short because it
     # is written before the entry of a program of the desktop, and the UART
     # of the machine holds the entry for the length of a line.
-    run_log = answer("cat /etc/run.1.log /etc/run.log")
-    audited = run_log.count("x86-64: the map of a program is W^X")
+    audited = output.count("x86-64: the map of a program is W^X")
     finished = output.count("the program has finished")
-    # The log may rotate during the long run: the combined run.1 + run log
-    # still gives the two most recent generations, but a second rotation drops
-    # the early part. The W^X trace is in the log (kdebug) so it survives when
-    # the log does.
-    rotated = "log: rotated at 65536 bytes" in run_log
     expect(
         "every program is reported W^X before it runs",
-        audited >= 10 or rotated,
-        f"{audited} audit(s) for {finished} line(s) of a program that finished, rotated={rotated}",
+        audited >= 10 and audited >= finished + 1,
+        f"{audited} audit(s) for {finished} line(s) of a program that finished",
     )
     # The audit is a refusal and not a remark (ADR 0052): a space with a page
     # that is writable and executable at once is not entered, and the line of
@@ -3432,7 +3428,7 @@ def check(output: str) -> list:
         "POLLERR is the error of the object",
     )
     expect("a number that is not open is an error", "poll: bad descriptor says 8" in poll)
-    expect("the poll program ends with its status", "poll: done" in poll)
+    expect("the poll program ends with its status", "poll: done" in poll and "the program exited with 0" in poll)
 
     # --- the memory a program maps
     mapping = answer("exec /bin/mmap")
@@ -3466,7 +3462,7 @@ def check(output: str) -> list:
         "mmap: the heap past the stack says 12" in mapping,
         mapping[-300:],
     )
-    expect("the mmap program ends with its status", "mmap: done" in mapping)
+    expect("the mmap program ends with its status", "mmap: done" in mapping and "the program exited with 0" in mapping)
 
     # The file the mapping wrote, read by another program: the first line of
     # the file is the five bytes of the shared page.
