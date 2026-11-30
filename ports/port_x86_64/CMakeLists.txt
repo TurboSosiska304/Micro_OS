@@ -541,6 +541,11 @@ add_libc_program(echo)
 add_libc_program(mkdir)
 add_libc_program(mv)
 add_libc_program(pwd)
+add_libc_program(chmod SOURCES "${LIBC_USER_DIR}/src/stat.c"
+                             "${LIBC_USER_DIR}/src/file.c"
+                             "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(reboot SOURCES "${LIBC_USER_DIR}/src/file.c"
+                               "${LIBC_USER_DIR}/src/malloc.c")
 # The two removals call the POSIX wrappers of unistd_ext.c, which the small
 # runtime of a program does not carry: the object is linked into these two
 # images alone.

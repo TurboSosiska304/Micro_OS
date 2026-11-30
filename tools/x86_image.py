@@ -90,6 +90,8 @@ PROGRAMS = [
     "rm",
     "rmdir",
     "pwd",
+    "chmod",
+    "reboot",
     "spawn",
     "sh",
     "nx",

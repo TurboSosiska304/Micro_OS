@@ -111,6 +111,8 @@ char *getcwd(char *buf, size_t size);
 
 int getpid(void);
 long uptime(void);
+/* Ask the machine to start again. On success the call does not return. */
+int reboot(void);
 
 /*
  * The calls of the POSIX shape that a portable source expects: a file removed
