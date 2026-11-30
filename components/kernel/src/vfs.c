@@ -1,5 +1,7 @@
 #include "kernel/vfs.h"
 
+#include <stdio.h>
+
 #include <string.h>
 
 #include "kernel/blockdev.h"
@@ -572,6 +574,70 @@ bool vfs_mount_is_read_only(k_size_t index)
 }
 
 /*
+ * The writable persistence of a live read-only root (plan 2.6 D3). A live
+ * medium keeps its system image read-only, and the directories that must
+ * survive a power cut - /etc, /home and /var/log - live on a separate volume
+ * mounted at /persist. The mount of /persist answers those three paths and
+ * takes the path as it is, so the volume keeps one /etc, not a /persist/etc
+ * inside itself, and no second copy of the path has to be built for the
+ * lookup (a shared buffer would be overwritten by the next resolve while the
+ * caller still points into it).
+ */
+static bool persist_active(void)
+{
+    k_size_t i;
+    bool root_ro = false;
+    bool persist = false;
+
+    for (i = 0; i < g_count; i++) {
+        if (strcmp(g_mounts[i].point, "/") == 0) {
+            root_ro = !g_mounts[i].rw;
+        }
+        if (strcmp(g_mounts[i].point, "/persist") == 0) {
+            persist = g_mounts[i].rw;
+        }
+    }
+
+    return root_ro && persist;
+}
+
+/*
+ * The path a live machine really means: /etc, /home and /var/log belong to the
+ * persistence volume, the rest of the path is the same. The caller owns the
+ * buffer, so the translated path lives as long as the call and no two lookups
+ * share one string.
+ */
+static const char *persist_path(const char *path, char *buf, k_size_t size)
+{
+    static const char *const prefixes[] = {"/etc", "/home", "/var/log"};
+    k_size_t i;
+
+    if (path == NULL || buf == NULL || size == 0 || !persist_active()) {
+        return path;
+    }
+
+    for (i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        k_size_t len = strlen(prefixes[i]);
+
+        if (strncmp(path, prefixes[i], len) != 0) {
+            continue;
+        }
+
+        if (path[len] != '\0' && path[len] != '/') {
+            continue;
+        }
+
+        if (snprintf(buf, size, "/persist%s", path) >= (int)size) {
+            return path;
+        }
+
+        return buf;
+    }
+
+    return path;
+}
+
+/*
  * Find the filesystem of a path: the mount with the longest matching
  * prefix. The rest of the path belongs to the filesystem.
  */
@@ -615,8 +681,6 @@ static const struct mount *resolve(const char *path, const char **relative)
 
         if (*rest == '\0') {
             *relative = "/";
-        } else if (*rest == '/') {
-            *relative = rest;
         } else {
             *relative = rest;
         }
@@ -989,6 +1053,9 @@ static int path_search_check(const char *path)
 
 int vfs_open(const char *path, int flags, struct vfs_file *out, void *priv)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     bool creating = false;
     int rc;
@@ -1253,6 +1320,9 @@ static bool already_listed(const struct vfs_dirent *out, k_size_t count, const c
 
 int vfs_list(const char *path, struct vfs_dirent *out, k_size_t max, k_size_t *count)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     k_size_t used = 0;
     k_size_t i;
@@ -1345,6 +1415,9 @@ int vfs_readdir(struct vfs_file *file, struct vfs_dirent *out, k_size_t max, k_s
 
 int vfs_stat(const char *path, struct vfs_stat *out)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     int rc;
 
     rc = path_search_check(path);
@@ -1357,6 +1430,9 @@ int vfs_stat(const char *path, struct vfs_stat *out)
 
 int vfs_statx(const char *path, struct vfs_statx *out)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     int rc;
 
     rc = path_search_check(path);
@@ -1369,6 +1445,9 @@ int vfs_statx(const char *path, struct vfs_statx *out)
 
 int vfs_mkdir(const char *path)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     int rc;
 
@@ -1408,6 +1487,9 @@ int vfs_mkdir(const char *path)
 
 int vfs_mkdir_p(const char *path)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     char buffer[VFS_PATH_MAX];
     k_size_t len;
     k_size_t i;
@@ -1446,6 +1528,9 @@ int vfs_mkdir_p(const char *path)
 
 int vfs_statfs(const char *path, struct vfs_statfs *out)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     int rc;
 
@@ -1464,6 +1549,9 @@ int vfs_statfs(const char *path, struct vfs_statfs *out)
 
 int vfs_unlink(const char *path)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     int rc;
 
@@ -1498,6 +1586,9 @@ int vfs_unlink(const char *path)
  */
 int vfs_rmdir(const char *path)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     int rc;
 
@@ -1524,6 +1615,11 @@ int vfs_rmdir(const char *path)
 
 int vfs_rename(const char *from, const char *to)
 {
+    char persist_from_buf[VFS_PATH_MAX];
+    char persist_to_buf[VFS_PATH_MAX];
+
+    from = persist_path(from, persist_from_buf, sizeof(persist_from_buf));
+    to = persist_path(to, persist_to_buf, sizeof(persist_to_buf));
     const struct mount *source;
     const struct mount *target;
     int rc;
@@ -1572,6 +1668,9 @@ int vfs_rename(const char *from, const char *to)
 
 int vfs_chmod(const char *path, k_u32_t mode)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     struct vfs_stat info;
     int rc;
@@ -1617,6 +1716,9 @@ int vfs_chmod(const char *path, k_u32_t mode)
 
 int vfs_chown(const char *path, k_u32_t owner)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     int rc;
 
@@ -1645,6 +1747,9 @@ int vfs_chown(const char *path, k_u32_t owner)
 
 int vfs_chgrp(const char *path, k_u32_t group)
 {
+    char persist_buf[VFS_PATH_MAX];
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
     const struct mount *m = resolve(path, NULL);
     struct vfs_stat info;
     int rc;

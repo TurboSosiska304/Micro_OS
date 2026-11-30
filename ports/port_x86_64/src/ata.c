@@ -49,6 +49,7 @@
 #include "port_x86_64.h"
 
 #include "kernel/blockdev.h"
+#include "kernel/volume.h"
 #include "kernel/errno.h"
 #include "kernel/lock.h"
 #include "kernel/log.h"
@@ -1250,17 +1251,18 @@ void port_x86_64_disk_irq_init(void)
 }
 
 /*
- * Where the filesystem of the boot lives: the root image the boot loader
- * handed the kernel when it came from an ISO, the first partition of a disk
- * when there is one, the volume in the memory when there is neither.
+ * Where the filesystem of the boot lives. A live medium (the ISO, the ESP of
+ * a stick: the boot module of ADR 0026/0056) is the read-only root - that is
+ * the norm, the same way a live USB in Linux is immutable. A system installed
+ * on a disk is different: its volume carries the GPT label MICROOS_ROOT and it
+ * is the writable root, even when the machine was started from a live medium
+ * (plan 2.5 L6, plan 2.6 D3). A plain volume of this system on the live stick
+ * is persistence, not the root: the boot mounts it beside the read-only root
+ * so that /etc, /home and the log survive the power cut.
  *
- * Of the disks of the port the virtio one comes first: it is the device of
- * this release (ADR 0037) and a machine that was given both is a machine whose
- * root is the fast one. The hard disk of a chipset (the AHCI controller of
- * ADR 0041) and the disk of a modern laptop (the NVMe controller of ADR 0042)
- * are asked after the channel of 1984, and the NVMe one last: a machine that
- * has both keeps the boot of the release it had, and the disk of a person is
- * the root of the machine that has no other.
+ * When no live module and no installed disk is present, the disks of the port
+ * are tried in the order of the release: virtio, IDE, AHCI, NVMe, USB, then
+ * the memory of the machine.
  */
 const char *port_x86_64_root_device(void)
 {
@@ -1269,19 +1271,27 @@ const char *port_x86_64_root_device(void)
     const char *ahci = port_x86_64_ahci_root();
     const char *nvme = port_x86_64_nvme_root();
     const char *usb = port_x86_64_usb_storage_root();
-
-    /*
-     * A stick that carries a volume of this system is the root when the boot
-     * also brought an image of the memory: the stick is a medium that keeps
-     * what is written to it, and the module is not (ADR 0056). A machine
-     * whose USB controller did not come up keeps the module, which is the
-     * read-only root it always was.
-     */
-    if (boot != NULL && usb != NULL) {
-        return usb;
-    }
+    const char *disks[] = {usb, virtio, g_root, ahci, nvme};
+    k_size_t i;
 
     if (boot != NULL) {
+        for (i = 0; i < sizeof(disks) / sizeof(disks[0]); i++) {
+            const struct k_blockdev *dev;
+
+            if (disks[i] == NULL) {
+                continue;
+            }
+
+            dev = k_blockdev_find(disks[i]);
+
+            if (dev != NULL && k_volume_is_microos_root(dev)) {
+                kinfo("root: the installed volume is %s, the live image is not the root", disks[i]);
+                return disks[i];
+            }
+        }
+
+        kinfo("root: the live image is the read-only root; a writable volume, if one is "
+              "found, is mounted for persistence");
         return boot;
     }
 

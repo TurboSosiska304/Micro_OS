@@ -49,7 +49,7 @@ DEFAULT_STICK = os.path.join(ROOT, "build-uefi", "stick.img")
 STICK_TOOL = os.path.join(ROOT, "tools", "uefi_stick.py")
 
 PROMPT = "microos> "
-PERSIST_PATH = "/persist.txt"
+PERSIST_PATH = "/home/persist.txt"
 PERSIST_TEXT = "the-stick-remembers"
 
 OVMF_DIRS = ["/usr/share/edk2/x64", "/usr/share/OVMF", "/usr/share/edk2/ovmf"]
@@ -186,14 +186,14 @@ class Machine:
 
 
 def boot_positive(stick: str, code: str, variables: str, timeout: float, verbose: bool) -> tuple:
-    """The first boot: the stick is the root, the write answers."""
+    """The first boot: live read-only root, persistence on the stick."""
     machine = Machine(stick, code, variables)
     try:
         machine.open(timeout)
         booted = machine.boot_text()
 
         check("the machine boots from the stick on the firmware",
-              "root: the root is mfs on usb0p2" in booted, short(booted))
+              "root: the live image is the read-only root" in booted, short(booted))
 
         mounts = machine.run("cat /proc/mounts", timeout=60.0)
         wrote = machine.run(f"write {PERSIST_PATH} {PERSIST_TEXT}", timeout=60.0)
@@ -205,15 +205,13 @@ def boot_positive(stick: str, code: str, variables: str, timeout: float, verbose
 
     check("the kernel finds the volume of the second partition",
           "usb0: usb0p2: a volume of this system (mfs)" in booted, short(booted))
-    check("the mount opens the writes of the stick",
-          "usb0: the writes of usb0p2 are open: the volume is named in /etc/volumes" in booted,
-          short(booted))
-    check("the root of the stick is mounted read-write",
-          "root: usb0p2 is mounted read-write, the volume is named in /etc/volumes" in booted,
-          short(booted))
-    check("/proc/mounts says the root of the stick is rw",
-          re.search(r"usb0p2\s+/\s+mfs\s+rw", mounts) is not None, mounts)
-    check("the shell writes a file of the stick",
+    check("the persistence volume is mounted read-write",
+          "persist: usb0p2 is mounted at /persist, read-write" in booted, short(booted))
+    check("/proc/mounts says the live root is ro",
+          re.search(r"boot0p1\s+/\s+mfs\s+ro", mounts) is not None, mounts)
+    check("/proc/mounts says the persistence is rw",
+          re.search(r"usb0p2\s+/persist\s+mfs\s+rw", mounts) is not None, mounts)
+    check("the shell writes a file on persistence",
           "bytes written to" in wrote or "written to" in wrote, short(wrote))
     check("the machine was alive while it wrote",
           "microos> " in transcript, short(transcript))
@@ -240,14 +238,14 @@ def boot_persisted(stick: str, code: str, variables: str, timeout: float) -> str
         transcript = machine.boot_text()
         machine.close()
 
-    check("the second boot finds the volume of the stick",
-          "root: the root is mfs on usb0p2" in booted, short(booted))
+    check("the second boot mounts persistence on the stick",
+          "persist: usb0p2 is mounted at /persist, read-write" in booted, short(booted))
     check("the file written before the power is there",
           PERSIST_TEXT in read, short(read))
     check("the volume of the stick is consistent after the power",
           "the volume is consistent" in fsck, short(fsck))
-    check("the second boot mounts the stick read-write again",
-          re.search(r"usb0p2\s+/\s+mfs\s+rw", mounts) is not None, mounts)
+    check("the second boot keeps the live root read-only",
+          re.search(r"boot0p1\s+/\s+mfs\s+ro", mounts) is not None, mounts)
     check("the machine of the second boot answered every line",
           "microos> " in transcript, short(transcript))
 
@@ -261,21 +259,22 @@ def boot_foreign(stick: str, code: str, variables: str, timeout: float) -> str:
         machine.open(timeout)
         booted = machine.boot_text()
         mounts = machine.run("cat /proc/mounts", timeout=60.0)
-        wrote = machine.run(f"write /nope.txt {PERSIST_TEXT}", timeout=60.0)
+        wrote = machine.run(f"write /home/nope.txt {PERSIST_TEXT}", timeout=60.0)
     finally:
         transcript = machine.boot_text()
         machine.close()
 
     check("a foreign second partition is named for what it is",
           re.search(r"usb0: usb0p2: .*another system", booted) is not None, short(booted))
-    check("the machine boots the image of the ESP, not the foreign stick",
-          "root: the root is mfs on boot0p1" in booted, short(booted))
-    check("the image of the ESP is read-only",
-          "root: boot0p1" in booted and "read-only" in booted, short(booted))
+    check("the machine boots the live image read-only",
+          "root: the live image is the read-only root" in booted, short(booted))
+    check("no writable persistence volume is found",
+          "no writable persistence volume was found" in booted, short(booted))
     check("/proc/mounts says the root of the image is ro",
           re.search(r"boot0p1\s+/\s+mfs\s+ro", mounts) is not None, mounts)
-    check("the write to a foreign stick is refused",
-          "input/output error" in wrote or "read-only" in wrote, short(wrote))
+    check("the write without persistence is refused",
+          "input/output error" in wrote or "read-only" in wrote or "read only" in wrote.lower(),
+          short(wrote))
     check("the machine of the negative boot answered every line",
           "microos> " in transcript, short(transcript))
 

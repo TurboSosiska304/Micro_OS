@@ -77,6 +77,7 @@ static void run_tests(void *arg)
     test_mfs_journal();
     test_mfs_fault();
     test_mfs_persistence();
+    test_persist_live();
     test_mfs_repair();
     test_mfs_many();
     test_mfs_chain();

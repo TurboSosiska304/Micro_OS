@@ -89,13 +89,41 @@ def run(command: list, verbose: bool) -> int:
     return result.returncode
 
 
-def build_esp(image: str, build_dir: str, esp_mb: int, verbose: bool) -> int:
+DISK_TOOL = os.path.join(ROOT, "tools", "x86_image.py")
+
+
+def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose: bool) -> int:
+    """The image the loader carries into the memory, with the stick's volumes.
+
+    The live root of a stick is the image of the boot and not the volume, and
+    the image is read-only by design: the writes of /etc, /home and /var/log
+    go to the volume of the second partition as persistence (plan-2.6, D3).
+    The rule of ADR 0041 opens the writes only for
+    a volume named in /etc/volumes, and the list of the boot image names the
+    disks of the port and `boot0p1` - never `usb0p2`, the name the volume of
+    the stick gets on the bus of the machine. The list is written here, in the
+    image the stick boots, or the person's file has nowhere to live.
+    """
+    command = [
+        sys.executable, DISK_TOOL,
+        "--image", image,
+        "--build", build_dir,
+        "--mkfs", mkfs,
+        "--volumes", ",".join(STICK_VOLUMES),
+    ]
+
+    if ports:
+        command += ["--ports", ports]
+
+    return run(command, verbose)
+
+
+def build_esp(image: str, build_dir: str, disk: str, esp_mb: int, verbose: bool) -> int:
     """The FAT32 of the firmware: the loader, the kernel and the fallback image."""
     from uefi_esp import write as write_esp
 
     loader = os.path.join(build_dir, "BOOTX64.EFI")
     kernel = os.path.join(build_dir, "microos64.bin")
-    disk = os.path.join(build_dir, "programs.img")
 
     for path in (loader, kernel, disk):
         if not os.path.isfile(path):
@@ -210,7 +238,13 @@ def main(argv: list) -> int:
     esp = os.path.join(work, "esp.img")
     volume = os.path.join(work, "volume.img")
 
-    if build_esp(esp, args.build, args.esp_mb, args.verbose) != 0:
+    disk = os.path.join(work, "disk.img")
+
+    if build_disk(disk, args.build, args.mkfs, args.ports, args.verbose) != 0:
+        print("the image of the boot is not written", file=sys.stderr)
+        return 1
+
+    if build_esp(esp, args.build, disk, args.esp_mb, args.verbose) != 0:
         print("the ESP of the stick is not written", file=sys.stderr)
         return 1
 

@@ -56,6 +56,14 @@ struct vfs_dirent {
 };
 
 /*
+ * The type of an object of struct vfs_stat. Every filesystem answers these
+ * two numbers for a file and a directory; the names are here so that the code
+ * outside the filesystems does not compare a raw constant.
+ */
+#define VFS_TYPE_FILE 1u
+#define VFS_TYPE_DIR 2u
+
+/*
  * The information about an object. The mode and the owner are the numbers
  * the filesystem keeps for the object (ADR 0005): nine bits of rwx for the
  * user, the group and the others, a uid and a gid. A filesystem that has no

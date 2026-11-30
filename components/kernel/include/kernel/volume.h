@@ -89,6 +89,13 @@ bool k_volume_list_has(const char *list, const char *name);
 bool k_volume_named(const struct k_blockdev *dev);
 
 /*
+ * Whether `dev` is the partition the GPT table of its disk labels
+ * MICROOS_ROOT: the mark of an installed system (plan 2.5, ADR 0041). A live
+ * medium has no such label; a disk a person installed Micro OS on does.
+ */
+bool k_volume_is_microos_root(const struct k_blockdev *dev);
+
+/*
  * The rule as one call: may a write to `dev` happen at all? True only for a
  * volume of this system that `/etc/volumes` names; `*why` is a sentence for
  * the log otherwise (a pointer to a constant, never NULL when the answer is

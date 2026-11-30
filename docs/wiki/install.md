@@ -43,18 +43,19 @@ uefi: Micro OS, the loader of a firmware machine
 uefi: the picture is 1920x1080, mode 22 of 30, 32 bpp bgrx
 x86-64: the boot is uefi, the image at 0x600000
 usb0: usb0p2: a volume of this system (mfs), read-only
-root: the root is mfs on usb0p2
-root: usb0p2 is mounted read-write, the volume is named in /etc/volumes
+root: the live image is the read-only root; a writable volume, if one is found, is mounted for persistence
+persist: usb0p2 is mounted at /persist, read-write: /etc, /home and /var/log persist across reboots
 MicroOS shell ready. Type 'help' for the list of commands.
 
 microos>
 ```
 
-`root: the root is mfs on usb0p2` is the line that says your stick is the disk
-of the machine. `root: the root is mfs on boot0p1` with `read-only` is the
-other boot: the machine works on the copy of the ESP and forgets at the power.
-The same lines go to COM1 (115200 8N1) for a machine that has a serial port;
-a laptop usually has none, and its screen is the console.
+`root: the live image is the read-only root` is normal on a live stick; the
+`persist:` line says settings, `/home` and the log survive a reboot. If you see
+`root: the live root is read-only; no writable persistence volume was found`,
+the machine works but forgets at power off. The same lines go to COM1 (115200
+8N1) for a machine that has a serial port; a laptop usually has none, and its
+screen is the console.
 
 ## 3. The first commands
 
@@ -146,11 +147,11 @@ read by the group and not written by it.
 | the firmware has no UEFI entry of the stick | - | Secure Boot off; the entry with `UEFI:`; the stick is written with `dd` of the whole image |
 | Secure Boot refuses the application | - | Secure Boot off in the firmware setup |
 | the screen stays black | `uefi: the picture is ...` on COM1 | send that line; the port could not draw the mode |
-| `root: ... boot0p1` / `read-only` | no `usb0:` line, or `another system` | the USB controller or the image: the machine is read-only, rewrite the stick |
-| `write: /x.txt: input/output error` | `root: boot0p1 ... read-only` | same: the root is the copy in the ESP |
+| `root: ... no writable persistence volume was found` | no `persist:` line, no `usb0:` line, or `another system` | no writable persistence: the machine forgets settings/files at power off; rewrite the stick or fix USB |
+| `write: /x.txt: input/output error` on `/` | `root: the live image is the read-only root` | normal on live stick: write to `/home` or `/etc` (persistence) |
 | typing does nothing | `ps2: the keyboard speaks set 2` / `usb: keyboard ...` | a laptop's keyboard is PS/2 through the EC; an external one must be USB; neither line = no keyboard found |
 | `shutdown` does not switch off | `this machine has no software switch-off` | press the power button; the data is flushed already |
-| a file is gone after the power | `root: ... boot0p1` | the machine booted the image of the ESP, not your stick |
+| settings/file gone after power | no `persist:` line | no writable persistence volume found; fix USB/stick |
 | `kilo: not found in /bin:/bin/ports:/usr/bin` | - | an image older than 1.9; use a 1.9+ release |
 | `netinfo: there is no network device` | that line | this image has no network stack; the complete machine of `make x86-all` has it |
 | `netinfo: e1000e0, link down` | that line | the cable, or the PHY of the port; Wi-Fi is not supported |

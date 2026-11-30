@@ -21,9 +21,11 @@
  */
 #include "port_x86_64.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "kernel/board.h"
+#include "kernel/blockdev.h"
 #include "kernel/boot.h"
 #include "kernel/console.h"
 #include "kernel/errno.h"
@@ -36,6 +38,7 @@
 #include "kernel/sched.h"
 #include "kernel/task.h"
 #include "kernel/vfs.h"
+#include "kernel/volume.h"
 
 #include "config/config.h"
 #include "config/session.h"
@@ -238,6 +241,253 @@ static void etc_bring_up(void)
     kinfo("x86-64: %s is made on the volume", ETC_SETTING);
 }
 
+#define PERSIST_POINT "/persist"
+#define PERSIST_SEED "/tmp/_pseed"
+
+static bool persist_skip_device(const char *name, const char *root_device)
+{
+    if (name == NULL) {
+        return true;
+    }
+
+    if (root_device != NULL && strcmp(name, root_device) == 0) {
+        return true;
+    }
+
+    /* The boot module is the live read-only image; never persistence. */
+    if (strcmp(name, "boot0") == 0 || strcmp(name, "boot0p1") == 0) {
+        return true;
+    }
+
+    return false;
+}
+
+static int persist_copy_file(const char *from, const char *to)
+{
+    struct vfs_file in;
+    struct vfs_file out;
+    k_u8_t priv_in[VFS_FILE_DATA_SIZE];
+    k_u8_t priv_out[VFS_FILE_DATA_SIZE];
+    k_u8_t buf[512];
+    int rc;
+
+    rc = vfs_open(from, VFS_O_RDONLY, &in, priv_in);
+    if (rc != 0) {
+        return rc;
+    }
+
+    rc = vfs_open(to, VFS_O_WRONLY | VFS_O_CREAT | VFS_O_TRUNC, &out, priv_out);
+    if (rc != 0) {
+        (void)vfs_close(&in);
+        return rc;
+    }
+
+    for (;;) {
+        k_ssize_t n = vfs_read(&in, buf, sizeof(buf));
+
+        if (n < 0) {
+            rc = (int)n;
+            break;
+        }
+        if (n == 0) {
+            rc = 0;
+            break;
+        }
+        if (vfs_write(&out, buf, (k_size_t)n) != n) {
+            rc = KERR_IO;
+            break;
+        }
+    }
+
+    (void)vfs_close(&out);
+    (void)vfs_close(&in);
+    return rc;
+}
+
+static int persist_copy_tree(const char *from, const char *to, k_u32_t depth)
+{
+    struct vfs_file dir;
+    k_u8_t priv[VFS_FILE_DATA_SIZE];
+    struct vfs_dirent entries[8];
+    k_size_t count;
+    k_size_t i;
+    int rc;
+
+    if (depth > 4u) {
+        return 0;
+    }
+
+    rc = vfs_mkdir_p(to);
+    if (rc != 0 && rc != KERR_EXIST) {
+        return rc;
+    }
+
+    rc = vfs_open(from, VFS_O_RDONLY, &dir, priv);
+    if (rc != 0) {
+        return rc;
+    }
+
+    for (;;) {
+        rc = vfs_readdir(&dir, entries, 8u, &count);
+        if (rc != 0 || count == 0) {
+            break;
+        }
+
+        for (i = 0; i < count; i++) {
+            char src[VFS_PATH_MAX];
+            char dst[VFS_PATH_MAX];
+            struct vfs_stat st;
+
+            if (strcmp(entries[i].name, ".") == 0 || strcmp(entries[i].name, "..") == 0) {
+                continue;
+            }
+
+            if (snprintf(src, sizeof(src), "%s/%s", from, entries[i].name) >= (int)sizeof(src) ||
+                snprintf(dst, sizeof(dst), "%s/%s", to, entries[i].name) >= (int)sizeof(dst)) {
+                continue;
+            }
+
+            if (vfs_stat(src, &st) != 0) {
+                continue;
+            }
+
+            if (st.type == VFS_TYPE_DIR) {
+                (void)persist_copy_tree(src, dst, depth + 1u);
+            } else if (st.type == VFS_TYPE_FILE) {
+                struct vfs_stat dst_st;
+
+                if (vfs_stat(dst, &dst_st) == 0) {
+                    continue; /* keep the person's file */
+                }
+
+                (void)persist_copy_file(src, dst);
+            }
+        }
+    }
+
+    (void)vfs_close(&dir);
+    return 0;
+}
+
+static void persist_seed_from_root(void)
+{
+    static const char *dirs[] = {"/etc", "/home", "/var/log"};
+    k_size_t i;
+
+    for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        char seed[VFS_PATH_MAX];
+        struct vfs_stat st;
+
+        if (vfs_stat(dirs[i], &st) != 0 || st.type != VFS_TYPE_DIR) {
+            continue;
+        }
+
+        if (snprintf(seed, sizeof(seed), PERSIST_SEED "%s", dirs[i]) >= (int)sizeof(seed)) {
+            continue;
+        }
+
+        (void)vfs_mkdir_p(seed);
+        (void)persist_copy_tree(dirs[i], seed, 0u);
+    }
+}
+
+static void persist_seed_to_volume(void)
+{
+    static const char *dirs[] = {"/etc", "/home", "/var/log"};
+    k_size_t i;
+
+    for (i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        char seed[VFS_PATH_MAX];
+        char dst[VFS_PATH_MAX];
+        struct vfs_stat st;
+
+        if (snprintf(seed, sizeof(seed), PERSIST_SEED "%s", dirs[i]) >= (int)sizeof(seed) ||
+            snprintf(dst, sizeof(dst), PERSIST_POINT "%s", dirs[i]) >= (int)sizeof(dst)) {
+            continue;
+        }
+
+        if (vfs_stat(seed, &st) != 0 || st.type != VFS_TYPE_DIR) {
+            (void)vfs_mkdir_p(dst);
+            continue;
+        }
+
+        (void)vfs_mkdir_p(dst);
+        (void)persist_copy_tree(seed, dst, 0u);
+    }
+}
+
+/*
+ * The writable persistence of a live read-only root. A live medium keeps its
+ * system immutable (plan 2.6 D3): settings, files of a person and logs go to
+ * a separate volume of this system mounted at /persist. The VFS redirects
+ * /etc, /home and /var/log there while the root stays read-only. An installed
+ * system has a writable root and needs no persistence mount.
+ */
+static void persist_bring_up(const char *root_device)
+{
+    k_size_t count = k_blockdev_count();
+    k_size_t i;
+    const char *chosen = NULL;
+    const char *why = NULL;
+    int rc;
+
+    for (i = 0; i < count; i++) {
+        const struct k_blockdev *dev = k_blockdev_at(i);
+        struct k_volume_id id;
+
+        if (dev == NULL || persist_skip_device(dev->name, root_device)) {
+            continue;
+        }
+
+        if (k_volume_identify(dev, &id) != 0 || id.kind != K_VOLUME_OURS) {
+            continue;
+        }
+
+        /* An installed root belongs as root, not as persistence. */
+        if (k_volume_is_microos_root(dev)) {
+            continue;
+        }
+
+        if (!k_volume_may_write(dev, &id, &why)) {
+            kinfo("persist: %s is a volume of this system but not writable: %s", dev->name,
+                  why != NULL ? why : "the rule of ADR 0041 refuses the writes");
+            continue;
+        }
+
+        chosen = dev->name;
+        break;
+    }
+
+    if (chosen == NULL) {
+        kwarn("root: the live root is read-only; no writable persistence volume was found "
+              "(a volume of this system named in " K_VOLUME_LIST_PATH
+              " is needed for /etc, /home and /var/log)");
+        return;
+    }
+
+    /* Seed defaults before /persist makes the VFS redirect /etc, /home, /var/log. */
+    persist_seed_from_root();
+
+    rc = vfs_mount_type_write(PERSIST_POINT, "mfs", chosen);
+    if (rc != 0) {
+        kwarn("persist: %s could not be mounted at %s for persistence (%s)", chosen, PERSIST_POINT,
+              vfs_strerror(rc));
+        kwarn("root: the live root is read-only; no writable persistence volume was found "
+              "(mount of %s failed)",
+              chosen);
+        return;
+    }
+
+    (void)vfs_mkdir_p(PERSIST_POINT "/etc");
+    (void)vfs_mkdir_p(PERSIST_POINT "/home");
+    (void)vfs_mkdir_p(PERSIST_POINT "/var/log");
+    persist_seed_to_volume();
+
+    kinfo(
+        "persist: %s is mounted at %s, read-write: /etc, /home and /var/log persist across reboots",
+        chosen, PERSIST_POINT);
+}
+
 /*
  * The filesystem of the machine: the disk of the port when QEMU was given one
  * and the first partition of it (ADR 0008), otherwise a volume of the memory
@@ -337,6 +587,7 @@ static int filesystem_bring_up(const char **type)
             } else {
                 kwarn("x86-64: /tmp could not be mounted as ramfs (%s)", vfs_strerror(trc));
             }
+            persist_bring_up(device);
         }
     }
 #endif
