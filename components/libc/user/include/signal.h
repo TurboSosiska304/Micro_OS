@@ -16,6 +16,7 @@
 #define MICRO_OS_LIBC_USER_SIGNAL_H
 
 #include "ulibc.h"
+#include <sys/types.h>
 
 #define SIGINT 2
 #define SIGCONT 18

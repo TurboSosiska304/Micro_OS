@@ -966,10 +966,15 @@ static bool pipeline_wait_one(k_u32_t pid, k_u32_t pgrp, int *status)
             return false;
         }
 
-        /* The console owner still names the shell after its prompt, so the
-         * claimed flag cannot tell whether this job reads the terminal. Keep
-         * the pipeline's original console poll; typeahead remains a debt. */
-        {
+        /*
+         * A key is taken for Ctrl+C only while the console is still the
+         * shell's. A program of the job that reads its terminal claims the
+         * console with its first read, and from then on every key is the
+         * program's: the watcher that took one ate the first letter of the
+         * next line of a shell whose whole job is to read lines (found by
+         * /bin/sh, the shell that is a program).
+         */
+        if (k_tty_console_owner() == 0 || k_tty_console_owner() == task_self()->pid) {
             int key = k_console_poll();
 
             if (key == 3 && k_tty_console_isig()) {

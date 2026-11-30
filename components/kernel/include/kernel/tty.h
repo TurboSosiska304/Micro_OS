@@ -172,6 +172,14 @@ int k_tty_ioctl(k_u32_t request, k_u64_t arg);
 bool k_tty_console_claimed(void);
 
 /*
+ * The task whose read holds the console last: 0 when nobody read it since the
+ * terminal was made. The shell that waits for a job asks this before it takes
+ * a key for Ctrl+C - a key taken by a watcher is a key the program that reads
+ * the terminal never sees.
+ */
+k_u32_t k_tty_console_owner(void);
+
+/*
  * Whether a byte waits at the terminal of the calling task, without taking
  * it: the answer of `poll`, which must not eat the key it reports. A byte
  * found here is kept for the read that follows.

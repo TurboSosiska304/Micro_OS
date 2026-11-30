@@ -548,6 +548,15 @@ add_libc_program(rm SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
                             "${LIBC_USER_DIR}/src/stat.c")
 add_libc_program(rmdir SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
                                "${LIBC_USER_DIR}/src/stat.c")
+# A small shell as a userland program (2.7 P3-L2): it runs in ring 3, reads
+# a line from stdin, forks+execve's external commands and returns to the
+# kernel shell on exit. env.c gives setenv for the export builtin.
+add_libc_program(sh SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
+                            "${LIBC_USER_DIR}/src/stat.c"
+                            "${LIBC_USER_DIR}/src/env.c"
+                            "${LIBC_USER_DIR}/src/file.c"
+                            "${LIBC_USER_DIR}/src/malloc.c"
+                            "${LIBC_USER_DIR}/src/stdlib.c")
 add_libc_program(spawn)
 # The gates of the first lane of 1.6: `poll` waits for a descriptor in the
 # scheduler, `mmap` reads a file through a mapping and writes it back, and
