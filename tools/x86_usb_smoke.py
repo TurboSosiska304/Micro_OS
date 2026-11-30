@@ -808,6 +808,14 @@ def run_mouse(loader: str, kernel: str, image: str, workdir: str, timeout: float
         expect("the machine of the mouse starts", False, str(error))
         return checks
 
+    # A budget that ended before this section is the machine, not the mouse:
+    # the press of a key with no time left types nothing, and five pointer
+    # checks would fail as if the USB were broken (the cloud of 30 November).
+    if smoke_remaining() <= 0.0:
+        expect(OVERALL_CHECK, False, "the overall timeout ended before the mouse section")
+        machine.close()
+        return checks
+
     try:
         booted = machine.wait_serial(PROMPT, timeout)
         text = machine.read_serial()
@@ -1160,7 +1168,12 @@ def main(argv: list) -> int:
     parser.add_argument("--stick", default=None,
                         help="a block device of the host, attached read-only")
     parser.add_argument("--timeout", type=float, default=120.0, help="seconds for one wait")
-    parser.add_argument("--overall-timeout", type=float, default=300.0,
+    # The runner of the cloud is slower than a laptop, and the budget covers
+    # four boots (keyboard, hub, hotplug, mouse): 300 s expired in the middle
+    # of the mouse section there and five pointer checks failed as if the USB
+    # of the machine were broken, while the clock was the broken thing. The
+    # budget is a limit of the machine and not a fact of the device.
+    parser.add_argument("--overall-timeout", type=float, default=600.0,
                         help="seconds for the whole smoke, including every machine")
     parser.add_argument("--verbose", action="store_true", help="print the boot of the machine")
     args = parser.parse_args(argv)
