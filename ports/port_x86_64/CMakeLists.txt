@@ -541,6 +541,11 @@ add_libc_program(echo)
 add_libc_program(mkdir)
 add_libc_program(mv)
 add_libc_program(pwd)
+# Diagnostics as files: the kernel shell is gone, so a ring 3 shell reads the
+# same facts out of /proc instead of calling a builtin.
+add_libc_program(dmesg)
+add_libc_program(gpu)
+add_libc_program(wifi)
 add_libc_program(chmod SOURCES "${LIBC_USER_DIR}/src/stat.c"
                              "${LIBC_USER_DIR}/src/file.c"
                              "${LIBC_USER_DIR}/src/malloc.c")

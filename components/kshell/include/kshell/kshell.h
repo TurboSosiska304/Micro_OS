@@ -143,6 +143,9 @@ void kshell_run(void);
 /* Print a formatted message to the console. */
 void kshell_printf(const char *fmt, ...) K_FORMAT(__printf__, 1, 2);
 
+/* Write raw bytes to the console, for output larger than the printf buffer. */
+void kshell_write(const char *data, k_size_t len);
+
 /*
  * The sink of the output: the shell writes to it as well as to the console.
  * The console of the display of the board uses it.

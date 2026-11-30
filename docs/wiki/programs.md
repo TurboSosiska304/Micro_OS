@@ -269,6 +269,25 @@ for `/bin/lua`, and `/etc/columns` and `/etc/hello.awk` for `/bin/awk` (three
 colon-separated records and the script that counts and sums them). Their
 licenses are `/etc/licenses/lua` and `/etc/licenses/awk`.
 
+## Diagnostics: files in `/proc` and programs in `/bin`
+
+When the console session runs `/bin/sh` (ring 3), the diagnostic builtins of the
+kernel shell are not callable from the program. The same facts are exposed as
+text files in `/proc`, and small `/bin` programs read them:
+
+| File | Content | Program |
+|---|---|---|
+| `/proc/kmsg` | the kernel log ring (`klog_dump`), newest last | `/bin/dmesg` |
+| `/proc/gpu` | the display controller the port found (GGTT/Intel/present) | `/bin/gpu` |
+| `/proc/wifi` | the Intel 8265 state (PCI, bring-up, MAC, firmware) | `/bin/wifi` |
+| `/proc/net` | network modules that are present | - |
+| `/proc/uptime` | time since boot | - |
+| `/proc/meminfo` | heap, PSRAM and filesystem memory | - |
+
+The programs behave like `cat`: they read the file and write it to standard
+output. A port that has no such device reports that fact in the file instead of
+failing silently.
+
 ## The board: Xtensa code without an MMU
 
 The board runs a `.mox` of arch `1` (Xtensa), and the price is written on the

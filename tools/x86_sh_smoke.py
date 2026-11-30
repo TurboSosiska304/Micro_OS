@@ -136,6 +136,22 @@ def main(argv: list[str]) -> int:
                 # echo not available as /bin/echo — acceptable per task.
                 expect("echo hello-sh prints or echo missing", True, block)
 
+            # Diagnostics: /proc files read by small userland programs.
+            block = sh_run(machine, "dmesg", timeout=30.0)
+            expect("dmesg prints a kernel log line",
+                   any(token in block.lower()
+                       for token in ("micro", "boot", "klog", "sched", "cpu", "mmu",
+                                     "x86", "pid", "task", "mfs", "ata", "port", "kernel")),
+                   block)
+            block = sh_run(machine, "gpu", timeout=20.0)
+            expect("gpu prints display diagnostics",
+                   any(token in block.lower() for token in ("intel", "ggtt", "no display", "нет дисплея", "gpu:")),
+                   block)
+            block = sh_run(machine, "wifi", timeout=20.0)
+            expect("wifi prints radio state",
+                   any(token in block.lower() for token in ("wifi:", "state", "down", "ready", "attached", "failed", "skip")),
+                   block)
+
             # exec failure: shell reports error and stays alive.
             block = sh_run(machine, "exec /no/such", timeout=20.0)
             expect("exec /no/such reports not found",

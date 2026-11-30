@@ -94,6 +94,10 @@ PROGRAMS = [
     "reboot",
     "spawn",
     "sh",
+    # Diagnostics: the kernel shell is gone, so a ring 3 shell reads /proc.
+    "dmesg",
+    "gpu",
+    "wifi",
     "nx",
     # The attacks of the policy of a page (ADR 0052): the suite of `make
     # mmu-smoke` types one line per program and reads what the map did.

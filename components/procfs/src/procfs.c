@@ -12,6 +12,9 @@
  *   /proc/sessions    the sessions of the terminals (who)
  *   /proc/modules     the state of the modules
  *   /proc/kmsg        the ring of the log of the kernel, the newest last
+ *   /proc/gpu         the display controller the port found
+ *   /proc/wifi        the wireless radio the port found
+ *   /proc/net         the network modules that are present
  *   /proc/self/       the task that reads the file
  *   /proc/<pid>/      the task with this number
  */
@@ -31,6 +34,15 @@
 #include "kernel/task.h"
 #include "kernel/version.h"
 #include "kernel/vfs.h"
+
+/*
+ * Diagnostics that belong to a port: a GPU line, the state of the 8265, the
+ * name of the network device. The port provides a formatter when it has one;
+ * a build that has no such device links no formatter and the file answers that
+ * there is nothing to report. A weak reference keeps the procfs portable.
+ */
+extern const char *port_x86_64_gpu_format(char *buf, k_size_t size) __attribute__((weak));
+extern const char *port_x86_64_wifi_format(char *buf, k_size_t size) __attribute__((weak));
 
 #define PROCFS_TEXT_MAX 2048
 #define PROC_NAME_MAX 32
@@ -280,10 +292,80 @@ static int read_mounts(char *buf, k_size_t size, k_u32_t pid)
     return n;
 }
 
+static int read_gpu(char *buf, k_size_t size, k_u32_t pid)
+{
+    K_UNUSED(pid);
+
+    if (port_x86_64_gpu_format != NULL) {
+        int n = (int)strlen(port_x86_64_gpu_format(buf, size));
+        if (n > 0 && buf[n - 1] != '\n' && (k_size_t)n + 1 < size) {
+            buf[n++] = '\n';
+            buf[n] = '\0';
+        }
+        return n;
+    }
+
+    return snprintf(buf, size, "gpu: no display driver\n");
+}
+
+static int read_wifi(char *buf, k_size_t size, k_u32_t pid)
+{
+    K_UNUSED(pid);
+
+    if (port_x86_64_wifi_format != NULL) {
+        return (int)strlen(port_x86_64_wifi_format(buf, size));
+    }
+
+    return snprintf(buf, size, "wifi: no wireless driver\n");
+}
+
+static int read_net(char *buf, k_size_t size, k_u32_t pid)
+{
+    static const char *names[] = {"wifi", "e1000e", "http", "ntp", "mqtt", "tls", "httpd"};
+    k_size_t count = kmod_count();
+    k_size_t i;
+    k_size_t j;
+    int n = 0;
+
+    K_UNUSED(pid);
+
+    n += snprintf(buf + n, size - (k_size_t)n, "name       state     detail\n");
+
+    for (i = 0; i < count && n > 0 && (k_size_t)n < size; i++) {
+        const struct kmod *mod = kmod_get(i);
+        bool wanted = false;
+
+        if (mod == NULL) {
+            continue;
+        }
+
+        for (j = 0; j < K_ARRAY_SIZE(names); j++) {
+            if (strcmp(mod->name, names[j]) == 0) {
+                wanted = true;
+                break;
+            }
+        }
+
+        if (!wanted) {
+            continue;
+        }
+
+        n += snprintf(buf + n, size - (k_size_t)n, "%-10s %-9s %s\n", mod->name,
+                      kmod_state_name(mod->state), mod->info[0] != '\0' ? mod->info : "");
+    }
+
+    if (n == (int)strlen("name       state     detail\n")) {
+        n += snprintf(buf + n, size - (k_size_t)n, "(no network modules)\n");
+    }
+
+    return n;
+}
+
 static const struct proc_file s_root_files[] = {
     {"version", read_version},   {"uptime", read_uptime},     {"meminfo", read_meminfo},
     {"tasks", read_tasks},       {"modules", read_modules},   {"kmsg", read_kmsg},
     {"blockdev", read_blockdev}, {"sessions", read_sessions}, {"mounts", read_mounts},
+    {"gpu", read_gpu},           {"wifi", read_wifi},         {"net", read_net},
 };
 
 static const k_size_t s_root_file_count = K_ARRAY_SIZE(s_root_files);

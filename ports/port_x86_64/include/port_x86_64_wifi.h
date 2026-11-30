@@ -222,4 +222,11 @@ int wifi_8265_power_sequence(const struct iwl8265_wait_io *io, k_u32_t *hw_confi
  */
 int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out);
 
+/*
+ * Format the same diagnostic text as `wifi info` into buf. The buffer is
+ * always NUL-terminated when size is not zero. Returns buf so callers can
+ * print it directly.
+ */
+const char *port_x86_64_wifi_format(char *buf, k_size_t size);
+
 #endif /* MICRO_OS_PORT_X86_64_WIFI_H */

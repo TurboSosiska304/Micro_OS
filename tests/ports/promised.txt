@@ -81,6 +81,11 @@ kilo /bin/ports
 # --- 2.0: the terminal window of the desk ------------------------------
 term /bin
 
+# --- 2.7: diagnostics as /proc files, read by /bin programs -------------
+dmesg /bin
+gpu /bin
+wifi /bin
+
 # --- the shell of the kernel: the clock and the accounts ----------------
 date shell
 id shell

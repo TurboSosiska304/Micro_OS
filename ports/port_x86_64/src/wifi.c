@@ -11,6 +11,7 @@
  */
 #include "port_x86_64_wifi.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -247,53 +248,88 @@ static const struct wifi_iwl8265_load_ops g_load_ops = {
     wifi_loader_now,
 };
 
-/* Show how far the bring-up got before any register is shown as data. A step
- * marked "--" is where the card stopped answering. */
-static void wifi_print_bringup(const struct wifi_8265_state *state)
+static int wifi_append(char *buf, k_size_t size, int n, const char *fmt, ...)
+{
+    va_list args;
+    int written;
+
+    if (n < 0) {
+        return n;
+    }
+    if ((k_size_t)n >= size) {
+        return (int)size - 1;
+    }
+
+    va_start(args, fmt);
+    written = vsnprintf(buf + n, size - (k_size_t)n, fmt, args);
+    va_end(args);
+
+    if (written < 0) {
+        return n;
+    }
+    if ((k_size_t)written >= size - (k_size_t)n) {
+        return (int)size - 1;
+    }
+    return n + written;
+}
+
+const char *port_x86_64_wifi_format(char *buf, k_size_t size)
 {
     static const k_u32_t steps[] = {WIFI_8265_STEP_PCI,   WIFI_8265_STEP_APMG,
                                     WIFI_8265_STEP_APM,   WIFI_8265_STEP_RESET,
                                     WIFI_8265_STEP_READY, WIFI_8265_STEP_EEPROM};
+    const struct wifi_8265_state *state = wifi_8265_state();
     k_size_t i;
+    int n = 0;
+
+    if (buf == NULL || size == 0u) {
+        return "";
+    }
+
+    buf[0] = '\0';
+    n = wifi_append(buf, size, n, "wifi: ID 8086:24fd rev %02x at %02x:%02x.%x\n",
+                    (unsigned)state->revision, (unsigned)state->bus, (unsigned)state->slot,
+                    (unsigned)state->function);
 
     for (i = 0u; i < sizeof(steps) / sizeof(steps[0]); i++) {
-        kshell_printf("wifi: bring-up %s: %s\n", wifi_8265_step_name(steps[i]),
-                      (state->bringup & steps[i]) != 0u ? "ok" : "--");
+        n = wifi_append(buf, size, n, "wifi: bring-up %s: %s\n", wifi_8265_step_name(steps[i]),
+                        (state->bringup & steps[i]) != 0u ? "ok" : "--");
     }
+
+    if ((state->bringup & WIFI_8265_STEP_EEPROM) != 0u) {
+        n = wifi_append(buf, size, n, "wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x\n",
+                        (unsigned)state->hw_rev, (unsigned)state->hw_if_config);
+        n = wifi_append(buf, size, n, "wifi: EEPROM 0x%08x, EEPROM_GP 0x%08x, OTP_GP 0x%08x\n",
+                        (unsigned)state->eeprom, (unsigned)state->eeprom_gp,
+                        (unsigned)state->otp_gp);
+    } else {
+        n = wifi_append(buf, size, n,
+                        "wifi: identity and EEPROM not read; the card did not answer bring-up\n");
+    }
+
+    n = wifi_append(buf, size, n, "wifi: BAR0 0x%x%08x+0x%x\n", (unsigned)(state->bar0 >> 32),
+                    (unsigned)state->bar0, (unsigned)state->bar0_size);
+
+    if (g_firmware_parsed) {
+        n = wifi_append(buf, size, n, "wifi: firmware API %u build %u, %s\n",
+                        (unsigned)g_firmware.api, (unsigned)g_firmware.build, g_firmware.version);
+    } else {
+        n = wifi_append(buf, size, n,
+                        "wifi: firmware not read; no validated card to load it into\n");
+    }
+
+    wifi_append(buf, size, n, "wifi: state %s, module %s, %s\n", wifi_8265_phase_name(state->phase),
+                kmod_state_name(g_wifi_status),
+                state->reason[0] != '\0' ? state->reason : g_wifi_info);
+    return buf;
 }
 
 static void wifi_print_info(void)
 {
-    const struct wifi_8265_state *state = wifi_8265_state();
+    char buf[2048];
 
-    kshell_printf("wifi: ID 8086:24fd rev %02x at %02x:%02x.%x\n", (unsigned)state->revision,
-                  (unsigned)state->bus, (unsigned)state->slot, (unsigned)state->function);
-    wifi_print_bringup(state);
-
-    if ((state->bringup & WIFI_8265_STEP_EEPROM) != 0u) {
-        kshell_printf("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x\n", (unsigned)state->hw_rev,
-                      (unsigned)state->hw_if_config);
-        kshell_printf("wifi: EEPROM 0x%08x, EEPROM_GP 0x%08x, OTP_GP 0x%08x\n",
-                      (unsigned)state->eeprom, (unsigned)state->eeprom_gp, (unsigned)state->otp_gp);
-    } else {
-        kshell_printf("wifi: identity and EEPROM not read; the card did not answer bring-up\n");
-    }
-
-    kshell_printf("wifi: BAR0 0x%x%08x+0x%x\n", (unsigned)(state->bar0 >> 32),
-                  (unsigned)state->bar0, (unsigned)state->bar0_size);
-
-    /* "API 0 build 0" is a lie when no firmware was parsed: it reads like a
-     * bad file instead of a card we never got hold of. */
-    if (g_firmware_parsed) {
-        kshell_printf("wifi: firmware API %u build %u, %s\n", (unsigned)g_firmware.api,
-                      (unsigned)g_firmware.build, g_firmware.version);
-    } else {
-        kshell_printf("wifi: firmware not read; no validated card to load it into\n");
-    }
-
-    kshell_printf("wifi: state %s, module %s, %s\n", wifi_8265_phase_name(state->phase),
-                  kmod_state_name(g_wifi_status),
-                  state->reason[0] != '\0' ? state->reason : g_wifi_info);
+    port_x86_64_wifi_format(buf, sizeof(buf));
+    kshell_write(buf, strlen(buf));
 }
 
 static int wifi_start(bool confirmed)
