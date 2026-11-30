@@ -14,17 +14,16 @@
 #endif
 
 #define KERNEL_VERSION_MAJOR 2
-#define KERNEL_VERSION_MINOR 6
+#define KERNEL_VERSION_MINOR 7
 #define KERNEL_VERSION_PATCH 0
 
 /* A pre-release carries a suffix ("-rc1", "-pre") until the release drops it:
  * the tag is vX.Y.Z or vX.Y.Z-suffix, and the integrity check of a release
  * compares the three numbers with the tag. 2.0.0 has dropped it. */
-/* The release of 2.6 is made before the two checks that need the metal
- * (reboot on the laptop, the persistence volume of a live stick). The suffix
- * says it, and the tag carries the same word: v2.6.0-no-hw-tests. When the
- * checks pass the suffix goes and the tag is v2.6.0. */
-#define KERNEL_VERSION_SUFFIX "-no-hw-tests"
+/* 2.7 is a candidate: the first release where the shell is a program and a
+ * program built outside the tree runs by its name. The suffix of the tag is
+ * the one of a candidate (docs/release-names.md). */
+#define KERNEL_VERSION_SUFFIX "-rc1"
 
 /* Size of the in-kernel log ring buffer (number of retained messages). */
 #ifndef KERNEL_LOG_LINES
