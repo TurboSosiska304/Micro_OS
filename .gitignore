@@ -41,3 +41,7 @@ core*.txt
 # Python caches of the tools
 __pycache__/
 *.pyc
+
+# The worktrees of the lanes: each is a checkout of its own branch, never a
+# path of this tree (a `git add -A` once turned them into gitlinks).
+.worktrees/
