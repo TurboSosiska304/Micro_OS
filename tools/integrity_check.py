@@ -956,6 +956,61 @@ def is_vendored(name: str) -> bool:
     return any(name.startswith(prefix) for prefix in VENDOR_PREFIXES)
 
 
+
+def check_abi_doc(root: str, report: Report) -> None:
+    """The table of docs/syscall-abi.md names every call of ksys.h.
+
+    The numbers are frozen in ksys.h and covered by tests/corpus/abi.txt; the
+    document is the human side of the same contract and nothing checked it, so
+    a call added without a row left the document quietly wrong. The numbers
+    are read in the order of the header: a call is the define whose number is
+    the next one, and the constants with small numbers further down the file
+    (CLOCK_*, MAP_*, SEEK_*) are not calls.
+    """
+    header = os.path.join(root, "components/kernel/include/kernel/ksys.h")
+    document = os.path.join(root, "docs/syscall-abi.md")
+
+    if not os.path.isfile(header) or not os.path.isfile(document):
+        report.skip("docs", "the ABI table names every call", "ksys.h or the document is missing")
+        return
+
+    names = []
+    next_number = 0
+    with open(header, "r", encoding="utf-8") as handle:
+        for line in handle:
+            match = re.match(r"#define\s+KSYS_([A-Z][A-Z0-9_]*)\s+(\d+)\b", line)
+            if match is None:
+                continue
+            if match.group(1) == "COUNT":
+                break
+            number = int(match.group(2))
+            if number == next_number:
+                names.append(match.group(1).lower())
+                next_number += 1
+
+    rows = {}
+    with open(document, "r", encoding="utf-8") as handle:
+        for line in handle:
+            match = re.match(r"\|\s*(\d+)\s*\|\s*`([a-z_0-9]+)`\s*\|", line)
+            if match is not None:
+                rows[int(match.group(1))] = match.group(2)
+
+    missing = [f"{number}: {name}" for number, name in enumerate(names) if number not in rows]
+    wrong = [
+        f"{number}: the table says {rows[number]}, the header says {name}"
+        for number, name in enumerate(names)
+        if number in rows and rows[number] != name
+    ]
+    offenders = missing + wrong
+
+    report.add(
+        "docs",
+        "the ABI table names every call",
+        not offenders and bool(names),
+        "; ".join(offenders[:MAX_REPORTED]) or f"{len(names)} call(s)",
+    )
+
+
 def check_sources(root: str, report: Report, files: list) -> None:
     """The hygiene of the tracked sources (the rules of .editorconfig)."""
     group = "sources"
@@ -2218,6 +2273,7 @@ def main(argv: list) -> int:
         check_version(root, report, version, suffix)
     if not args.skip_git:
         check_git(root, report)
+    check_abi_doc(root, report)
     check_sources(root, report, files)
     if not args.skip_format:
         check_format(root, report, files, "clang-format")
