@@ -154,6 +154,14 @@ def main(argv: list[str]) -> int:
             block = machine.run("echo back-in-kernel", timeout=20.0)
             expect("kernel shell alive after sh exit", "back-in-kernel" in block, block)
 
+            # Permission denied, not "command not found", when a PATH entry has no x.
+            machine.run("chmod 0644 /bin/hello", timeout=20.0)
+            block = machine.run("hello", timeout=20.0)
+            expect("no-x in PATH is Permission denied",
+                   "permission denied" in block.lower() and "command not found" not in block.lower(),
+                   block)
+            machine.run("chmod 0755 /bin/hello", timeout=20.0)
+
         # exec builtin in the getty session: the process is replaced and the
         # session restarts /bin/sh, so a new $ prompt appears. Run in a fresh
         # process: a second QEMU boot in the same process can fall back to the

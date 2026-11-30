@@ -249,6 +249,7 @@ static int sh_resolve(const char *cmd, char *out, size_t cap)
 {
     const char *path;
     const char *p;
+    bool seen_denied = false;
 
     if (cmd == NULL || cmd[0] == '\0') {
         return -1;
@@ -298,10 +299,13 @@ static int sh_resolve(const char *cmd, char *out, size_t cap)
             if (access(out, X_OK) == 0) {
                 return 0;
             }
+            if (errno == EACCES) {
+                seen_denied = true;
+            }
         }
     }
 
-    return -1;
+    return seen_denied ? -2 : -1;
 }
 
 static int sh_apply_redir(const char *in_path, const char *out_path)
@@ -373,17 +377,25 @@ static int sh_builtin_exec(int argc, char **argv, const char *in_path, const cha
         return 1;
     }
 
-    if (sh_resolve(argv[1], path, sizeof(path)) != 0) {
-        if (saved_in >= 0) {
-            (void)dup2(saved_in, STDIN_FILENO);
-            close(saved_in);
+    {
+        int resolve_rc = sh_resolve(argv[1], path, sizeof(path));
+
+        if (resolve_rc != 0) {
+            if (saved_in >= 0) {
+                (void)dup2(saved_in, STDIN_FILENO);
+                close(saved_in);
+            }
+            if (saved_out >= 0) {
+                (void)dup2(saved_out, STDOUT_FILENO);
+                close(saved_out);
+            }
+            if (resolve_rc == -2) {
+                fprintf(stderr, "sh: exec: %s: Permission denied\n", argv[1]);
+                return 126;
+            }
+            fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
+            return 127;
         }
-        if (saved_out >= 0) {
-            (void)dup2(saved_out, STDOUT_FILENO);
-            close(saved_out);
-        }
-        fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
-        return 127;
     }
 
     execve(path, &argv[1], environ);
@@ -414,9 +426,17 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
     pid_t pid;
     int status = 0;
 
-    if (sh_resolve(argv[0], path, sizeof(path)) != 0) {
-        fprintf(stderr, "sh: %s: not found\n", argv[0]);
-        return 127;
+    {
+        int rc = sh_resolve(argv[0], path, sizeof(path));
+
+        if (rc == -2) {
+            fprintf(stderr, "sh: %s: Permission denied\n", argv[0]);
+            return 126;
+        }
+        if (rc != 0) {
+            fprintf(stderr, "sh: %s: not found\n", argv[0]);
+            return 127;
+        }
     }
 
     pid = fork();

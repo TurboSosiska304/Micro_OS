@@ -2434,10 +2434,17 @@ static bool shell_name_has_dir(const char *name)
  * without one is passed over, as Linux does: a broken entry must not hide
  * the program that waits below it. The answer is the full path that will be
  * run, because the person has to see which file answered.
+ *
+ * A name that *is* found but is not a runnable file (no execute bit, or not a
+ * regular file) is not "not found": POSIX calls it Permission denied, and a
+ * person who removed the bit with chmod has to be told why the command does
+ * not run. We remember the first such hit and report it only when no later
+ * PATH entry holds a runnable file of the same name.
  */
-static bool shell_find_program(const char *name, char *out, k_size_t size)
+static int shell_find_program(const char *name, char *out, k_size_t size)
 {
     const char *cursor = g_shell_path;
+    bool seen_denied = false;
 
     for (;;) {
         const char *colon = strchr(cursor, ':');
@@ -2467,8 +2474,12 @@ static bool shell_find_program(const char *name, char *out, k_size_t size)
 
             n = snprintf(candidate, sizeof(candidate), "%s%s%s", dir, slash, name);
             if (n >= 0 && (k_size_t)n < sizeof(candidate) && shell_resolve(candidate, out, size) &&
-                vfs_stat(out, &info) == 0 && info.type == 1 && (info.mode & 0111u) != 0) {
-                return true;
+                vfs_stat(out, &info) == 0) {
+                if (info.type == 1 && (info.mode & 0111u) != 0) {
+                    return 1;
+                }
+
+                seen_denied = true;
             }
         }
 
@@ -2478,7 +2489,7 @@ static bool shell_find_program(const char *name, char *out, k_size_t size)
         cursor = colon + 1;
     }
 
-    return false;
+    return seen_denied ? -1 : 0;
 }
 
 /*
@@ -2586,7 +2597,7 @@ bool kshell_help_find_program(const char *name, char *out, k_size_t size)
         return false;
     }
 
-    return shell_find_program(name, out, size);
+    return shell_find_program(name, out, size) > 0;
 }
 
 bool kshell_help_has_program(const char *name)
@@ -2617,9 +2628,18 @@ static int cmd_exec(int argc, char **argv)
         if (!shell_resolve(argv[1], path, sizeof(path))) {
             return path_too_long("exec");
         }
-    } else if (!shell_find_program(argv[1], path, sizeof(path))) {
-        kshell_printf("exec: %s: not found in %s\n", argv[1], g_shell_path);
-        return KSHELL_ERROR;
+    } else {
+        int found = shell_find_program(argv[1], path, sizeof(path));
+
+        if (found < 0) {
+            kshell_printf("exec: %s: Permission denied\n", argv[1]);
+            return KSHELL_ERROR;
+        }
+
+        if (found == 0) {
+            kshell_printf("exec: %s: not found in %s\n", argv[1], g_shell_path);
+            return KSHELL_ERROR;
+        }
     }
 
     /*
@@ -2673,8 +2693,18 @@ int kshell_try_program(int argc, char **argv, int *status)
         if (!shell_resolve(argv[0], path, sizeof(path))) {
             return 0;
         }
-    } else if (!shell_find_program(argv[0], path, sizeof(path))) {
-        return 0;
+    } else {
+        int found = shell_find_program(argv[0], path, sizeof(path));
+
+        if (found < 0) {
+            kshell_eprintf("%s: Permission denied\n", argv[0]);
+            *status = KSHELL_ERROR;
+            return 1;
+        }
+
+        if (found == 0) {
+            return 0;
+        }
     }
 
     rc = microos_execve(path, argv);
@@ -2719,9 +2749,18 @@ int kshell_run_program(int argc, char **argv)
             kshell_eprintf("%s: path too long\n", argv[0]);
             return KSHELL_ERROR;
         }
-    } else if (!shell_find_program(argv[0], path, sizeof(path))) {
-        kshell_eprintf("%s: command not found. Type 'help' for the list.\n", argv[0]);
-        return KSHELL_ERROR;
+    } else {
+        int found = shell_find_program(argv[0], path, sizeof(path));
+
+        if (found < 0) {
+            kshell_eprintf("%s: Permission denied\n", argv[0]);
+            return KSHELL_ERROR;
+        }
+
+        if (found == 0) {
+            kshell_eprintf("%s: command not found. Type 'help' for the list.\n", argv[0]);
+            return KSHELL_ERROR;
+        }
     }
 
     rc = microos_execve(path, argv);
