@@ -84,3 +84,35 @@ tu_int __umodti3(tu_int a, tu_int b)
     (void)udivmodti4(a, b, &r);
     return r;
 }
+
+/* Combined quotient and remainder, used by GCC when both / and % appear. */
+ti_int __divmodti4(ti_int a, ti_int b, ti_int *rem)
+{
+    int negq = 0;
+    int negr = 0;
+    tu_int ua, ub, uq, ur;
+
+    if (a < 0) {
+        ua = -(tu_int)a;
+        negq = 1;
+        negr = 1;
+    } else {
+        ua = (tu_int)a;
+    }
+    if (b < 0) {
+        ub = -(tu_int)b;
+        negq = !negq;
+    } else {
+        ub = (tu_int)b;
+    }
+    uq = udivmodti4(ua, ub, &ur);
+    if (rem) {
+        *rem = negr ? -(ti_int)ur : (ti_int)ur;
+    }
+    return negq ? -(ti_int)uq : (ti_int)uq;
+}
+
+tu_int __udivmodti4(tu_int a, tu_int b, tu_int *rem)
+{
+    return udivmodti4(a, b, rem);
+}

@@ -104,6 +104,7 @@ if(NOT ESP_PLATFORM)
         cases/test_gfx3d.c
         cases/test_gfx3d_raster.c
         cases/test_gfx3d_texture.c
+        cases/test_gfx3d_bench.c
     )
 
     # The tests of a component that a build leaves out are left out with it:
