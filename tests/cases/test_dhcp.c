@@ -458,6 +458,45 @@ static void test_dhcp_xid(void)
     KT_CHECK(first != other);
 }
 
+/*
+ * The background renewal: the clock reaches T1 with no traffic at all, the
+ * client asks the same server and the lease moves forward. This is the logic
+ * the lease task of a port runs in its sleep loop.
+ */
+static void test_dhcp_renews_without_traffic(void)
+{
+    ktest_begin("dhcp: the lease renews at T1 with no traffic");
+
+    struct dhcp_lease lease;
+    struct dhcp_lease renewed;
+
+    server_reset();
+    server_queue(2u, NULL);
+    server_queue(5u, NULL);
+
+    KT_CHECK_INT_EQ(dhcp_client_acquire(&g_transport, g_mac, TEST_XID, 3000u, &lease), DHCP_OK);
+
+    /* No traffic: only the clock moves. */
+    lease.obtained_ms = g_server.now_ms;
+    lease.t1_s = 5u;
+    lease.t2_s = 8u;
+    lease.lease_s = 10u;
+
+    KT_CHECK(!dhcp_renew_due(&lease, lease.obtained_ms + 4999u));
+    KT_CHECK(dhcp_renew_due(&lease, lease.obtained_ms + 5000u));
+    KT_CHECK(!dhcp_rebind_due(&lease, lease.obtained_ms + 7999u));
+    KT_CHECK(dhcp_rebind_due(&lease, lease.obtained_ms + 8000u));
+
+    g_server.now_ms = lease.obtained_ms + 5000u;
+    server_queue(5u, NULL);
+
+    KT_CHECK_INT_EQ(dhcp_client_renew(&g_transport, g_mac, &lease, TEST_XID, 2000u, &renewed),
+                    DHCP_OK);
+    KT_CHECK_INT_EQ((int)renewed.address, (int)TEST_ADDRESS);
+    KT_CHECK(renewed.obtained_ms >= lease.obtained_ms + 5000u);
+    KT_CHECK(!dhcp_renew_due(&renewed, renewed.obtained_ms + 4999u));
+}
+
 void test_dhcp(void)
 {
     test_dhcp_exchange();
@@ -468,4 +507,5 @@ void test_dhcp(void)
     test_dhcp_renewal();
     test_dhcp_lease_life();
     test_dhcp_xid();
+    test_dhcp_renews_without_traffic();
 }

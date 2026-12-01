@@ -940,6 +940,8 @@ def check(output: str, answers: dict, host: dict, dns_name: str | None, commands
     expect("dhcp: the lease is in /etc/network", "address 10.0.2.15" in lease, lease)
     expect("dhcp: the file says where the address came from", "source dhcp" in lease, lease)
     expect("dhcp: the file names the server of the lease", "server 10.0.2.2" in lease, lease)
+    ps = answers.get("ps", "")
+    expect("dhcp: the lease has its own task", "dhcp-lease" in ps, ps.strip()[:160])
 
     # --- ARP and ICMP
     ping = answers.get("ping", "")
@@ -1911,6 +1913,7 @@ def main(argv: list) -> int:
 
     command("netinfo", "netinfo")
     command("cat /etc/network", "network-file")
+    command("ps", "ps")
     command("ping 10.0.2.2", "ping")
     command(f"netudp 10.0.2.2 {udp.port} hello", "udp")
     command(f"http get http://10.0.2.2:{http.port}/", "http")
