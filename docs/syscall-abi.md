@@ -162,6 +162,7 @@ chose.
 | 55 | `setsid` | - | the new session id, or an error |
 | 56 | `power` | `action, flags` | 0 never on success; a negative error when the machine stays up |
 | 57 | `service` | `name, arg` | 0, or an error |
+| 58 | `sync` | - | 0, or an error |
 
 The numbers 0 to 22 are frozen, 23 to 26 were the next free ones; pipes took
 27 and 28 (ADR 0014), signals the three after them (ADR 0015), the limits of
@@ -188,7 +189,10 @@ machine down cleanly. The first argument is the action (`KSYS_POWER_OFF` 0,
 flushes the disks, asks tasks to end, stops the machine log, unmounts every
 mount, flushes the disks again and only then asks the port for the last step;
 on success it does not return, on failure it returns a negative error and the
-machine stays up. `reboot` (16) remains the hard reset and does not flush. A
+machine stays up. `reboot` (16) remains the hard reset and does not flush.
+`sync` took 58: it brings the data of every volume to the medium, the same
+flush a clean power-down does, so a program can ask for it without taking the
+machine down. A
 call that is not in the table is `ENOSYS`, never a guess at what it might have
 meant.
 

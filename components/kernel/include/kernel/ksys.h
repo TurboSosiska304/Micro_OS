@@ -80,7 +80,8 @@
 #define KSYS_SETSID 55        /* setsid() -> the new session id */
 #define KSYS_POWER 56         /* power(action, flags) - clean halt/off/reboot */
 #define KSYS_SERVICE 57       /* service(name, arg) - start or stop a service of the machine */
-#define KSYS_COUNT 58         /* the number of the system calls */
+#define KSYS_SYNC 58          /* sync() - bring all volumes to the medium */
+#define KSYS_COUNT 59         /* the number of the system calls */
 
 /*
  * The action of KSYS_POWER. The numbers are the ABI of the call and are not
@@ -487,6 +488,8 @@ int ksys_clock_gettime(k_u32_t clock, struct ksys_timespec *out);
 int ksys_getrusage(struct ksys_rusage *out);
 /* Bring the data and the metadata of an open file to the medium. */
 int ksys_fsync(int fd);
+/* Bring the data of every volume to the medium. */
+int ksys_sync(void);
 int ksys_kill(int pid, int sig);
 /* The old handler, or K_SIG_ERR when the signal is not one of the system. */
 task_signal_fn ksys_signal(int sig, task_signal_fn handler);

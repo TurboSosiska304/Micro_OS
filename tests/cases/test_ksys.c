@@ -318,6 +318,8 @@ static void test_abi_is_stable(void)
         {KSYS_GETRUSAGE, "getrusage"}, {KSYS_CHGRP, "chgrp"},
         {KSYS_GETPGID, "getpgid"},     {KSYS_SETPGID, "setpgid"},
         {KSYS_FSYNC, "fsync"},         {KSYS_SETSID, "setsid"},
+        {KSYS_POWER, "power"},         {KSYS_SERVICE, "service"},
+        {KSYS_SYNC, "sync"},
     };
     size_t i;
 
