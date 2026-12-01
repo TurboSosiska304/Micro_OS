@@ -32,7 +32,7 @@ IDF_BUILD   ?= build
 IDF_PORT    ?=
 IDF_PORT_ARG = $(if $(IDF_PORT),-p $(IDF_PORT))
 
-.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress fork-smoke format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-3d-smoke uefi-gpu-smoke uefi-photo-smoke uefi-run uefi-smoke uefi-stick uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-3d-smoke x86-build x86-cut-smoke x86-disk x86-disk-smoke x86-fat-build x86-fb-parity-smoke x86-fb-smoke x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-mouse-smoke x86-net-build x86-net-run x86-net-sh-smoke x86-net-smoke x86-open-build x86-photo-smoke x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-smoke x86-shell-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-usb-smoke x86-vga-smoke x86-volume-smoke
+.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress fork-smoke format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-3d-smoke uefi-gpu-smoke uefi-photo-smoke uefi-run uefi-smoke uefi-stick uefi-stick-file-smoke uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-3d-smoke x86-build x86-cut-smoke x86-disk x86-disk-smoke x86-fat-build x86-fb-parity-smoke x86-fb-smoke x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-mouse-smoke x86-net-build x86-net-run x86-net-sh-smoke x86-net-smoke x86-open-build x86-photo-smoke x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-smoke x86-shell-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-usb-smoke x86-vga-smoke x86-volume-smoke
 help:
 	@echo "Micro OS — available targets:"
 	@echo "  make build      configure and build the host build"
@@ -78,6 +78,7 @@ help:
 	@echo "  make uefi-stick a stick of two partitions: the ESP and the volume of the machine"
 	@echo "  make uefi-stick-smoke  the stick boots by OVMF as a USB disk, a file survives"
 	@echo "                  a power cut, and a foreign second partition stays read-only"
+	@echo "  make uefi-stick-file-smoke  a --file on the stick is seen by ls and photo"
 	@echo "                  volume with BOOTX64.EFI, the kernel and disk.img"
 	@echo "  make uefi-run   boot that volume in QEMU under OVMF (a window)"
 	@echo "  make uefi-smoke boot it without a window and check the machine, the"
@@ -616,6 +617,14 @@ uefi-stick: uefi x86-disk $(PORTS_STAMP)
 uefi-stick-smoke: uefi-stick
 	python3 tools/uefi_stick_smoke.py --image $(UEFI_STICK) --build $(X86_BUILD) --mkfs $(X86_MKFS) \
 		--volume-mb $(UEFI_STICK_VOLUME_MB)
+
+# A file the person gave to the stick (--file) is visible on the machine no
+# matter which partition is the root: the writable volume or the read-only
+# boot image of the ESP. The gate builds the real stick, boots it by OVMF as
+# a USB disk, and checks ls and photo (screendump, four quadrants).
+uefi-stick-file-smoke: uefi x86-build build $(PORTS_STAMP)
+	flock /tmp/microos-qemu.lock python3 tools/uefi_stick_file_smoke.py --build $(X86_BUILD) --mkfs $(X86_MKFS) \
+		--ports $(PORTS_DIR) --timeout 240
 
 # The machine of a person: the window of QEMU shows the picture of the
 # firmware and the keyboard of the window is the PS/2 keyboard of the port.
