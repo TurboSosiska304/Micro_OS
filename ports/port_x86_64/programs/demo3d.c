@@ -154,17 +154,54 @@ static int parse_size(int argc, char *const argv[], int fb_w, int fb_h, int *out
     return 0;
 }
 
-static void upscale_to_present(const k_u16_t *src, int sw, int sh, void *dst, int dw, int dh,
-                               int dpitch_pixels, int dst_bpp)
+static int upscale_to_present(const k_u16_t *src, int sw, int sh, void *dst, int dw, int dh,
+                              int dpitch_pixels, int dst_bpp, size_t present_bytes)
 {
     int y;
+
+    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || dpitch_pixels <= 0) {
+        return -1;
+    }
+
     for (y = 0; y < dh; y++) {
-        int sy = (y * sh) / dh;
-        const k_u16_t *srow = src + (size_t)sy * (size_t)sw;
+        int sy = (int)(((long long)y * (long long)sh) / (long long)dh);
+        const k_u16_t *srow;
         int x;
+
+        if (sy < 0) {
+            sy = 0;
+        }
+        if (sy >= sh) {
+            sy = sh - 1;
+        }
+        srow = src + (size_t)sy * (size_t)sw;
+
         for (x = 0; x < dw; x++) {
-            int sx = (x * sw) / dw;
-            k_u16_t px = srow[sx];
+            int sx = (int)(((long long)x * (long long)sw) / (long long)dw);
+            k_u16_t px;
+            size_t offset;
+            size_t bpp;
+
+            if (sx < 0) {
+                sx = 0;
+            }
+            if (sx >= sw) {
+                sx = sw - 1;
+            }
+
+            bpp = (dst_bpp == 32) ? 4u : 2u;
+            offset = ((size_t)y * (size_t)dpitch_pixels + (size_t)x) * bpp;
+            if (offset + bpp > present_bytes) {
+                char msg[96];
+                int n = snprintf(msg, sizeof(msg), "demo3d: present index out of range y=%d x=%d\n",
+                                 y, x);
+                if (n > 0) {
+                    (void)write(1, msg, (size_t)n);
+                }
+                return -1;
+            }
+
+            px = srow[sx];
             if (dst_bpp == 32) {
                 k_u32_t *drow = (k_u32_t *)((k_u8_t *)dst + (size_t)y * (size_t)dpitch_pixels * 4u);
                 drow[x] = rgb565_to_xrgb8888(px);
@@ -174,6 +211,8 @@ static void upscale_to_present(const k_u16_t *src, int sw, int sh, void *dst, in
             }
         }
     }
+
+    return 0;
 }
 
 static int poll_esc(int fd)
@@ -355,9 +394,11 @@ int main(int argc, char *const argv[], char *const envp[])
             }
         }
 
-        /* Projection. fov_y ~60deg = 1.0472 rad in Q16.16 = 68612. */
-        aspect = gfx3d_fixed_div(gfx3d_fixed_from_int((int32_t)info.width),
-                                 gfx3d_fixed_from_int((int32_t)info.height), NULL);
+        /* Projection. fov_y ~60deg = 1.0472 rad in Q16.16 = 68612. Use the
+         * render target size, not the panel: when the render is upscaled to a
+         * wider panel the aspect and the viewport must match the buffer. */
+        aspect = gfx3d_fixed_div(gfx3d_fixed_from_int((int32_t)render_w),
+                                 gfx3d_fixed_from_int((int32_t)render_h), NULL);
         proj = gfx3d_mat4_perspective((gfx3d_fixed_t)68612, aspect,
                                       gfx3d_fixed_from_int(1) / 4, /* 0.25 */
                                       gfx3d_fixed_from_int(20));
@@ -382,19 +423,29 @@ int main(int argc, char *const argv[], char *const envp[])
                 (void)gfx3d_draw_triangle_textured_clip(
                     &target, &tex, cv[0], face->u[0], face->v[0], white, cv[1], face->u[1],
                     face->v[1], white, cv[2], face->u[2], face->v[2], white, 0, 0,
-                    gfx3d_fixed_from_int((int32_t)info.width),
-                    gfx3d_fixed_from_int((int32_t)info.height), &culled);
+                    gfx3d_fixed_from_int((int32_t)render_w),
+                    gfx3d_fixed_from_int((int32_t)render_h), &culled);
                 (void)gfx3d_draw_triangle_textured_clip(
                     &target, &tex, cv[0], face->u[0], face->v[0], white, cv[2], face->u[2],
                     face->v[2], white, cv[3], face->u[3], face->v[3], white, 0, 0,
-                    gfx3d_fixed_from_int((int32_t)info.width),
-                    gfx3d_fixed_from_int((int32_t)info.height), &culled);
+                    gfx3d_fixed_from_int((int32_t)render_w),
+                    gfx3d_fixed_from_int((int32_t)render_h), &culled);
             }
         }
 
         if (target.pixels != present_pixels) {
-            upscale_to_present(render_pixels, render_w, render_h, present_pixels, (int)info.width,
-                               (int)info.height, (int)info.pitch, (int)fb_bpp(info.format));
+            if (upscale_to_present(render_pixels, render_w, render_h, present_pixels,
+                                   (int)info.width, (int)info.height, (int)info.pitch,
+                                   (int)fb_bpp(info.format), present_bytes) != 0) {
+                (void)prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_GIVE, 0, 0, 0, 0);
+                if (in_fd >= 0)
+                    (void)close(in_fd);
+                (void)munmap(present_pixels, present_bytes);
+                (void)munmap(render_pixels, render_bytes);
+                (void)munmap(depth, depth_bytes);
+                (void)close(fb_fd);
+                return 1;
+            }
         }
         request.base = (k_u64_t)(uintptr_t)present_pixels;
         rc = prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_PRESENT, (long)(uintptr_t)&request, 0, 0, 0);
