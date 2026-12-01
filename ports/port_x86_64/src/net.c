@@ -2425,7 +2425,8 @@ static int cmd_netinfo(int argc, char **argv)
 
     if (name == NULL) {
         kshell_printf("netinfo: there is no network device\n");
-        return KSHELL_ERROR;
+        kinfo("net: there is no network device");
+        return KSHELL_OK;
     }
 
     net_config_apply();

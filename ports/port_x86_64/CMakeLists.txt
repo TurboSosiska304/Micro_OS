@@ -34,6 +34,7 @@ set(RAMFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ramfs")
 set(PROCFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/procfs")
 set(DEVFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/devfs")
 set(CONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/config")
+set(INIT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/init")
 set(TELNET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/telnet")
 set(SETTINGS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/settings")
 set(WIFI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/wifi")
@@ -230,6 +231,13 @@ set(SETTINGS_SOURCES
     "${CONFIG_DIR}/src/config_users.c"
     "${CONFIG_DIR}/src/config_login.c"
     "${CONFIG_DIR}/src/config_session.c"
+)
+
+# The init process: the scripts of /etc/init.d, one per task, so the
+# services of the boot come up as they do on the board and the shell is not
+# the one that has to know which ones.
+set(INIT_SOURCES
+    "${INIT_DIR}/src/initd.c"
 )
 
 # The font of the console is the one of the PC (port_x86_64_font.h, Spleen
@@ -1614,6 +1622,7 @@ add_executable(microos64
     ${RAMFS_SOURCES}
     ${VIRTUAL_SOURCES}
     ${SETTINGS_SOURCES}
+    ${INIT_SOURCES}
     ${HASH_SOURCES}
     ${NET_SOURCES}
     ${WIFI_SOURCES}
@@ -1687,6 +1696,7 @@ target_include_directories(microos64 PRIVATE
     "${PROCFS_DIR}/include"
     "${DEVFS_DIR}/include"
     "${CONFIG_DIR}/include"
+    "${INIT_DIR}/include"
     "${TELNET_DIR}/include"
     "${SETTINGS_DIR}/include"
     "${WIFI_DIR}/include"

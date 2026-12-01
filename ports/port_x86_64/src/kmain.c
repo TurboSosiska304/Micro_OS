@@ -42,6 +42,7 @@
 
 #include "config/config.h"
 #include "config/session.h"
+#include "init/initd.h"
 #include "kshell/kshell.h"
 #include "port_x86_64_bt.h"
 #include "port_x86_64_console.h"
@@ -665,6 +666,22 @@ static void init_task(void *arg)
         kwarn("x86-64: the telnet server is not registered");
     }
 #endif
+
+    /*
+     * The scripts of /etc/init.d: the network, the servers and the clock of
+     * the machine come up with the boot, as they do on the board. Each script
+     * runs in a task of its own, so a service that waits for the wire does not
+     * keep the shell from appearing; the line it prints is the honest answer.
+     */
+    {
+        int started = initd_run(INITD_DIR);
+
+        if (started < 0) {
+            kwarn("x86-64: the scripts of %s did not run (rc=%d)", INITD_DIR, started);
+        } else if (started > 0) {
+            kinfo("init: %d script(s) of %s started", started, INITD_DIR);
+        }
+    }
 
     /*
      * The init of the machine is also the parent of the last resort: a child

@@ -91,8 +91,13 @@ int initd_run_script(const char *path)
             if (chunk[i] == '\n') {
                 if (!skip) {
                     line[used] = '\0';
-                    if (run_line(line) != KSHELL_OK) {
-                        kwarn("init: a command of %s failed", path);
+                    {
+                        int lrc = run_line(line);
+                        if (lrc == KSHELL_NOT_FOUND) {
+                            kinfo("init: %s is not in this image, skipped", line);
+                        } else if (lrc != KSHELL_OK) {
+                            kwarn("init: a command of %s failed", path);
+                        }
                     }
                 }
                 used = 0;
@@ -115,8 +120,13 @@ int initd_run_script(const char *path)
 
     if (!skip && used > 0) {
         line[used] = '\0';
-        if (run_line(line) != KSHELL_OK) {
-            kwarn("init: a command of %s failed", path);
+        {
+            int lrc = run_line(line);
+            if (lrc == KSHELL_NOT_FOUND) {
+                kinfo("init: %s is not in this image, skipped", line);
+            } else if (lrc != KSHELL_OK) {
+                kwarn("init: a command of %s failed", path);
+            }
         }
     }
 
@@ -192,6 +202,20 @@ int initd_run(const char *dir)
     if (rc != 0) {
         kwarn("init: cannot read the directory %s (rc=%d)", dir, rc);
         return rc;
+    }
+
+    /* Run in name order: 10-network before 20-httpd, so a script that
+     * needs the wire finds it up. vfs_list gives no order of its own. */
+    for (i = 0; i < count; i++) {
+        k_size_t j;
+
+        for (j = i + 1; j < count; j++) {
+            if (strcmp(entries[i].name, entries[j].name) > 0) {
+                struct vfs_dirent tmp = entries[i];
+                entries[i] = entries[j];
+                entries[j] = tmp;
+            }
+        }
     }
 
     for (i = 0; i < count; i++) {
