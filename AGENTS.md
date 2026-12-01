@@ -314,6 +314,12 @@ log without a filter. The rules that follow from the table:
   one command text; ten small calls cost ten, each re-sent with the context.
 * **A subagent for exploration**, whose report is the only thing that comes
   back, and whose own reads stay in its context.
+* **A milestone is not a gate.** `docs/milestones.md` holds the goals a person
+  can see - the desk that comes up, the photograph on the panel, the machine
+  that sleeps and keeps the hour - each with "done when", the gates that prove
+  it and the date it closed. A gate says "nothing broke"; a milestone says
+  "this is better". A milestone nobody can see is not a milestone, and a gate
+  that cannot fail is not a gate.
 * **`tools/handoff.py`** is the first command of a session that comes back to
   the tree: the branch, the lanes with commits the release branch does not
   have, the merges of the last day, the open debts and the end of

@@ -133,3 +133,30 @@ Until step 1 exists, "Mesa" is not a shortcut but a different project. What the
 tree does instead is the fixed-function half - blit, fill, scale, format
 conversion, flip without a copy - which is what a photograph and a video need,
 and which needs no shader at all.
+
+## The device computes (G8-G10)
+
+The arithmetic of the UHD 620 is not the problem: 24 execution units, seven
+threads of eight lanes each, near a gigahertz - about 192 lanes at once, and a
+hundred thousand operations are roughly a microsecond of raw work. What is
+missing is **the way to give the device work**. None of the steps below needs
+Mesa and none needs a compiler of shaders: a fixed kernel is a few dozen
+instructions.
+
+| Gate | What it proves | Rough size |
+|---|---|---|
+| **G8 the ring answers** | a ring buffer with an empty batch, a `PIPE_CONTROL`, and the device writes a word into memory that the CPU reads back | 2-4 thousand lines |
+| **G9 the first kernel** | `y[i] = a*x[i] + b` over 100 000 elements in EU machine code, written by hand; the array is compared with the CPU, byte for byte | 1-2 thousand lines |
+| **G10 the scale** | ten million elements, the microseconds reported, the speed-up against the CPU measured | the same code, a bigger array |
+
+The gate of G9 prints one sentence and it is the whole promise of the track:
+
+```
+gpu: 100000 ops in 38 us (cpu 2.41 ms), 63x, result identical
+```
+
+A result that is fast but not identical is a red gate. The order of the work is
+the order above: the ring is the door, and without it every number about "the
+GPU computes" is a story. This is the terrain of 4.x, after the fixed-function
+half of 2.9-3.0; AMD needs a separate path (its own ISA and PM4 packets) and
+comes later still.

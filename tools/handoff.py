@@ -130,6 +130,37 @@ def debts() -> None:
         print("no rows read")
 
 
+def milestones() -> None:
+    """The milestones of docs/milestones.md and how many are closed."""
+    path = os.path.join(ROOT, "docs", "milestones.md")
+    section("the milestones of docs/milestones.md")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        print("missing docs/milestones.md")
+        return
+    counts = {"done": 0, "in work": 0, "not started": 0}
+    rows = []
+    for line in lines:
+        if not line.startswith("### M"):
+            continue
+        name = line[4:].strip()
+        for key in ("in work", "not started", "done"):
+            if name.endswith(f"-  {key}"):
+                counts[key] += 1
+                title = name[: -len(key) - 2].strip(" -")
+                mark = {"done": "[x]", "in work": "[~]", "not started": "[ ]"}[key]
+                rows.append(f"{mark} {title}")
+                break
+    for row in rows:
+        print(row[:100])
+    print(
+        f"done {counts['done']}, in work {counts['in work']}, "
+        f"not started {counts['not started']}"
+    )
+
+
 def state(tail_lines: int) -> None:
     section("the end of autopilot/STATE.md")
     try:
@@ -162,6 +193,7 @@ def main(argv: list) -> int:
     lanes(args.stale_days, args.lanes)
     merged(args.days)
     debts()
+    milestones()
     state(args.state_lines)
     print()
     return 0
