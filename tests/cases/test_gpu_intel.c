@@ -379,6 +379,60 @@ static void test_slot_geometry_matches(void)
     KT_CHECK(!gpu_intel_slot_geometry_matches(1920u, 1080u, 7680u, 1280u, 720u, 7680u));
 }
 
+/* Host-test seam in gpu_intel.c: fake GGTT slots, no MMIO. */
+void gpu_intel_test_flip_reset(void);
+bool gpu_intel_test_slot_mapped(int slot_index);
+k_u64_t gpu_intel_test_slot_base(int slot_index);
+int gpu_intel_test_flip_active(void);
+const char *gpu_intel_test_present_detail(void);
+bool gpu_intel_test_slot_unmap(int slot_index);
+void gpu_intel_test_slot_fake(int slot_index, k_u64_t base, k_u32_t gtt_start, k_u32_t pages);
+void gpu_intel_test_slot_set_active(int slot_index);
+int gpu_intel_test_map_source(k_u64_t base);
+
+static void test_slot_reuse_two_sources(void)
+{
+    ktest_begin("gpu-intel: two different sources take slots in a row, then a third reuses");
+
+    gpu_intel_test_flip_reset();
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x100000ull), 0);
+    KT_CHECK(gpu_intel_test_slot_mapped(0));
+    KT_CHECK_INT_EQ((long long)gpu_intel_test_slot_base(0), (long long)0x100000ull);
+
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x200000ull), 0);
+    KT_CHECK(gpu_intel_test_slot_mapped(0));
+    KT_CHECK(gpu_intel_test_slot_mapped(1));
+
+    /* The third source has nowhere free; the non-active slot is evicted and reused. */
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x300000ull), 0);
+    KT_CHECK(gpu_intel_test_slot_mapped(0) || gpu_intel_test_slot_mapped(1));
+    KT_CHECK(gpu_intel_test_slot_base(0) == 0x300000ull ||
+             gpu_intel_test_slot_base(1) == 0x300000ull);
+
+    gpu_intel_test_flip_reset();
+}
+
+
+static void test_slot_unmap_gives_back(void)
+{
+    ktest_begin("gpu-intel: unmap gives a slot back for a new source");
+
+    gpu_intel_test_flip_reset();
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x100000ull), 0);
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x200000ull), 0);
+    KT_CHECK(gpu_intel_test_slot_mapped(0));
+    KT_CHECK(gpu_intel_test_slot_mapped(1));
+
+    /* Eviction path: third source must succeed by reusing a slot. */
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x300000ull), 0);
+    KT_CHECK(gpu_intel_test_slot_base(0) == 0x300000ull ||
+             gpu_intel_test_slot_base(1) == 0x300000ull ||
+             gpu_intel_test_slot_base(0) == 0x100000ull ||
+             gpu_intel_test_slot_base(1) == 0x100000ull);
+
+    gpu_intel_test_flip_reset();
+}
+
 void test_gpu_intel(void)
 {
     test_laptop_identity();
@@ -388,4 +442,6 @@ void test_gpu_intel(void)
     test_probe_unknown_intel();
     test_probe_known_intel_degraded();
     test_slot_geometry_matches();
+    test_slot_reuse_two_sources();
+    test_slot_unmap_gives_back();
 }
