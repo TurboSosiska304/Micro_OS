@@ -670,6 +670,19 @@ static k_ssize_t sys_fsync(ksys_arg_t fd, ksys_arg_t a1, ksys_arg_t a2, ksys_arg
     return vfs_fsync(&file->file);
 }
 
+static k_ssize_t sys_sync(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3, ksys_arg_t a4,
+                          ksys_arg_t a5)
+{
+    K_UNUSED(a0);
+    K_UNUSED(a1);
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    return k_power_sync();
+}
+
 static k_ssize_t sys_pipe(ksys_arg_t fds, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
                           ksys_arg_t a4, ksys_arg_t a5)
 {
@@ -3370,6 +3383,7 @@ void ksys_init(void)
     ksys_register(KSYS_SETSID, "setsid", sys_setsid);
     ksys_register(KSYS_POWER, "power", sys_power);
     ksys_register(KSYS_SERVICE, "service", sys_service);
+    ksys_register(KSYS_SYNC, "sync", sys_sync);
 }
 
 /* --- the wrappers --- */
@@ -3399,6 +3413,11 @@ int ksys_close(int fd)
 int ksys_fsync(int fd)
 {
     return (int)ksys_call(KSYS_FSYNC, (ksys_arg_t)fd, 0, 0, 0, 0, 0);
+}
+
+int ksys_sync(void)
+{
+    return (int)ksys_call(KSYS_SYNC, 0, 0, 0, 0, 0, 0);
 }
 
 int ksys_stat(const char *path, void *buf)

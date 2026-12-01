@@ -572,6 +572,23 @@ add_libc_program(wifi)
 add_libc_program(mfetch SOURCES "${LIBC_USER_DIR}/src/time.c")
 add_libc_program(time SOURCES "${LIBC_USER_DIR}/src/time.c")
 add_libc_program(service)
+# The basics of a person's shell (2.8): small programs a /bin/sh can find.
+add_libc_program(uname)
+add_libc_program(uptime)
+add_libc_program(ps)
+add_libc_program(sleep SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
+                             "${LIBC_USER_DIR}/src/stat.c"
+                             "${LIBC_USER_DIR}/src/stdlib.c"
+                             "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(kill SOURCES "${LIBC_USER_DIR}/src/stdlib.c"
+                            "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(free)
+add_libc_program(clear)
+add_libc_program(sync)
+add_libc_program(shutdown)
+add_libc_program(mount)
+add_libc_program(umount)
+add_libc_program(df)
 add_libc_program(chmod SOURCES "${LIBC_USER_DIR}/src/stat.c"
                              "${LIBC_USER_DIR}/src/file.c"
                              "${LIBC_USER_DIR}/src/malloc.c")

@@ -119,6 +119,8 @@ int reboot_hard(void);
 int poweroff(void);
 /* Cleanly halt the machine. On success the call does not return. */
 int halt(void);
+/* Bring the data of every volume to the medium. */
+void sync(void);
 /* Start or stop a service of the machine (httpd, telnet, ntp). */
 int microos_service(const char *name, const char *arg);
 
