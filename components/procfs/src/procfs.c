@@ -46,6 +46,7 @@
  */
 extern const char *port_x86_64_gpu_format(char *buf, k_size_t size) __attribute__((weak));
 extern const char *port_x86_64_wifi_format(char *buf, k_size_t size) __attribute__((weak));
+extern const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size) __attribute__((weak));
 
 #define PROCFS_TEXT_MAX 2048
 #define PROC_NAME_MAX 32
@@ -361,6 +362,17 @@ static int read_wifi(char *buf, k_size_t size, k_u32_t pid)
     return snprintf(buf, size, "wifi: no wireless driver\n");
 }
 
+static int read_wifi_trace(char *buf, k_size_t size, k_u32_t pid)
+{
+    K_UNUSED(pid);
+
+    if (port_x86_64_wifi_trace_format != NULL) {
+        return (int)strlen(port_x86_64_wifi_trace_format(buf, size));
+    }
+
+    return snprintf(buf, size, "wifi: no wireless driver\n");
+}
+
 static int read_net(char *buf, k_size_t size, k_u32_t pid)
 {
     static const char *names[] = {"wifi", "e1000e", "http", "ntp", "mqtt", "tls", "httpd"};
@@ -404,11 +416,14 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_root_files[] = {
-    {"version", read_version},   {"uptime", read_uptime},   {"stat", read_stat},
-    {"cpuinfo", read_cpuinfo},   {"meminfo", read_meminfo}, {"tasks", read_tasks},
-    {"modules", read_modules},   {"kmsg", read_kmsg},       {"blockdev", read_blockdev},
-    {"sessions", read_sessions}, {"mounts", read_mounts},   {"gpu", read_gpu},
-    {"wifi", read_wifi},         {"net", read_net},
+    {"version", read_version},   {"uptime", read_uptime},
+    {"stat", read_stat},         {"cpuinfo", read_cpuinfo},
+    {"meminfo", read_meminfo},   {"tasks", read_tasks},
+    {"modules", read_modules},   {"kmsg", read_kmsg},
+    {"blockdev", read_blockdev}, {"sessions", read_sessions},
+    {"mounts", read_mounts},     {"gpu", read_gpu},
+    {"wifi", read_wifi},         {"wifi_trace", read_wifi_trace},
+    {"net", read_net},
 };
 
 static const k_size_t s_root_file_count = K_ARRAY_SIZE(s_root_files);

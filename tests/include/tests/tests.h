@@ -31,6 +31,7 @@ void test_wifi_8265_regs(void);
 void test_wifi_8265_power(void);
 void test_wifi_8265_attach(void);
 void test_wifi_8265_virtual(void);
+void test_wifi_8265_trace(void);
 void test_board(void);
 void test_task(void);
 void test_guard(void);

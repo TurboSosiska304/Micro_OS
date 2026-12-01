@@ -35,4 +35,11 @@ enum wifi_iwl8265_fw_file_result {
  */
 enum wifi_iwl8265_fw_file_result wifi_iwl8265_fw_file_load(struct wifi_iwl8265_fw_file *out);
 
+/*
+ * CRC-32 (IEEE 802.3: the reflected polynomial and final xor of zlib) of the
+ * bytes of a firmware file. It names the exact image in the log and detects a
+ * damaged read; it is not a signature and makes no claim of authenticity.
+ */
+k_u32_t wifi_iwl8265_crc32(const k_u8_t *data, k_size_t size);
+
 #endif /* MICRO_OS_WIFI_IWL8265_FW_FILE_H */

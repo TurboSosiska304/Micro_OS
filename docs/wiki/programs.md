@@ -280,6 +280,7 @@ text files in `/proc`, and small `/bin` programs read them:
 | `/proc/kmsg` | the kernel log ring (`klog_dump`), newest last | `/bin/dmesg` |
 | `/proc/gpu` | the display controller the port found (GGTT/Intel/present) | `/bin/gpu` |
 | `/proc/wifi` | the Intel 8265 state (PCI, bring-up, MAC, firmware) | `/bin/wifi` |
+| `/proc/wifi_trace` | the last 512 register accesses: offset, word written, word read back and microseconds | `wifi trace [N]` of the shell |
 | `/proc/net` | network modules that are present | - |
 | `/proc/uptime` | time since boot | - |
 | `/proc/meminfo` | heap, PSRAM and filesystem memory | - |

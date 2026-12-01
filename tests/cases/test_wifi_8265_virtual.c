@@ -833,8 +833,8 @@ static void test_virtual_mac_access_denied(void)
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK_STR_EQ(brought.reason,
-                    "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY absent (BIOS Wi-Fi, "
-                    "rfkill or the ME)");
+                    "2/6 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
@@ -846,8 +846,8 @@ static void test_virtual_mac_access_denied(void)
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
     KT_CHECK_STR_EQ(sm.reason,
-                    "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY absent (BIOS Wi-Fi, "
-                    "rfkill or the ME)");
+                    "2/6 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
     KT_CHECK_INT_EQ(v.sram_loaded, 0u);
@@ -871,7 +871,8 @@ static void test_virtual_eeprom_garbage_after_access(void)
     memset(&sm, 0, sizeof(sm));
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "the card answers garbage; MAC access was not granted");
+    KT_CHECK_STR_EQ(brought.reason, "6/6 identity: HW_REV 0x000024fd HW_IF 0x00480000 EEPROM "
+                                    "0x555555d5, expected live words (not 0/ff/55)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_READY) != 0u);
@@ -988,8 +989,8 @@ static void test_virtual_mac_stays_in_d0u(void)
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK_STR_EQ(brought.reason,
-                    "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY absent (BIOS Wi-Fi, "
-                    "rfkill or the ME)");
+                    "2/6 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* Nothing was written through a door that never opened. */
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
     KT_CHECK_INT_EQ(v.apmg_ps, 0u);
@@ -1006,7 +1007,8 @@ static void test_virtual_apmg_write_dropped(void)
     v_reset(&v);
     v.apmg_writes_dropped = 0xFFFFFFFFu;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "the PRPH door did not take the write (PCIDEV_STT)");
+    KT_CHECK_STR_EQ(brought.reason, "3/6 APMG door: PRPH 0x003010 wrote 0x00000800, read "
+                                    "0x00000000, expected bit 0x00000800");
     /* The MAC was awake and the door answered: this is a dead window behind
      * a live bus, a different fault from a card in D0U. */
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);

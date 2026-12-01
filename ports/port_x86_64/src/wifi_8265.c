@@ -32,6 +32,10 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 /* clang-format on */
 #include "port_x86_64.h"
 
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
 #include "kernel/errno.h"
 #include "kernel/log.h"
 #include "port_x86_64_pci.h"
@@ -72,6 +76,18 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 static struct wifi_8265_state g_state;
 static volatile k_u32_t *g_regs;
 static k_u32_t g_window_size;
+
+/* The ring of the last accesses; the functions that fill it are further down,
+ * after the microsecond clock they timestamp with. */
+static struct wifi_8265_trace_rec g_trace[WIFI_8265_TRACE_MAX];
+static k_u32_t g_trace_next; /* the slot the next record takes */
+static k_u32_t g_trace_kept; /* records in the ring */
+static k_u32_t g_trace_done; /* records since the reset */
+static bool g_trace_quiet;   /* a bounded wait is polling: reads stay out */
+
+static void wifi_8265_trace_record(enum wifi_8265_trace_kind kind, k_u32_t offset, k_u32_t wrote,
+                                   k_u32_t read_back);
+static bool wifi_8265_trace_door(k_u32_t offset);
 
 /* --- the state of the card ------------------------------------------------- */
 
@@ -124,11 +140,19 @@ static bool wifi_8265_window_has(k_u32_t offset)
 
 k_u32_t iwl8265_csr_read(k_u32_t offset)
 {
+    k_u32_t value;
+
     if (!wifi_8265_window_has(offset)) {
         return 0xFFFFFFFFu;
     }
 
-    return g_regs[offset / 4u];
+    value = g_regs[offset / 4u];
+    /* A bounded wait polls this same read thousands of times; its log line
+     * carries the final value, so the ring keeps the accesses around it. */
+    if (!g_trace_quiet && !wifi_8265_trace_door(offset)) {
+        wifi_8265_trace_record(WIFI_8265_TRACE_CSR_READ, offset, 0u, value);
+    }
+    return value;
 }
 
 void iwl8265_csr_write(k_u32_t offset, k_u32_t value)
@@ -138,6 +162,9 @@ void iwl8265_csr_write(k_u32_t offset, k_u32_t value)
     }
 
     g_regs[offset / 4u] = value;
+    if (!wifi_8265_trace_door(offset)) {
+        wifi_8265_trace_record(WIFI_8265_TRACE_CSR_WRITE, offset, value, 0u);
+    }
 }
 
 /*
@@ -150,9 +177,17 @@ void iwl8265_csr_write(k_u32_t offset, k_u32_t value)
  */
 k_u32_t iwl8265_prph_read(k_u32_t offset)
 {
+    k_u32_t value;
+
     iwl8265_csr_write(IWL8265_HBUS_TARG_PRPH_RADDR,
                       (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
-    return iwl8265_csr_read(IWL8265_HBUS_TARG_PRPH_RDAT);
+    value = iwl8265_csr_read(IWL8265_HBUS_TARG_PRPH_RDAT);
+    /* The two door words above are suppressed in the ring: this one record
+     * names the register behind the door and the word it answered. */
+    if (g_regs != NULL) {
+        wifi_8265_trace_record(WIFI_8265_TRACE_PRPH_READ, offset, 0u, value);
+    }
+    return value;
 }
 
 void iwl8265_prph_write(k_u32_t offset, k_u32_t value)
@@ -160,6 +195,9 @@ void iwl8265_prph_write(k_u32_t offset, k_u32_t value)
     iwl8265_csr_write(IWL8265_HBUS_TARG_PRPH_WADDR,
                       (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
     iwl8265_csr_write(IWL8265_HBUS_TARG_PRPH_WDAT, value);
+    if (g_regs != NULL) {
+        wifi_8265_trace_record(WIFI_8265_TRACE_PRPH_WRITE, offset, value, 0u);
+    }
 }
 
 /* --- the clock of the waits ------------------------------------------------ */
@@ -213,6 +251,164 @@ static const struct iwl8265_wait_io g_wait_io = {
     wifi_8265_mmio_cb, wifi_8265_mmio_write_cb, wifi_8265_ticks_cb, NULL, wifi_8265_now_us_cb,
 };
 
+/* --- the trace ------------------------------------------------------------- */
+
+/*
+ * The four HBUS words are the door itself, not the access behind it: without
+ * this suppression each PRPH word would take four lines in the ring and push
+ * out what the card answered before it.
+ */
+static bool wifi_8265_trace_door(k_u32_t offset)
+{
+    return offset == IWL8265_HBUS_TARG_PRPH_WADDR || offset == IWL8265_HBUS_TARG_PRPH_RADDR ||
+           offset == IWL8265_HBUS_TARG_PRPH_WDAT || offset == IWL8265_HBUS_TARG_PRPH_RDAT;
+}
+
+static void wifi_8265_trace_record(enum wifi_8265_trace_kind kind, k_u32_t offset, k_u32_t wrote,
+                                   k_u32_t read_back)
+{
+    struct wifi_8265_trace_rec *rec = &g_trace[g_trace_next];
+
+    rec->offset = offset;
+    rec->wrote = wrote;
+    rec->read_back = read_back;
+    rec->us = (k_u32_t)wifi_8265_now_us_cb(NULL);
+    rec->kind = (k_u8_t)kind;
+
+    g_trace_next = (g_trace_next + 1u) % WIFI_8265_TRACE_MAX;
+    if (g_trace_kept < WIFI_8265_TRACE_MAX) {
+        g_trace_kept++;
+    }
+    if (g_trace_done < 0xFFFFFFFFu) {
+        g_trace_done++;
+    }
+}
+
+void wifi_8265_trace_reset(void)
+{
+    g_trace_next = 0u;
+    g_trace_kept = 0u;
+    g_trace_done = 0u;
+}
+
+k_u32_t wifi_8265_trace_count(void)
+{
+    return g_trace_kept;
+}
+
+k_u32_t wifi_8265_trace_total(void)
+{
+    return g_trace_done;
+}
+
+bool wifi_8265_trace_at(k_u32_t index, struct wifi_8265_trace_rec *out)
+{
+    k_u32_t oldest;
+
+    if (out == NULL || index >= g_trace_kept) {
+        return false;
+    }
+
+    oldest = (g_trace_next + WIFI_8265_TRACE_MAX - g_trace_kept) % WIFI_8265_TRACE_MAX;
+    *out = g_trace[(oldest + index) % WIFI_8265_TRACE_MAX];
+    return true;
+}
+
+static const char *wifi_8265_trace_kind_name(k_u8_t kind)
+{
+    switch ((enum wifi_8265_trace_kind)kind) {
+    case WIFI_8265_TRACE_CSR_READ:
+        return "csr-r";
+    case WIFI_8265_TRACE_CSR_WRITE:
+        return "csr-w";
+    case WIFI_8265_TRACE_PRPH_READ:
+        return "prph-r";
+    case WIFI_8265_TRACE_PRPH_WRITE:
+        return "prph-w";
+    default:
+        return "?";
+    }
+}
+
+const char *wifi_8265_trace_line(k_u32_t index, char *buf, k_size_t size)
+{
+    struct wifi_8265_trace_rec rec;
+    const char *arrow;
+    k_u32_t value;
+    bool written;
+
+    if (buf == NULL || size == 0u) {
+        return "";
+    }
+    buf[0] = '\0';
+    if (!wifi_8265_trace_at(index, &rec)) {
+        return buf;
+    }
+
+    /* The sequence number is the one from the start of the ring, so the
+     * reader can see how many accesses the wrapped window left behind. */
+    written = rec.kind == (k_u8_t)WIFI_8265_TRACE_CSR_WRITE ||
+              rec.kind == (k_u8_t)WIFI_8265_TRACE_PRPH_WRITE;
+    value = written ? rec.wrote : rec.read_back;
+    arrow = written ? "<-" : "->";
+
+    (void)snprintf(buf, size, "#%04u %s 0x%06x %s 0x%08x @%u us",
+                   (unsigned)(g_trace_done - g_trace_kept + index + 1u),
+                   wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset, arrow,
+                   (unsigned)value, (unsigned)rec.us);
+    return buf;
+}
+
+const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size)
+{
+    char line[96];
+    k_u32_t fit = 0u;
+    k_u32_t kept = g_trace_kept;
+    k_u32_t i;
+    k_size_t used;
+    k_size_t probe;
+    int n;
+
+    if (buf == NULL || size == 0u) {
+        return "";
+    }
+
+    n = snprintf(buf, size, "wifi trace: %u kept of %u since reset (ring %u)\n", (unsigned)kept,
+                 (unsigned)g_trace_done, (unsigned)WIFI_8265_TRACE_MAX);
+    if (n <= 0) {
+        buf[0] = '\0';
+        return buf;
+    }
+    used = (k_size_t)n < size ? (k_size_t)n : size - 1u;
+
+    /* Walk back from the newest record to find the window that fits, then
+     * print that window in the order the card answered it. `probe` measures
+     * the window without moving the position where the text is written. */
+    probe = used;
+    for (i = kept; i > 0u; i--) {
+        k_size_t length;
+
+        (void)wifi_8265_trace_line(i - 1u, line, sizeof(line));
+        length = strlen(line);
+        if (probe + length + 1u >= size) {
+            break;
+        }
+        probe += length + 1u;
+        fit++;
+    }
+    for (i = kept - fit; i < kept; i++) {
+        (void)wifi_8265_trace_line(i, line, sizeof(line));
+        n = snprintf(buf + used, size - used, "%s\n", line);
+        if (n <= 0 || (k_size_t)n >= size - used) {
+            used = size - 1u;
+            break;
+        }
+        used += (k_size_t)n;
+    }
+    buf[used < size ? used : size - 1u] = '\0';
+    return buf;
+}
+
 /*
  * One bounded wait of the probe. The log names the register, the last word
  * read and the time spent - milliseconds always, microseconds where the port
@@ -230,8 +426,16 @@ static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const 
     k_u32_t spent = 0u;
     k_u64_t start_us = io->now_us != NULL ? io->now_us(io->opaque) : 0u;
     k_u32_t us = 0u;
+    bool was_quiet = g_trace_quiet;
+    bool ok;
 
-    if (!iwl8265_wait_bits(io, reg, mask, expect, budget_ms, &last, &spent)) {
+    /* The poll below reads the same word until it answers; the ring is for
+     * the accesses around the wait, not for the thousands of polls inside. */
+    g_trace_quiet = true;
+    ok = iwl8265_wait_bits(io, reg, mask, expect, budget_ms, &last, &spent);
+    g_trace_quiet = was_quiet;
+
+    if (!ok) {
         if (io->now_us != NULL) {
             us = (k_u32_t)(io->now_us(io->opaque) - start_us);
         }
@@ -279,15 +483,19 @@ static void wifi_8265_delay_ms(k_u32_t ms)
 
 /* --- bring-up --------------------------------------------------------------- */
 
-static void wifi_8265_bringup_reason(struct wifi_8265_bringup *out, const char *text)
+/*
+ * A failure is a number, not a mood: the step of the six, the register, the
+ * word written or read and the word expected. The console log is the only
+ * thing the person with the laptop sends back, so this is where the answer
+ * to "why did it stop there" is formed.
+ */
+static void wifi_8265_bringup_reasonf(struct wifi_8265_bringup *out, const char *fmt, ...)
 {
-    k_size_t i = 0u;
+    va_list args;
 
-    while (i + 1u < sizeof(out->reason) && text[i] != '\0') {
-        out->reason[i] = text[i];
-        i++;
-    }
-    out->reason[i] = '\0';
+    va_start(args, fmt);
+    (void)vsnprintf(out->reason, sizeof(out->reason), fmt, args);
+    va_end(args);
 }
 
 /*
@@ -298,18 +506,25 @@ static void wifi_8265_bringup_reason(struct wifi_8265_bringup *out, const char *
  * wait on here - the door is two CSR writes - and the door answers only while
  * the MAC is in D0A, which is why the steps below have an order.
  */
-static void wifi_8265_prph_write_io(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value)
+void wifi_8265_prph_write_io(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value)
 {
     wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WADDR,
                          (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
     wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WDAT, value);
+    /* One line for the register behind the door; the two door writes are
+     * suppressed in the CSR hook of the port. */
+    wifi_8265_trace_record(WIFI_8265_TRACE_PRPH_WRITE, offset, value, 0u);
 }
 
-static k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset)
+k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset)
 {
+    k_u32_t value;
+
     wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_RADDR,
                          (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG);
-    return io->read(IWL8265_HBUS_TARG_PRPH_RDAT, io->opaque);
+    value = io->read(IWL8265_HBUS_TARG_PRPH_RDAT, io->opaque);
+    wifi_8265_trace_record(WIFI_8265_TRACE_PRPH_READ, offset, 0u, value);
+    return value;
 }
 
 /* __iwl_trans_pcie_set_bit() of Linux: a read of the always-on CSR window,
@@ -381,8 +596,11 @@ static bool wifi_8265_prepare_card_hw(const struct iwl8265_wait_io *io,
     }
 
     out->hw_if_config = value;
-    wifi_8265_bringup_reason(out, "the card never became NIC_READY: the ME/AMT owns it or "
-                                  "Wi-Fi is off in the BIOS");
+    wifi_8265_bringup_reasonf(
+        out,
+        "1/6 NIC_READY: HW_IF_CONFIG 0x000 read 0x%08x, expected 0x%08x (ME/AMT owns it or Wi-Fi "
+        "is off in BIOS)",
+        (unsigned)value, (unsigned)IWL8265_HW_IF_NIC_READY);
     return false;
 }
 
@@ -415,8 +633,10 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
                         IWL8265_GP_CLOCK_READY, IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS,
                         &value, &out->clock_us)) {
         out->gp_cntrl = value;
-        wifi_8265_bringup_reason(out, "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY "
-                                      "absent (BIOS Wi-Fi, rfkill or the ME)");
+        wifi_8265_bringup_reasonf(out,
+                                  "2/6 D0A clock: GP_CNTRL 0x024 read 0x%08x, expected "
+                                  "CLOCK_READY 0x%08x (MAC in D0U: BIOS/rfkill/ME)",
+                                  (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         return false;
     }
 
@@ -444,14 +664,15 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
 static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
 {
     k_u32_t back = 0u;
+    k_u32_t wrote = 0u;
     k_u32_t ps;
     k_u32_t stt;
     k_u32_t attempt;
 
     for (attempt = 0u; attempt < WIFI_8265_PRPH_READBACK_TRIES; attempt++) {
         stt = wifi_8265_prph_read_io(io, IWL8265_APMG_PCIDEV_STT_REG);
-        wifi_8265_prph_write_io(io, IWL8265_APMG_PCIDEV_STT_REG,
-                                stt | IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
+        wrote = stt | IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS;
+        wifi_8265_prph_write_io(io, IWL8265_APMG_PCIDEV_STT_REG, wrote);
         back = wifi_8265_prph_read_io(io, IWL8265_APMG_PCIDEV_STT_REG);
         if ((back & IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS) != 0u) {
             break;
@@ -462,9 +683,12 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
     }
 
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up PRPH door probe: PCIDEV_STT 0x%08x (wrote 0x%08x)",
-         (unsigned)back, (unsigned)(stt | IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS));
+         (unsigned)back, (unsigned)wrote);
     if ((back & IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS) == 0u) {
-        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (PCIDEV_STT)");
+        wifi_8265_bringup_reasonf(
+            out, "3/6 APMG door: PRPH 0x%06x wrote 0x%08x, read 0x%08x, expected bit 0x%08x",
+            (unsigned)IWL8265_APMG_PCIDEV_STT_REG, (unsigned)wrote, (unsigned)back,
+            (unsigned)IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
         return false;
     }
 
@@ -472,13 +696,18 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
      * writable and readable; the rest of the word is status. */
     ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
     ps = (ps & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN;
-    wifi_8265_prph_write_io(io, IWL8265_APMG_PS_CTRL_REG, ps);
+    wrote = ps;
+    wifi_8265_prph_write_io(io, IWL8265_APMG_PS_CTRL_REG, wrote);
     back = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
     out->apmg_ps = back;
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG_PS readback 0x%08x (source bits 0x%08x)",
          (unsigned)back, (unsigned)(back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC));
     if ((back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN) {
-        wifi_8265_bringup_reason(out, "the PRPH door did not take the write (APMG_PS)");
+        wifi_8265_bringup_reasonf(
+            out, "3/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, source 0x%08x want 0x%08x",
+            (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote, (unsigned)back,
+            (unsigned)(back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC),
+            (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
         return false;
     }
 
@@ -505,14 +734,9 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
  * iwl-csr.h warns that CSR_EEPROM and CSR_OTP answer only while the device is
  * awake, so the words are read before MAC_ACCESS_REQ is released.
  */
-int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
+static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
 {
     k_u32_t value;
-
-    if (io == NULL || io->read == NULL || io->write == NULL || io->ticks == NULL || out == NULL) {
-        return KERR_INVAL;
-    }
-    *out = (struct wifi_8265_bringup){0};
 
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up PRPH door: WADDR 0x%03x, RADDR 0x%03x, flag 0x%08x",
          (unsigned)IWL8265_HBUS_TARG_PRPH_WADDR, (unsigned)IWL8265_HBUS_TARG_PRPH_RADDR,
@@ -538,7 +762,10 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC access request", IWL8265_GP_CLOCK_READY,
                         IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value,
                         &out->access_us)) {
-        wifi_8265_bringup_reason(out, "MAC_ACCESS_REQ was not answered by CLOCK_READY");
+        wifi_8265_bringup_reasonf(out,
+                                  "4/6 MAC access: GP_CNTRL 0x024 read 0x%08x, expected "
+                                  "CLOCK_READY 0x%08x after MAC_ACCESS_REQ",
+                                  (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
@@ -551,8 +778,10 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
     wifi_8265_mmio_write(io, IWL8265_CSR_RESET, 0u);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset", IWL8265_GP_CLOCK_READY,
                         IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
-        wifi_8265_bringup_reason(out,
-                                 "MAC access was not granted (clock did not return after reset)");
+        wifi_8265_bringup_reasonf(out,
+                                  "5/6 MAC reset: GP_CNTRL 0x024 read 0x%08x, expected "
+                                  "CLOCK_READY 0x%08x after CSR_RESET",
+                                  (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
@@ -578,7 +807,11 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
                "OTP_GP 0x%08x after MAC access",
                (unsigned)out->hw_rev, (unsigned)out->hw_if_config, (unsigned)out->eeprom,
                (unsigned)out->eeprom_gp, (unsigned)out->otp_gp);
-        wifi_8265_bringup_reason(out, "the card answers garbage; MAC access was not granted");
+        wifi_8265_bringup_reasonf(out,
+                                  "6/6 identity: HW_REV 0x%08x HW_IF 0x%08x EEPROM 0x%08x, "
+                                  "expected live words (not 0/ff/55)",
+                                  (unsigned)out->hw_rev, (unsigned)out->hw_if_config,
+                                  (unsigned)out->eeprom);
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
@@ -592,6 +825,60 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
     wifi_8265_bringup_release(io);
     out->gp_cntrl = io->read(IWL8265_CSR_GP_CNTRL, io->opaque);
     return KERR_NONE;
+}
+
+/* The one line every bring-up ends with, and on a failure the tail of the
+ * ring. The metal log alone then says which words the card answered and in
+ * what order the prerequisites ran - no second boot for a second question. */
+static void wifi_8265_bringup_trace(int error)
+{
+    k_u32_t kinds[4] = {0u, 0u, 0u, 0u};
+    k_u32_t kept = wifi_8265_trace_count();
+    k_u32_t first;
+    k_u32_t i;
+    char line[96];
+
+    for (i = 0u; i < kept; i++) {
+        struct wifi_8265_trace_rec rec;
+
+        if (wifi_8265_trace_at(i, &rec) && rec.kind < 4u) {
+            kinds[rec.kind]++;
+        }
+    }
+
+    klog(K_LOG_LEVEL_INFO,
+         "wifi: bring-up trace: %u accesses (%u csr read, %u csr write, %u prph read, "
+         "%u prph write), ring %u/%u",
+         (unsigned)wifi_8265_trace_total(), (unsigned)kinds[0], (unsigned)kinds[1],
+         (unsigned)kinds[2], (unsigned)kinds[3], (unsigned)kept, (unsigned)WIFI_8265_TRACE_MAX);
+
+    if (error == KERR_NONE || kept == 0u) {
+        return;
+    }
+    first = kept > 12u ? kept - 12u : 0u;
+    for (i = first; i < kept; i++) {
+        klog(K_LOG_LEVEL_INFO, "wifi: trace %s", wifi_8265_trace_line(i, line, sizeof(line)));
+    }
+}
+
+int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
+{
+    int error;
+
+    if (io == NULL || io->read == NULL || io->write == NULL || io->ticks == NULL || out == NULL) {
+        return KERR_INVAL;
+    }
+    *out = (struct wifi_8265_bringup){0};
+    /* The attach maps BAR0 before this call and makes no MMIO access before
+     * it, so the ring starts here with the first word of the bring-up. */
+    wifi_8265_trace_reset();
+
+    error = wifi_8265_bringup_run(io, out);
+    wifi_8265_bringup_trace(error);
+    if (error != KERR_NONE) {
+        kerror("wifi: bring-up failed: %s", out->reason);
+    }
+    return error;
 }
 
 /* --- attach ---------------------------------------------------------------- */

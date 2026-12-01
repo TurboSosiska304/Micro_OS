@@ -149,6 +149,7 @@ if(NOT ESP_PLATFORM)
             cases/test_wifi_8265_power.c
             cases/test_wifi_8265_attach.c
             cases/test_wifi_8265_virtual.c
+            cases/test_wifi_8265_trace.c
         )
     endif()
 

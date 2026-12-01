@@ -197,7 +197,62 @@ void iwl8265_csr_write(k_u32_t offset, k_u32_t value);
 k_u32_t iwl8265_prph_read(k_u32_t offset);
 void iwl8265_prph_write(k_u32_t offset, k_u32_t value);
 
+/*
+ * The same PRPH access over an injectable io: the two helpers the bring-up
+ * itself uses. They are exported so a host test can watch the ring record a
+ * write and its readback in order, without a card.
+ */
+void wifi_8265_prph_write_io(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value);
+k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset);
+
 /* The two decoders are static inline in iwl8265_regs.h. */
+
+/* --- the trace of the last register accesses ------------------------------- */
+
+/*
+ * A ring of the last 512 accesses the driver made: the register, the word
+ * written, the word read back and the microsecond the access happened. On
+ * metal a bring-up that stops has to answer from the console alone which
+ * words went where and in what order the prerequisites ran, and a bounded
+ * wait polls a register thousands of times - so a wait records nothing while
+ * it spins and its own log line carries the final value instead.
+ */
+#define WIFI_8265_TRACE_MAX 512u
+
+enum wifi_8265_trace_kind {
+    WIFI_8265_TRACE_CSR_READ = 0,
+    WIFI_8265_TRACE_CSR_WRITE,
+    WIFI_8265_TRACE_PRPH_READ,
+    WIFI_8265_TRACE_PRPH_WRITE,
+};
+
+struct wifi_8265_trace_rec {
+    k_u32_t offset;    /* the CSR offset, or the PRPH offset behind the door */
+    k_u32_t wrote;     /* the word written; zero for a read */
+    k_u32_t read_back; /* the word read; zero for a write */
+    k_u32_t us;        /* the microsecond clock at the access; 0 without one */
+    k_u8_t kind;       /* one of enum wifi_8265_trace_kind */
+};
+
+/* Empty the ring; the bring-up does this at its start. */
+void wifi_8265_trace_reset(void);
+
+/* Records held now (at most WIFI_8265_TRACE_MAX), and every record since the
+ * reset - the second number is larger once the ring has wrapped. */
+k_u32_t wifi_8265_trace_count(void);
+k_u32_t wifi_8265_trace_total(void);
+
+/* The record `index` counted from the oldest one kept; false when out of
+ * range or the ring is empty. */
+bool wifi_8265_trace_at(k_u32_t index, struct wifi_8265_trace_rec *out);
+
+/* One record as a line: "#0007 prph-w 0x003010 <- 0x00000800 @12 us". Always
+ * NUL-terminated when size is not zero; empty string for a bad index. */
+const char *wifi_8265_trace_line(k_u32_t index, char *buf, k_size_t size);
+
+/* The newest records that fit into buf, oldest first, for /proc/wifi_trace.
+ * Always NUL-terminated when size is not zero. */
+const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size);
 
 /* --- the two steps of the probe -------------------------------------------- */
 
