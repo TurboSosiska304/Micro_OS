@@ -104,3 +104,32 @@ smooth on the host may be slow in the emulator. The gate measures frames per
 second and fails below 15; when it fails, the answer is a cheaper rasterizer
 (scanline spans, no per-pixel divide), not a smaller scene and not a quieter
 number.
+
+## Why Mesa is not a port, and not "a small correction"
+
+The question comes back every few months - can we take Mesa and "slightly
+adjust" it instead of writing our own 3D - so it is answered here once, with
+the numbers. **Mesa is a library of the user, not a driver of the kernel**: it
+speaks to the kernel through the `ioctl` of DRM. Putting it "into the kernel"
+would mean putting the C library, the shader compiler and the driver there too.
+
+| what Mesa needs | what this machine has | the gap |
+|---|---|---|
+| a DRM driver: GPU memory (GEM, VRAM, GGTT), a **command ring**, fences, GPU interrupts, context save and restore | a plane, a GGTT slot and a flip; **no command ring at all** | i915 is hundreds of thousands of lines; a minimal render-only ring driver is 20-50 thousand |
+| an address space of hundreds of megabytes (buffers, shaders, textures) | the arena of a program is **96 MiB** (`0x10000000..0x16000000`) | the window and the page tables have to grow first |
+| a C library with threads, TLS, atomics, `mmap`, `ioctl`, `dlopen`, the maths | a subset, no real threads, no dynamic linker | large but finite |
+| **libdrm** (the wrappers of the ioctl) | nothing | a port, or a replacement |
+| a compiler of shaders (NIR to the ISA of Gen9 or of GCN) | nothing | the heart of Mesa, about a million lines |
+| a licence that fits | the tree is MIT, and copyleft arrives only as a package outside it (ADR 0025) | the port lives outside the tree, like the GPL utilities |
+
+The realistic order, if hardware 3D is ever wanted:
+
+1. the ring and the model of GPU memory (neither exists today) - this is what
+   turns "the device shows a frame" into "the device draws a frame";
+2. a libdrm-like layer over it;
+3. Mesa as a package of its own, on a userland that has threads and a linker.
+
+Until step 1 exists, "Mesa" is not a shortcut but a different project. What the
+tree does instead is the fixed-function half - blit, fill, scale, format
+conversion, flip without a copy - which is what a photograph and a video need,
+and which needs no shader at all.
