@@ -593,16 +593,21 @@ bool k_port_exec_contains(const void *ptr, k_size_t size)
 
     /*
      * The frames of the window are not contiguous, but the page tables are
-     * the only thing that can say whether a page is part of the program: a
-     * present PTE is the answer, and it covers copy-on-write pages and the
-     * text too. A store of the kernel into a page that is read-only - the
-     * text of the program, the restorer of a handler - does not stop the
-     * machine: port_x86_64_exception() gives the page up as code before the
-     * store is retried (port_x86_64_paging_allow_kernel_write()).
+     * the only thing that can say whether a page is part of the program. A
+     * present PTE is the usual answer, and it covers copy-on-write pages and
+     * the text too. A page of a demand-paged region of the image is valid
+     * memory of the program before the program has touched it: the region is
+     * there, the page is not, and the call faults it in instead of refusing
+     * an address the program owns. A store of the kernel into a page that is
+     * read-only - the text of the program, the restorer of a handler - does
+     * not stop the machine: port_x86_64_exception() gives the page up as code
+     * before the store is retried (port_x86_64_paging_allow_kernel_write()).
      */
     for (at = start & ~(k_u64_t)(PAGE_SIZE - 1u); at < end; at += PAGE_SIZE) {
         if (port_x86_64_paging_phys(space, at) == NULL) {
-            return range_refused(start, size);
+            if (k_mm_fault(space, at, false) != 0) {
+                return range_refused(start, size);
+            }
         }
     }
 

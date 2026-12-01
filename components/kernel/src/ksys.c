@@ -696,7 +696,7 @@ static k_ssize_t sys_pipe(ksys_arg_t fds, ksys_arg_t a1, ksys_arg_t a2, ksys_arg
         return KERR_INVAL;
     }
 
-    if (!k_port_exec_contains((const void *)(uintptr_t)fds, sizeof(ends))) {
+    if (!user_range(fds, sizeof(ends), true)) {
         return KERR_FAULT;
     }
 
@@ -1222,7 +1222,7 @@ static k_ssize_t sys_stat(ksys_arg_t path, ksys_arg_t buf, ksys_arg_t a2, ksys_a
      * edge: an address that is not part of the program is EFAULT and not a
      * write of ring 0 into a page that is not there.
      */
-    if (!k_port_exec_contains((const void *)(uintptr_t)buf, sizeof(stat))) {
+    if (!user_range(buf, sizeof(stat), true)) {
         return KERR_FAULT;
     }
 
@@ -1258,7 +1258,7 @@ static k_ssize_t sys_statx(ksys_arg_t path, ksys_arg_t buf, ksys_arg_t a2, ksys_
         return KERR_INVAL;
     }
 
-    if (!k_port_exec_contains((const void *)(uintptr_t)buf, sizeof(stat))) {
+    if (!user_range(buf, sizeof(stat), true)) {
         return KERR_FAULT;
     }
 
@@ -1543,7 +1543,7 @@ static k_ssize_t sys_readdir(ksys_arg_t fd, ksys_arg_t buf, ksys_arg_t count, ks
      * program that names the guard page or a page it never mapped gets
      * EFAULT, not a write of ring 0 into no page.
      */
-    if (!k_port_exec_contains(out, count)) {
+    if (!user_range((ksys_arg_t)(uintptr_t)out, count, true)) {
         return KERR_FAULT;
     }
 
@@ -2230,7 +2230,7 @@ static k_ssize_t sys_signal(ksys_arg_t sig, ksys_arg_t handler, ksys_arg_t a2, k
     fn = (task_signal_fn)(uintptr_t)handler;
 
     if (fn != K_SIG_DFL && fn != K_SIG_IGN &&
-        !k_port_exec_contains((const void *)(uintptr_t)handler, 1)) {
+        !user_range(handler, 1, false)) {
         return KERR_FAULT;
     }
 
@@ -2322,7 +2322,7 @@ static k_ssize_t sys_getlimit(ksys_arg_t which, ksys_arg_t value, ksys_arg_t a2,
         return KERR_INVAL;
     }
 
-    if (!k_port_exec_contains((const void *)(uintptr_t)value, sizeof(limit))) {
+    if (!user_range(value, sizeof(limit), true)) {
         return KERR_FAULT;
     }
 
@@ -2409,7 +2409,7 @@ static k_ssize_t sys_waitpid(ksys_arg_t pid, ksys_arg_t status, ksys_arg_t flags
      * pointer is EFAULT now, not after five seconds of waiting for a child
      * whose status cannot be delivered.
      */
-    if (status != 0 && !k_port_exec_contains((const void *)(uintptr_t)status, sizeof(int))) {
+    if (status != 0 && !user_range(status, sizeof(int), true)) {
         return KERR_FAULT;
     }
 
