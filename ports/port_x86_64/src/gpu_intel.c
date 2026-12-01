@@ -913,18 +913,18 @@ static void gpu_intel_slots_describe(char *out, k_size_t out_size)
             break;
         }
         if (!slot->mapped) {
-            written = snprintf(out + used, out_size - used, " [%d free run=%u..%u]", slot_index,
-                               (unsigned)slot->run.start,
-                               slot->run.count != 0u ? (unsigned)(slot->run.start + slot->run.count - 1u)
-                                                     : (unsigned)slot->run.start);
+            written =
+                snprintf(out + used, out_size - used, " [%d free run=%u..%u]", slot_index,
+                         (unsigned)slot->run.start,
+                         slot->run.count != 0u ? (unsigned)(slot->run.start + slot->run.count - 1u)
+                                               : (unsigned)slot->run.start);
         } else {
-            written = snprintf(out + used, out_size - used,
-                               " [%d src=0x%llx gtt=%u..%u phys=0x%llx%s%s]", slot_index,
-                               (unsigned long long)slot->base, (unsigned)slot->run.start,
-                               (unsigned)(slot->run.start + slot->run.count - 1u),
-                               slot->physical != NULL ? (unsigned long long)slot->physical[0] : 0ull,
-                               slot->identity ? " identity" : "",
-                               s_flip.active == slot_index ? " active" : "");
+            written = snprintf(
+                out + used, out_size - used, " [%d src=0x%llx gtt=%u..%u phys=0x%llx%s%s]",
+                slot_index, (unsigned long long)slot->base, (unsigned)slot->run.start,
+                (unsigned)(slot->run.start + slot->run.count - 1u),
+                slot->physical != NULL ? (unsigned long long)slot->physical[0] : 0ull,
+                slot->identity ? " identity" : "", s_flip.active == slot_index ? " active" : "");
         }
         if (written < 0) {
             break;
@@ -1013,7 +1013,8 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
 
                 gpu_intel_slots_describe(slots, sizeof(slots));
                 (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                               "cannot evict active slot %d: plane restore failed; %s", victim, slots);
+                               "cannot evict active slot %d: plane restore failed; %s", victim,
+                               slots);
                 return KERR_NOTSUP;
             }
             if (!gpu_intel_slot_unmap(victim)) {

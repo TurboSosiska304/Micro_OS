@@ -468,10 +468,9 @@ static void test_slot_unmap_gives_back(void)
 
     /* Eviction path: third source must succeed by reusing a slot. */
     KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x300000ull), 0);
-    KT_CHECK(gpu_intel_test_slot_base(0) == 0x300000ull ||
-             gpu_intel_test_slot_base(1) == 0x300000ull ||
-             gpu_intel_test_slot_base(0) == 0x100000ull ||
-             gpu_intel_test_slot_base(1) == 0x100000ull);
+    KT_CHECK(
+        gpu_intel_test_slot_base(0) == 0x300000ull || gpu_intel_test_slot_base(1) == 0x300000ull ||
+        gpu_intel_test_slot_base(0) == 0x100000ull || gpu_intel_test_slot_base(1) == 0x100000ull);
 
     gpu_intel_test_flip_reset();
 }
