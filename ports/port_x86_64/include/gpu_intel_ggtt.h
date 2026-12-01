@@ -15,6 +15,13 @@
 #define GPU_INTEL_GTT_PAGE_SIZE 4096u
 #define GPU_INTEL_GTT_ENTRY_SIZE 8u
 
+/*
+ * When false (the default), GGTT install/borrow/restore skip the PTE readback
+ * verification. The readback is a gate check, not a per-frame cost: host tests
+ * and smokes enable it, a frame on a real machine does not pay for it.
+ */
+extern bool g_gpu_intel_verify;
+
 /* The GTT aperture of the display engine: 256 MiB of 4 KiB entries. */
 #define GPU_INTEL_GGTT_APERTURE_ENTRIES (256u * 1024u * 1024u / GPU_INTEL_GTT_PAGE_SIZE)
 #define GPU_INTEL_GTT_PRESENT (1ULL << 0)

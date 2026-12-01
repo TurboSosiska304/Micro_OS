@@ -1141,7 +1141,8 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
     kinfo("gpu: ggtt: mapped %u pages at entries %u..%u (phys 0x%llx..0x%llx, %s)", (unsigned)count,
           (unsigned)slot->run.start, (unsigned)(slot->run.start + slot->run.count - 1u),
           (unsigned long long)slot->physical[0], (unsigned long long)slot->physical[count - 1u],
-          slot->identity ? "identity, no PTE write" : "installed, readback verified");
+          slot->identity ? "identity, no PTE write"
+                         : (g_gpu_intel_verify ? "installed, readback verified" : "installed"));
     return 0;
 
 fail:

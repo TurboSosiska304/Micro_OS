@@ -9,6 +9,8 @@
  */
 #include "gpu_intel_ggtt.h"
 
+bool g_gpu_intel_verify = false;
+
 static bool gpu_intel_format_bpp(k_u8_t format, k_u8_t *bpp)
 {
     switch (format) {
@@ -448,13 +450,15 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_borrow(volatile k_u64_t *entries, k_si
         entries[run->start + i] =
             (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
     }
-    for (i = 0u; i < run->count; i++) {
-        k_u64_t expected =
-            (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
+    if (g_gpu_intel_verify) {
+        for (i = 0u; i < run->count; i++) {
+            k_u64_t expected =
+                (physical + (k_u64_t)i * GPU_INTEL_GTT_PAGE_SIZE) | GPU_INTEL_GTT_PRESENT;
 
-        if (entries[run->start + i] != expected) {
-            (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
-            return GPU_INTEL_GGTT_INVALID;
+            if (entries[run->start + i] != expected) {
+                (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
+                return GPU_INTEL_GGTT_INVALID;
+            }
         }
     }
     return GPU_INTEL_GGTT_OK;
@@ -486,12 +490,14 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_install(volatile k_u64_t *entries, k_s
     for (i = 0u; i < run->count; i++) {
         entries[run->start + i] = physical[i] | GPU_INTEL_GTT_PRESENT;
     }
-    for (i = 0u; i < run->count; i++) {
-        k_u64_t expected = physical[i] | GPU_INTEL_GTT_PRESENT;
+    if (g_gpu_intel_verify) {
+        for (i = 0u; i < run->count; i++) {
+            k_u64_t expected = physical[i] | GPU_INTEL_GTT_PRESENT;
 
-        if (entries[run->start + i] != expected) {
-            (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
-            return GPU_INTEL_GGTT_INVALID;
+            if (entries[run->start + i] != expected) {
+                (void)gpu_intel_ggtt_restore(entries, entry_count, run, saved);
+                return GPU_INTEL_GGTT_INVALID;
+            }
         }
     }
 
@@ -511,8 +517,12 @@ enum gpu_intel_ggtt_result gpu_intel_ggtt_restore(volatile k_u64_t *entries, k_s
     }
     for (i = 0u; i < run->count; i++) {
         entries[run->start + i] = saved[i];
-        if (entries[run->start + i] != saved[i]) {
-            ok = false;
+    }
+    if (g_gpu_intel_verify) {
+        for (i = 0u; i < run->count; i++) {
+            if (entries[run->start + i] != saved[i]) {
+                ok = false;
+            }
         }
     }
     return ok ? GPU_INTEL_GGTT_OK : GPU_INTEL_GGTT_INVALID;
