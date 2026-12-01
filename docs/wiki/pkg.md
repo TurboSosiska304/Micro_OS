@@ -203,6 +203,8 @@ The tree is MIT and copyleft is not linked into it (ADR 0025,
 package of the repository of programs, and it installs only when the index
 says where its source is: the source is the other half of the promise of the
 license, and a machine that cannot name it would install a binary alone.
+GPL-программы приходят пакетами; гейт `x86-pkg-smoke` ставит подписанный
+пакет, запускает программу из `/usr/bin` и убирает её.
 
 A package whose `license` begins with `GPL-`, `LGPL-`, `AGPL-` or `CDDL-`
 (letters in either case) installs only with a `source` and a `source_sha256`
