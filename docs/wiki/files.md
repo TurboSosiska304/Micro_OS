@@ -53,7 +53,7 @@ microos> tree /
 | `/etc/greeting.gz` | on x86-64: the gzip fixture of `/bin/zcat`, written by `tools/x86_image.py` with a fixed moment |
 | `/etc/licenses/zlib` | the license of zlib, beside the program that carries the library |
 | `/etc/licenses/sbase` | the MIT notice of sbase, beside the ten commands it was built into |
-| `/proc` | the kernel: `version`, `uptime`, `meminfo`, `tasks`, `modules`, one directory per task |
+| `/proc` | the kernel: `version`, `uptime`, `meminfo`, `tasks`, `modules`, `wifi`, `wifi_trace`, one directory per task |
 | `/dev` | the devices: `tty0`, `null`, `input` and the ones the port adds |
 | `/log` | the board's foreign-program fixture (`/log/.foreign`); the machine logs live in `/etc` or in RAM |
 | `/bin` | on x86-64: the programs of the disk image (`hello`, `crash`, `fork`, ...), written by `make x86-disk` and read by `execve`; no boot installs them |

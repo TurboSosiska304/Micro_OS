@@ -20,6 +20,7 @@
 #include "kernel/kmod.h"
 #include "kernel/log.h"
 #include "kshell/kshell.h"
+#include "libc/stdlib.h"
 #include "wifi/iwl8265_fw.h"
 #include "wifi/iwl8265_fw_file.h"
 #include "wifi/iwl8265_loader.h"
@@ -332,6 +333,37 @@ static void wifi_print_info(void)
     kshell_write(buf, strlen(buf));
 }
 
+/* The last N records of the ring, oldest first within the requested window.
+ * The default is everything the ring still holds; the port and /proc expose
+ * the same formatter, so the shell and the file never disagree. */
+static int wifi_print_trace(int argc, char **argv)
+{
+    k_u32_t count = wifi_8265_trace_count();
+    k_u32_t want = count;
+    char line[96];
+    k_u32_t i;
+
+    if (argc == 3) {
+        char *end = NULL;
+        unsigned long value = microos_strtoul(argv[2], &end, 10);
+
+        if (end == argv[2] || *end != '\0' || value == 0ul) {
+            kshell_printf("usage: wifi trace [count]\n");
+            return KSHELL_ERROR;
+        }
+        want = value > count ? count : (k_u32_t)value;
+    } else if (argc != 2) {
+        kshell_printf("usage: wifi trace [count]\n");
+        return KSHELL_ERROR;
+    }
+
+    kshell_printf("wifi trace: %u kept of %u since reset\n", count, wifi_8265_trace_total());
+    for (i = count - want; i < count; i++) {
+        kshell_printf("%s\n", wifi_8265_trace_line(i, line, sizeof(line)));
+    }
+    return KSHELL_OK;
+}
+
 static int wifi_start(bool confirmed)
 {
     const struct wifi_8265_state *state = wifi_8265_state();
@@ -406,7 +438,10 @@ static int cmd_wifi(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "start") == 0 && strcmp(argv[2], "--yes") == 0) {
         return wifi_start(true);
     }
-    kshell_printf("usage: wifi [info|start [--yes]]\n");
+    if (strcmp(argv[1], "trace") == 0) {
+        return wifi_print_trace(argc, argv);
+    }
+    kshell_printf("usage: wifi [info|start [--yes]|trace [count]]\n");
     return KSHELL_ERROR;
 }
 

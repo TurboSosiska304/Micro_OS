@@ -49,6 +49,7 @@ static void run_tests(void *arg)
     test_wifi_8265_power();
     test_wifi_8265_attach();
     test_wifi_8265_virtual();
+    test_wifi_8265_trace();
 #endif
     test_board();
     test_log();
