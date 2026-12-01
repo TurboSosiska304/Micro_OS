@@ -374,6 +374,9 @@ x86_bundle() {
     # SQLite is in the public domain and /bin/sqlite3 is a program of the same
     # image; the statement that says so travels with the archive.
     cp -f "$ROOT/third_party/sqlite/LICENSE" "$STAGE/LICENSE.sqlite"
+    # TJpgDec is linked into /bin/photo of the same image, under ChaN's
+    # permissive license; the notice travels with the archive.
+    cp -f "$ROOT/third_party/tjpgd/LICENSE" "$STAGE/LICENSE.tjpgd"
     # awk is /bin/awk of the same image, under the Lucent permissive license
     # of the One True Awk.
     cp -f "$ROOT/third_party/awk/LICENSE" "$STAGE/LICENSE.awk"
@@ -466,6 +469,11 @@ statement of the authors in `third_party/sqlite/LICENSE`); `LICENSE.sqlite` is
 that statement and `third_party/sqlite` of the sources has the notes and the
 VFS of the port.
 
+`/bin/photo` of the disk image decodes JPEG images with TJpgDec R0.03
+(ChaN's permissive license); `LICENSE.tjpgd` is its license and
+`third_party/tjpgd` of the sources has the version and the configuration of
+the port.
+
 `/bin/awk` of the disk image is the One True Awk (20240728, the Lucent
 permissive license); `LICENSE.awk` is its license and `third_party/awk` of the
 sources has the note, the version, the generated parser and the port layer
@@ -494,16 +502,17 @@ kernel with a port per machine.
 
 The machine carries three third-party components: `/bin/pcre2grep` links
 PCRE2 10.42, `/bin/lua` links the engine of Lua 5.4.7, the ten commands of
-sbase are the programs of the collection, and `/bin/bc` and `/bin/dc` are the
-two names of one engine. `LICENSE.pcre2`, `LICENSE.lua`, `LICENSE.sbase` and
-`LICENSE.bc` beside this file are the licenses of that code, and the texts
+sbase are the programs of the collection, `/bin/bc` and `/bin/dc` are the two
+names of one engine, and `/bin/photo` decodes JPEG images with TJpgDec.
+`LICENSE.pcre2`, `LICENSE.lua`, `LICENSE.sbase`, `LICENSE.bc` and
+`LICENSE.tjpgd` beside this file are the licenses of that code, and the texts
 are files of the disk image under `/etc/licenses/`; the MIT of Micro OS does
 not cover a byte of them.
 DOC
 
     STAGE_FILES=(loader32.elf microos64.bin run.sh README.md LICENSE.spleen LICENSE.zlib
                  LICENSE.pcre2 LICENSE.lua LICENSE.zstd LICENSE.sbase LICENSE.bc
-                 LICENSE.file LICENSE.sqlite LICENSE.awk)
+                 LICENSE.file LICENSE.sqlite LICENSE.tjpgd LICENSE.awk)
     if [ -f "$STAGE/x86-all.img" ]; then
         STAGE_FILES+=(x86-all.img)
     fi

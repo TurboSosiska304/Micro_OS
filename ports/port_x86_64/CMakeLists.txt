@@ -609,6 +609,13 @@ add_libc_program(big)
 add_libc_program(fbtest SOURCES "${LIBC_USER_DIR}/src/usleep.c"
                                "${LIBC_USER_DIR}/src/unistd_ext.c"
                                "${LIBC_USER_DIR}/src/stat.c")
+add_libc_program(photo SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tjpgd/tjpgd.c"
+                               "${LIBC_USER_DIR}/src/usleep.c"
+                               "${LIBC_USER_DIR}/src/unistd_ext.c"
+                               "${LIBC_USER_DIR}/src/stat.c"
+                               "${LIBC_USER_DIR}/src/malloc.c"
+                               "${LIBC_USER_DIR}/src/file.c"
+                  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tjpgd")
 
 # The G5 lane of the GPU plan (docs/plan-gpu.md): a 3D scene rendered by the
 # gfx3d rasterizer and presented through /dev/fb0. The gate is `make x86-3d-smoke`.

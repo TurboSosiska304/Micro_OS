@@ -22,6 +22,7 @@ commercially; the note here is what the tree does.
 | bc and dc | 7.2.0 | BSD-2-Clause | `third_party/bc` (the `main` is the release's `main.c`) | `/bin/bc` and `/bin/dc` of the x86-64 MicroFS image; `/etc/licenses/bc` in the image and `LICENSE.bc` in the x86-64 tar |
 | file (libmagic) | 5.45 | BSD-2-Clause | `third_party/file`, `/bin/file` and the database `/etc/magic.mgc` of `/etc` | `/bin/file` of the x86-64 MicroFS image; `/etc/licenses/file` in the image and `LICENSE.file` in the x86-64 tar |
 | SQLite | 3.54.1 | public domain | `third_party/sqlite`, the amalgamation, `/bin/sqlite3` | `/bin/sqlite3` of the x86-64 MicroFS image; `/etc/licenses/sqlite` in the image and `LICENSE.sqlite` in the x86-64 tar |
+| TJpgDec | R0.03 | ChaN permissive | `third_party/tjpgd`, `ports/port_x86_64/programs/photo.c` | `/bin/photo` of the x86-64 MicroFS image; `/etc/licenses/tjpgd` in the image and `LICENSE.tjpgd` in the x86-64 tar |
 | awk (the One True Awk) | 20240728 | Lucent permissive | `third_party/awk`, `ports/port_x86_64/programs` (the `main` is the release's `main.c`) | `/bin/awk` of the x86-64 MicroFS image; `/etc/licenses/awk` in the image and `LICENSE.awk` in the x86-64 tar |
 | kilo | 323d93b (tip) | BSD-2-Clause | `tests/ports/kilo`, the editor of the gate of the terminal (ADR 0051) | `/bin/ports/kilo` of the volume of `make ports-smoke` and `make tty-smoke`; `/etc/licenses/kilo` in that volume |
 | Linux amdgpu register facts (Polaris/gmc_v8, gfx8) | v6.12 | MIT | register indices/masks and decode facts in `ports/port_x86_64/src/gpu_amd.c`, `ports/port_x86_64/include/port_x86_64_gpu_amd.h` (code written here; no Linux source copied) | x86-64 kernel image; provenance in file headers and commit messages |
@@ -133,6 +134,15 @@ directory, the MicroFS image carries it as `/etc/licenses/sqlite` beside
 archive, and a package that installs the program copies the same file beside
 it. It is not merged into the MIT `LICENSE` of the tree: the deliverable code
 is public domain and the tree says so with the upstream text.
+
+TJpgDec is a JPEG decompressor by ChaN (elm-chan.org); the version, the
+source and the configuration of the port are in
+[`third_party/tjpgd`](../third_party/tjpgd/README.md). Its license is a
+permissive notice that allows use, modification and redistribution under the
+user's responsibility, so the MicroFS image carries `/etc/licenses/tjpgd`
+beside `/bin/photo`, `tools/bundle.sh` puts `LICENSE.tjpgd` into the x86-64
+archive, and a package that installs the program copies the same file beside
+it. The copyright notice in the source files is retained.
 awk is the One True Awk of Brian Kernighan and the team of Bell Labs; the
 version, the files, the generated parser, the port layer and the refusals of
 the machine are in [`third_party/awk`](../third_party/awk/README.md). Its
