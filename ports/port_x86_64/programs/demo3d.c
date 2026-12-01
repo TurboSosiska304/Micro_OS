@@ -37,6 +37,22 @@
 #define TEX_W 16u
 #define TEX_H 16u
 
+/* The panel may be 32 bpp XRGB8888 (a laptop GOP) while the raster renders
+ * RGB565: the present buffer is in the format of the panel, and the render
+ * buffer stays RGB565. The conversion is the small arithmetic the problem
+ * allows - no new dependency. */
+static inline k_u32_t rgb565_to_xrgb8888(k_u16_t p)
+{
+    k_u32_t r = (k_u32_t)((p >> 11) & 0x1Fu);
+    k_u32_t g = (k_u32_t)((p >> 5) & 0x3Fu);
+    k_u32_t b = (k_u32_t)(p & 0x1Fu);
+
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return (r << 16) | (g << 8) | b;
+}
+
 static gfx3d_pixel_t g_tex[TEX_W * TEX_H];
 
 static void init_texture(void)
@@ -110,8 +126,6 @@ static const struct face s_faces[6] = {
 static int parse_size(int argc, char *const argv[], int fb_w, int fb_h, int *out_w, int *out_h)
 {
     int i;
-    *out_w = fb_w;
-    *out_h = fb_h;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (arg[0] == '-' && arg[1] == '-' && arg[2] == 's' && arg[3] == 'i' && arg[4] == 'z' &&
@@ -140,17 +154,24 @@ static int parse_size(int argc, char *const argv[], int fb_w, int fb_h, int *out
     return 0;
 }
 
-static void upscale2x(const k_u16_t *src, int sw, int sh, k_u16_t *dst, int dw, int dh, int dpitch)
+static void upscale_to_present(const k_u16_t *src, int sw, int sh, void *dst, int dw, int dh,
+                               int dpitch_pixels, int dst_bpp)
 {
     int y;
     for (y = 0; y < dh; y++) {
         int sy = (y * sh) / dh;
         const k_u16_t *srow = src + (size_t)sy * (size_t)sw;
-        k_u16_t *drow = dst + (size_t)y * (size_t)dpitch;
         int x;
         for (x = 0; x < dw; x++) {
             int sx = (x * sw) / dw;
-            drow[x] = srow[sx];
+            k_u16_t px = srow[sx];
+            if (dst_bpp == 32) {
+                k_u32_t *drow = (k_u32_t *)((k_u8_t *)dst + (size_t)y * (size_t)dpitch_pixels * 4u);
+                drow[x] = rgb565_to_xrgb8888(px);
+            } else {
+                k_u16_t *drow = (k_u16_t *)((k_u8_t *)dst + (size_t)y * (size_t)dpitch_pixels * 2u);
+                drow[x] = px;
+            }
         }
     }
 }
@@ -225,9 +246,26 @@ int main(int argc, char *const argv[], char *const envp[])
         return 1;
     }
 
+    {
+        int def_w = (int)info.width;
+        int def_h = (int)info.height;
+        /* A wide panel (the laptop GOP, 32 bpp) is too many pixels for
+         * software 3D at a comfortable pace: render at 1280x800 by default and
+         * scale into the present buffer. --size overrides this. */
+        if (def_w > 1600) {
+            def_w = 1280;
+            def_h = 800;
+            if (def_w > (int)info.width)
+                def_w = (int)info.width;
+            if (def_h > (int)info.height)
+                def_h = (int)info.height;
+        }
+        render_w = def_w;
+        render_h = def_h;
+    }
     parse_size(argc, argv, (int)info.width, (int)info.height, &render_w, &render_h);
 
-    present_bytes = (size_t)info.pitch * (size_t)info.height * sizeof(k_u16_t);
+    present_bytes = (size_t)info.pitch * (size_t)info.height * (size_t)fb_pixel_bytes(info.format);
     render_bytes = (size_t)render_w * (size_t)render_h * sizeof(k_u16_t);
     depth_bytes = (size_t)render_w * (size_t)render_h * sizeof(int32_t);
 
@@ -249,7 +287,8 @@ int main(int argc, char *const argv[], char *const envp[])
         return 1;
     }
 
-    if (render_w == (int)info.width && render_h == (int)info.height) {
+    if (render_w == (int)info.width && render_h == (int)info.height &&
+        fb_pixel_bytes(info.format) == sizeof(k_u16_t)) {
         target.pixels = present_pixels;
         target.stride_pixels = info.pitch;
     } else {
@@ -353,9 +392,9 @@ int main(int argc, char *const argv[], char *const envp[])
             }
         }
 
-        if (render_w != (int)info.width || render_h != (int)info.height) {
-            upscale2x(render_pixels, render_w, render_h, present_pixels, (int)info.width,
-                      (int)info.height, (int)info.pitch);
+        if (target.pixels != present_pixels) {
+            upscale_to_present(render_pixels, render_w, render_h, present_pixels, (int)info.width,
+                               (int)info.height, (int)info.pitch, (int)fb_bpp(info.format));
         }
         request.base = (k_u64_t)(uintptr_t)present_pixels;
         rc = prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_PRESENT, (long)(uintptr_t)&request, 0, 0, 0);
