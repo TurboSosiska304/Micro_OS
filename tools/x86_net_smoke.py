@@ -1384,6 +1384,31 @@ def check(output: str, answers: dict, host: dict, dns_name: str | None, commands
         not host.get("telnet_unknown_hint", True),
         host.get("telnet_unknown_error", ""),
     )
+
+    multi_error = host.get("telnet_multi_error")
+    expect("telnet: two sessions open at the same time", multi_error is None, str(multi_error))
+    one = host.get("telnet_multi_one", "")
+    two = host.get("telnet_multi_two", "")
+    expect(
+        "telnet: each session sees its own output",
+        "one" in one and "two" not in one and "two" in two and "one" not in two,
+        f"one={one!r} two={two!r}",
+    )
+    who = host.get("telnet_multi_who", "")
+    telnet_rows = [line for line in who.splitlines() if "telnet" in line]
+    expect(
+        "telnet: who shows two telnet sessions",
+        len(telnet_rows) >= 2,
+        who.strip(),
+    )
+    expect(
+        "telnet: closing one session does not break the other",
+        bool(host.get("telnet_multi_first_closed"))
+        and "after" in host.get("telnet_multi_after", "")
+        and bool(host.get("telnet_multi_second_closed")),
+        host.get("telnet_multi_after", ""),
+    )
+
     expect(
         "telnet: the door is not on the console of the machine",
         "password: " not in output and "login: " not in output,
@@ -1820,6 +1845,59 @@ def main(argv: list) -> int:
             if client is not None:
                 client.close()
 
+    def telnet_multi() -> None:
+        """Two sessions at the same time: each sees its own output and
+        closing one leaves the other alive. The limit is named by the
+        server, so a client over it gets a refusal and not silence."""
+        first = second = None
+        try:
+            first = Telnet(telnet_port)
+            second = Telnet(telnet_port)
+
+            first.wait("login: ")
+            second.wait("login: ")
+
+            first.send("root")
+            second.send("root")
+            first.wait("password: ")
+            second.wait("password: ")
+            first.send("microos")
+            second.send("microos")
+            first.wait("microos> ")
+            second.wait("microos> ")
+
+            first.send("echo one")
+            second.send("echo two")
+            out_one = first.wait("microos> ")
+            out_two = second.wait("microos> ")
+
+            host["telnet_multi_one"] = out_one
+            host["telnet_multi_two"] = out_two
+
+            second.send("who")
+            who = second.wait("microos> ")
+            host["telnet_multi_who"] = who
+
+            first.send("logout")
+            first.wait("logout: the session ends", timeout=10.0)
+            host["telnet_multi_first_closed"] = first.closed()
+            first.close()
+            first = None
+
+            second.send("echo after")
+            out_after = second.wait("microos> ")
+            host["telnet_multi_after"] = out_after
+
+            second.send("logout")
+            second.wait("logout: the session ends", timeout=10.0)
+            host["telnet_multi_second_closed"] = second.closed()
+        except (OSError, TimeoutError) as error:
+            host["telnet_multi_error"] = f"{type(error).__name__}: {error}"
+        finally:
+            for client in (first, second):
+                if client is not None:
+                    client.close()
+
     steps: list = []
     labels: list = []
 
@@ -1956,6 +2034,7 @@ def main(argv: list) -> int:
     action(telnet_root)
     action(telnet_refused)
     action(telnet_unknown)
+    action(telnet_multi)
 
     # The two short machines of the wire of the laptop (ADR 0055) come before
     # the servers of this process are closed: the file of the host that they

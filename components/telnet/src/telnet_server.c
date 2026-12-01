@@ -1,12 +1,12 @@
 /*
  * Micro OS — the shell over the air.
  *
- * One task, one port, one client at a time: the listener accepts a
- * connection, makes a session of the accounts on it (config/session.h), and
- * waits for that session to end. The session is a task of its own because a
- * task has one credential and no saved uid (ADR 0033): a session that became
- * a user cannot climb back, so the listener stays root and makes the next
- * session as root, which is what the init of the console does with its own.
+ * One task, one port, several clients: the listener accepts a connection,
+ * makes a session of the accounts on it (config/session.h), and goes back to
+ * the door. Each client is a task of its own because a task has one
+ * credential and no saved uid (ADR 0033): a session that became a user cannot
+ * climb back, so the listener stays root and makes the next session as root,
+ * which is what the init of the console does with its own.
  *
  * The bytes of the client are the terminal of the session: the parser of
  * telnet_proto.c strips the negotiation and gives one byte of the person at
@@ -32,6 +32,7 @@
 
 #include "config/session.h"
 #include "kernel/console.h"
+#include "kernel/kmm.h"
 #include "kernel/kmod.h"
 #include "kernel/lock.h"
 #include "kernel/net.h"
@@ -42,6 +43,13 @@
 #include "telnet/telnet_proto.h"
 
 #define TELNET_PORT 23
+
+/*
+ * The most clients the listener serves at the same time. A limit the door
+ * names is a limit a person can plan around; the refusal below says the same
+ * number, so the answer is honest and not "something went wrong".
+ */
+#define TELNET_MAX_CLIENTS 4u
 
 /* The offer of echo that opens a session: IAC WILL ECHO. */
 static const char TELNET_OFFER[] = {(char)TELNET_IAC, (char)TELNET_WILL, (char)TELNET_OPT_ECHO};
@@ -55,10 +63,10 @@ static const char TELNET_OFFER[] = {(char)TELNET_IAC, (char)TELNET_WILL, (char)T
 #define TELNET_ACCEPT_TIMEOUT_MS 1000
 
 /*
- * The wait of the listener for one round of its session: a session that is
+ * The wait of the handler for one round of its session: a session that is
  * waiting for a key is not a session that ended, and `telnet off` is looked
  * at between two waits. Short enough that the door closes at once, long
- * enough that the listener is not a busy loop.
+ * enough that the handler is not a busy loop.
  */
 #define TELNET_SESSION_POLL_MS 250
 
@@ -69,10 +77,22 @@ static const char TELNET_OFFER[] = {(char)TELNET_IAC, (char)TELNET_WILL, (char)T
 #define TELNET_CLIENT_PENDING 64u
 
 /*
- * The session of the client, and the state that goes with it, are one piece
- * of state: the task of the server writes it, the console and the command of
- * the shell read it. The mutex is recursive, so that a helper which takes
- * the lock may call another one that takes it too.
+ * The count of sessions in flight and the door of the listener are the state
+ * of the server: the listener takes and gives a slot, the handler gives its
+ * slot back, and the command reads the count. The mutex is recursive, so that
+ * a helper which takes the lock may call another one that takes it too.
+ */
+static k_mutex_t s_lock = K_MUTEX_INITIALIZER;
+static k_u32_t s_clients;
+static bool s_started;
+static volatile bool s_enabled = true;
+static volatile bool s_listening;
+
+/*
+ * The terminal of one session: the socket, the state of the negotiation and
+ * the bytes that came with the last read and were not used yet. The handler
+ * fills it, the session task reads it, and it lives as long as the session
+ * because the handler waits for the session to end.
  *
  * The lock is held across the writes and the close of the session and not
  * across its reads: a write that does not wait and a close return at once,
@@ -80,33 +100,25 @@ static const char TELNET_OFFER[] = {(char)TELNET_IAC, (char)TELNET_WILL, (char)T
  * Holding it for the close is what keeps the session alive under the feet
  * of a console that is writing to it at that very moment.
  */
-static k_mutex_t s_lock = K_MUTEX_INITIALIZER;
-static k_socket_t *s_client;
-static bool s_client_lost;
-
-static bool s_started;
-static volatile bool s_enabled = true;
-static volatile bool s_listening;
-
-/*
- * The terminal of one session: the socket, the state of the negotiation and
- * the bytes that came with the last read and were not used yet. The listener
- * fills it, the session task reads it, and it lives as long as the session
- * because the listener waits for the session to end.
- */
 struct telnet_client {
     k_socket_t *socket;
     struct telnet_stream stream;
     char pending[TELNET_CLIENT_PENDING];
     k_size_t pending_len;
     k_size_t pending_at;
+    k_mutex_t lock;
+    bool lost;
+};
+
+struct telnet_conn {
+    k_socket_t *socket;
 };
 
 static void telnet_lock(void)
 {
     if (k_mutex_lock(&s_lock) != 0) {
-        /* Without the lock the client can be closed under the feet of the
-         * shell, and the session has no way to know about it. */
+        /* Without the lock the count can be wrong under the feet of the
+         * listener, and the door would answer with the wrong number. */
         KERNEL_PANIC("telnet: cannot take the lock of the server");
     }
 }
@@ -114,6 +126,29 @@ static void telnet_lock(void)
 static void telnet_unlock(void)
 {
     (void)k_mutex_unlock(&s_lock);
+}
+
+static void telnet_client_lock(struct telnet_client *client)
+{
+    if (k_mutex_lock(&client->lock) != 0) {
+        KERNEL_PANIC("telnet: cannot take the lock of the client");
+    }
+}
+
+static void telnet_client_unlock(struct telnet_client *client)
+{
+    (void)k_mutex_unlock(&client->lock);
+}
+
+static bool telnet_client_lost(struct telnet_client *client)
+{
+    bool lost;
+
+    telnet_client_lock(client);
+    lost = client->lost;
+    telnet_client_unlock(client);
+
+    return lost;
 }
 
 /*
@@ -128,17 +163,17 @@ static void telnet_unlock(void)
  * console of the machine: the session waits for the timeout of the port and
  * then the client is lost, and every later write is a no-op.
  */
-static void telnet_send(k_socket_t *socket, const char *data, k_size_t len)
+static void telnet_send(struct telnet_client *client, const char *data, k_size_t len)
 {
-    telnet_lock();
+    telnet_client_lock(client);
 
-    if (socket != NULL && len > 0 && !s_client_lost) {
-        if (k_socket_send(socket, data, len, true) < 0) {
-            s_client_lost = true;
+    if (client->socket != NULL && len > 0 && !client->lost) {
+        if (k_socket_send(client->socket, data, len, true) < 0) {
+            client->lost = true;
         }
     }
 
-    telnet_unlock();
+    telnet_client_unlock(client);
 }
 
 /*
@@ -154,7 +189,7 @@ static void telnet_put(void *arg, const char *data, k_size_t len)
 
     for (k_size_t i = 0; i < len; i++) {
         if (used + 2 >= sizeof(out)) {
-            telnet_send(client->socket, out, used);
+            telnet_send(client, out, used);
             used = 0;
         }
 
@@ -166,7 +201,7 @@ static void telnet_put(void *arg, const char *data, k_size_t len)
     }
 
     if (used > 0) {
-        telnet_send(client->socket, out, used);
+        telnet_send(client, out, used);
     }
 }
 
@@ -178,8 +213,6 @@ static bool telnet_echo(void *arg)
 
     return client->stream.echo;
 }
-
-static bool telnet_client_lost(void);
 
 /*
  * One byte of the person, waiting for it when there is none: the terminal
@@ -214,7 +247,7 @@ static int telnet_get(void *arg)
              * trust: the door being closed (telnet off) and a write that
              * failed.
              */
-            if (!s_enabled || telnet_client_lost()) {
+            if (!s_enabled || telnet_client_lost(client)) {
                 return -1;
             }
             continue;
@@ -234,40 +267,38 @@ static int telnet_get(void *arg)
         }
 
         if (reply_len > 0) {
-            telnet_send(client->socket, reply, reply_len);
+            telnet_send(client, reply, reply_len);
         }
     }
 }
 
 /* Let go of the client: after this call the console writes nowhere. */
-static void telnet_forget_client(void)
+static void telnet_forget_client(struct telnet_client *client)
 {
-    k_socket_t *client;
+    k_socket_t *socket;
 
-    telnet_lock();
-    client = s_client;
-    s_client = NULL;
-    s_client_lost = false;
+    telnet_client_lock(client);
+    socket = client->socket;
+    client->socket = NULL;
+    client->lost = true;
     /* Closing inside the lock: see the note at the declaration. */
-    k_socket_close(client);
-    telnet_unlock();
+    k_socket_close(socket);
+    telnet_client_unlock(client);
 }
 
-static bool telnet_client_lost(void)
+static void telnet_client_count_dec(void)
 {
-    bool lost;
-
     telnet_lock();
-    lost = s_client_lost;
+    if (s_clients > 0u) {
+        s_clients--;
+    }
     telnet_unlock();
-
-    return lost;
 }
 
 /* One line of the state, for the doctor and for the command. */
 static void telnet_state(char *buf, size_t size)
 {
-    bool in;
+    k_u32_t clients;
 
     if (!s_enabled) {
         snprintf(buf, size, "off");
@@ -280,11 +311,11 @@ static void telnet_state(char *buf, size_t size)
     }
 
     telnet_lock();
-    in = s_client != NULL;
+    clients = s_clients;
     telnet_unlock();
 
-    if (in) {
-        snprintf(buf, size, "port %d, a client is in", TELNET_PORT);
+    if (clients > 0u) {
+        snprintf(buf, size, "port %d, %u client(s) in", TELNET_PORT, (unsigned)clients);
     } else {
         snprintf(buf, size, "port %d, a login", TELNET_PORT);
     }
@@ -292,32 +323,24 @@ static void telnet_state(char *buf, size_t size)
 
 /*
  * The session with one client: a session task of the accounts on the socket,
- * and the listener waits for it. The task is what a `logout` can end; the
- * listener cannot lend its own credentials and take them back.
+ * and the handler waits for it. The task is what a `logout` can end; the
+ * handler cannot lend its own credentials and take them back.
  */
-static void telnet_session(k_socket_t *socket)
+static void telnet_session(struct telnet_client *client)
 {
     static const char banner[] = "\r\nMicro OS telnet. The accounts of /etc/passwd.\r\n\r\n";
-    struct telnet_client client;
     struct session_info info;
     k_u32_t pid;
     int status;
 
-    memset(&client, 0, sizeof(client));
-    client.socket = socket;
-    telnet_stream_init(&client.stream);
+    telnet_stream_init(&client->stream);
 
-    telnet_lock();
-    s_client = socket;
-    s_client_lost = false;
-    telnet_unlock();
-
-    telnet_send(socket, banner, sizeof(banner) - 1);
-    telnet_send(socket, TELNET_OFFER, sizeof(TELNET_OFFER));
+    telnet_send(client, banner, sizeof(banner) - 1);
+    telnet_send(client, TELNET_OFFER, sizeof(TELNET_OFFER));
 
     memset(&info, 0, sizeof(info));
     info.tty = TASK_TTY_TELNET;
-    info.terminal.ctx = &client;
+    info.terminal.ctx = client;
     info.terminal.get = telnet_get;
     info.terminal.put = telnet_put;
     info.terminal.echo = telnet_echo;
@@ -330,7 +353,7 @@ static void telnet_session(k_socket_t *socket)
          * off` has to reach it: the wait answers -1 when the door is closed,
          * and the loop here only watches for the end of the task and the
          * close of the socket. A client that is gone is noticed by a write
-         * that fails (s_client_lost) or by the read of the peer (0).
+         * that fails (lost) or by the read of the peer (0).
          */
         while (task_wait(pid, &status, TELNET_SESSION_POLL_MS) != 0) {
             if (!s_enabled) {
@@ -341,7 +364,54 @@ static void telnet_session(k_socket_t *socket)
         }
     }
 
-    telnet_forget_client();
+    telnet_forget_client(client);
+}
+
+static void telnet_conn_task(void *arg)
+{
+    struct telnet_conn *conn = arg;
+    struct telnet_client client;
+
+    memset(&client, 0, sizeof(client));
+    client.socket = conn->socket;
+    client.lock = (k_mutex_t)K_MUTEX_INITIALIZER;
+
+    kmm_free(conn);
+
+    telnet_session(&client);
+    telnet_client_count_dec();
+}
+
+/*
+ * A client that came when every seat is taken: the door answers with a
+ * sentence a person can read, and the connection closes. The number is the
+ * same constant the listener enforces, so the refusal is honest.
+ */
+static void telnet_refuse(k_socket_t *socket)
+{
+    char msg[96];
+    int len = snprintf(msg, sizeof(msg), "telnet: too many sessions (%u at most), try later\r\n",
+                       (unsigned)TELNET_MAX_CLIENTS);
+
+    if (len > 0) {
+        (void)k_socket_send(socket, msg, (k_size_t)len, true);
+    }
+
+    k_socket_close(socket);
+}
+
+static bool telnet_client_take(void)
+{
+    bool ok = false;
+
+    telnet_lock();
+    if (s_clients < TELNET_MAX_CLIENTS) {
+        s_clients++;
+        ok = true;
+    }
+    telnet_unlock();
+
+    return ok;
 }
 
 /* The listener: a port of its own, waiting for the next client. */
@@ -368,10 +438,30 @@ static void telnet_task(void *arg)
         s_listening = true;
 
         while (s_enabled) {
-            k_socket_t *client = k_server_accept(server, TELNET_ACCEPT_TIMEOUT_MS);
+            k_socket_t *socket = k_server_accept(server, TELNET_ACCEPT_TIMEOUT_MS);
+            struct telnet_conn *conn;
 
-            if (client != NULL) {
-                telnet_session(client);
+            if (socket == NULL) {
+                continue;
+            }
+
+            if (!telnet_client_take()) {
+                telnet_refuse(socket);
+                continue;
+            }
+
+            conn = kmm_alloc(sizeof(*conn), KMM_PRIORITY_SYSTEM);
+            if (conn == NULL) {
+                telnet_client_count_dec();
+                telnet_refuse(socket);
+                continue;
+            }
+
+            conn->socket = socket;
+            if (task_create("telnetc", telnet_conn_task, conn, TASK_PRIO_DEFAULT) == NULL) {
+                kmm_free(conn);
+                telnet_client_count_dec();
+                telnet_refuse(socket);
             }
         }
 
