@@ -468,10 +468,40 @@ static void test_slot_unmap_gives_back(void)
 
     /* Eviction path: third source must succeed by reusing a slot. */
     KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x300000ull), 0);
-    KT_CHECK(gpu_intel_test_slot_base(0) == 0x300000ull ||
-             gpu_intel_test_slot_base(1) == 0x300000ull ||
-             gpu_intel_test_slot_base(0) == 0x100000ull ||
-             gpu_intel_test_slot_base(1) == 0x100000ull);
+    KT_CHECK(
+        gpu_intel_test_slot_base(0) == 0x300000ull || gpu_intel_test_slot_base(1) == 0x300000ull ||
+        gpu_intel_test_slot_base(0) == 0x100000ull || gpu_intel_test_slot_base(1) == 0x100000ull);
+
+    gpu_intel_test_flip_reset();
+}
+
+static void test_same_source_maps_once(void)
+{
+    extern k_u32_t gpu_intel_test_map_count(void);
+    int frame;
+
+    ktest_begin("gpu-intel: the same source is mapped once, not once per frame");
+
+    gpu_intel_test_flip_reset();
+    for (frame = 0; frame < 120; frame++) {
+        KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x100000ull), 0);
+    }
+    KT_CHECK_INT_EQ((int)gpu_intel_test_map_count(), 1);
+    KT_CHECK(gpu_intel_test_slot_mapped(gpu_intel_test_flip_active()));
+
+    /* A source change remaps exactly once. */
+    KT_CHECK_INT_EQ(gpu_intel_test_map_source(0x200000ull), 0);
+    KT_CHECK_INT_EQ((int)gpu_intel_test_map_count(), 2);
+
+    /* Two alternating buffers keep both slots mapped: no remap after warmup. */
+    for (frame = 0; frame < 120; frame++) {
+        k_u64_t base = (frame % 2 == 0) ? 0x100000ull : 0x200000ull;
+
+        KT_CHECK_INT_EQ(gpu_intel_test_map_source(base), 0);
+    }
+    KT_CHECK_INT_EQ((int)gpu_intel_test_map_count(), 2);
+    KT_CHECK(gpu_intel_test_slot_mapped(0));
+    KT_CHECK(gpu_intel_test_slot_mapped(1));
 
     gpu_intel_test_flip_reset();
 }
@@ -488,4 +518,5 @@ void test_gpu_intel(void)
     test_slot_reuse_two_sources();
     test_slot_refusal_names_slots();
     test_slot_unmap_gives_back();
+    test_same_source_maps_once();
 }
