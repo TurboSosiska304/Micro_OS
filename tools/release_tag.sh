@@ -83,6 +83,6 @@ fi
 
 echo "release-tag: ci run $id of $sha is green; the tag $tag is put on it"
 git tag -a $force "$tag" "$sha" -m "Micro OS $tag"
-git push --quiet origin "$tag"
+git push --quiet ${force:+--force} origin "$tag"
 
 echo "release-tag: the release workflow of $tag is on its way (gh run list --workflow release.yml)"
