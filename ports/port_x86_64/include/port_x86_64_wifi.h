@@ -59,7 +59,7 @@ enum wifi_8265_phase {
  */
 #define WIFI_8265_STEP_PCI 0x01u    /* D0, memory decode, BAR0 mapped */
 #define WIFI_8265_STEP_APMG 0x20u   /* APMG writes read back from the PRPH door */
-#define WIFI_8265_STEP_APM 0x02u    /* MAC_ACCESS_REQ answered by CLOCK_READY */
+#define WIFI_8265_STEP_APM 0x02u    /* INIT_DONE answered by CLOCK_READY (D0A) */
 #define WIFI_8265_STEP_RESET 0x04u  /* CSR_RESET asserted and released */
 #define WIFI_8265_STEP_READY 0x08u  /* the card answers after the reset */
 #define WIFI_8265_STEP_EEPROM 0x10u /* identity and NVM status words are sane */

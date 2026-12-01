@@ -42,6 +42,7 @@
 #define V_CSR_FH_TX_MASK 0x3u
 #define V_CSR_GP_MAC_ACCESS_REQ 0x8u
 #define V_CSR_GP_CLOCK_READY 0x1u
+#define V_CSR_GP_INIT_DONE 0x4u
 
 #define V_FH_TCSR_CONFIG(q) (0x1D00u + 0x20u * (q))
 #define V_FH_TCSR_BUF_STATUS(q) (0x1D00u + 0x20u * (q) + 0x08u)
@@ -66,6 +67,9 @@
 #define V_APMG_PS_CTRL_REG 0x300Cu
 #define V_APMG_CLK_CTRL_REG 0x3000u
 #define V_APMG_CLK_EN_REG 0x3004u
+#define V_APMG_PCIDEV_STT_REG 0x3010u
+#define V_APMG_RTC_INT_STT_REG 0x301Cu
+#define V_APMG_STT_L1_ACT_DIS 0x00000800u
 #define V_APMG_CLK_DMA_RQT 0x00000200u
 #define V_APMG_PS_MSK_PWR_SRC 0x03000000u
 #define V_APMG_PS_VAL_PWR_SRC_VMAIN 0x00000000u
@@ -86,17 +90,29 @@ struct virtual_8265 {
     k_u32_t apmg_ps;
     k_u32_t apmg_clk_ctrl;
     k_u32_t apmg_clk_en;
+    k_u32_t apmg_stt;
+    k_u32_t apmg_rtc;
     k_u8_t sram[V_SRAM_SIZE];
     k_u32_t sram_loaded;
     k_u32_t dma_chunks;
     k_u32_t crc;
     bool alive_posted;
     bool suppress_alive;
-    /* A card that never grants MAC access: CLOCK_READY stays low and every
-     * NVM word keeps the 0x555555d5 pattern of an unread window. */
+    /* A card that never grants MAC access: MAC_CLOCK_READY stays low and
+     * every NVM word keeps the 0x555555d5 pattern of an unread window. */
     bool mac_access_denied;
-    /* When true, CLOCK_READY is granted only after APMG power/clock config. */
-    bool require_apmg;
+    /* The MAC answers its internal (PRPH) window only in D0A. A card whose
+     * MAC was never woken with INIT_DONE swallows the address word and the
+     * data word lands nowhere - that is what the laptop's 8265 did to the
+     * 2.5 driver, and the model refuses the door the same way. */
+    bool door_needs_init;
+    /* INIT_DONE was accepted: the MAC is in D0A and the door answers. */
+    bool init_done;
+    /* Door writes refused because the MAC was still in D0U. A correct
+     * bring-up leaves this at zero; the count is what the test reads. */
+    k_u32_t prph_writes_before_init;
+    /* A card that ignores INIT_DONE: the clock never rises. */
+    bool ignore_init;
     /* Drop this many APMG PRPH writes: the door answers but the word never
      * lands, so the readback must fail before MAC_ACCESS_REQ. */
     k_u32_t apmg_writes_dropped;
@@ -158,7 +174,8 @@ static void v_reset(struct virtual_8265 *v)
     v->csr[V_CSR_EEPROM_REG / 4u] = 0x00000003u;
     v->csr[V_CSR_EEPROM_GP / 4u] = 0x00000007u;
     v->csr[V_CSR_OTP_GP_REG / 4u] = IWL8265_OTP_GP_DEVICE_SELECT;
-    v->csr[V_CSR_GP_CNTRL / 4u] = V_CSR_GP_CLOCK_READY;
+    /* A card out of a reset is in D0U: no clock, no door, no identity. */
+    v->door_needs_init = true;
 }
 
 /* The signature of a window whose MAC was never woken. */
@@ -169,7 +186,6 @@ static void v_answer_garbage(struct virtual_8265 *v)
     v->csr[V_CSR_OTP_GP_REG / 4u] = 0x555555d5u;
 }
 
-static bool v_apmg_ready(struct virtual_8265 *v);
 static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off);
 static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value);
 
@@ -179,6 +195,10 @@ static k_u32_t v_csr_read(struct virtual_8265 *v, k_u32_t off)
         return 0u;
     }
     if (off == V_HBUS_TARG_PRPH_RDAT) {
+        /* D0U: the door answers nothing, not even the register behind it. */
+        if (v->door_needs_init && !v->init_done) {
+            return 0u;
+        }
         return v_prph_read(v, v->prph_raddr & 0x000FFFFFu);
     }
     return v->csr[off / 4u];
@@ -239,6 +259,19 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         return;
     }
 
+    /* The HBUS door is inside the MAC's clock domain: a card in D0U takes
+     * the address word and loses the data word, so the register behind the
+     * door keeps its old value and the readback says so. */
+    if (v->door_needs_init && !v->init_done) {
+        if (off == V_HBUS_TARG_PRPH_WADDR) {
+            v->prph_writes_before_init++;
+            return;
+        }
+        if (off == V_HBUS_TARG_PRPH_WDAT || off == V_HBUS_TARG_PRPH_RADDR) {
+            return;
+        }
+    }
+
     v->csr[off / 4u] = value;
 
     if (off == V_HBUS_TARG_PRPH_WADDR || off == V_HBUS_TARG_PRPH_RADDR) {
@@ -257,18 +290,25 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
     }
 
     /* CSR_RESET drops the clock while SW_RESET is held; clearing it brings
-     * the clock back only if the host still holds MAC_ACCESS_EN. */
+     * the clock back only for a MAC that is in D0A and holds the access. */
     if (off == V_CSR_RESET) {
         if ((value & V_RESET_SW_RESET) != 0u) {
             v->csr[V_CSR_GP_CNTRL / 4u] &= ~V_CSR_GP_CLOCK_READY;
-        } else if ((v->csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u &&
-                   !v->mac_access_denied && v_apmg_ready(v)) {
+        } else if (v->init_done && (v->csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u) {
             v->csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_CLOCK_READY;
         }
     }
 
+    /* INIT_DONE is the move from D0U to D0A of iwl_finish_nic_init(): the
+     * clock rises with it and the internal window opens. Without the bit the
+     * card is uninitialized and no PRPH access is possible. */
     if (off == V_CSR_GP_CNTRL) {
-        if ((value & V_CSR_GP_MAC_ACCESS_REQ) != 0u && !v->mac_access_denied && v_apmg_ready(v)) {
+        if ((value & V_CSR_GP_INIT_DONE) != 0u) {
+            v->init_done = !v->ignore_init && !v->mac_access_denied;
+        } else {
+            v->init_done = false;
+        }
+        if (v->init_done) {
             v->csr[off / 4u] |= V_CSR_GP_CLOCK_READY;
         } else {
             v->csr[off / 4u] &= ~V_CSR_GP_CLOCK_READY;
@@ -306,18 +346,6 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
     }
 }
 
-static bool v_apmg_ready(struct virtual_8265 *v)
-{
-    if (!v->require_apmg) {
-        return true;
-    }
-    if ((v->apmg_ps & V_APMG_PS_MSK_PWR_SRC) != V_APMG_PS_VAL_PWR_SRC_VMAIN) {
-        return false;
-    }
-    return (v->apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u ||
-           (v->apmg_clk_ctrl & V_APMG_CLK_DMA_RQT) != 0u;
-}
-
 static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off)
 {
     switch (off) {
@@ -327,6 +355,10 @@ static k_u32_t v_prph_read(struct virtual_8265 *v, k_u32_t off)
         return v->apmg_clk_ctrl;
     case V_APMG_CLK_EN_REG:
         return v->apmg_clk_en;
+    case V_APMG_PCIDEV_STT_REG:
+        return v->apmg_stt;
+    case V_APMG_RTC_INT_STT_REG:
+        return v->apmg_rtc;
     case V_PRPH_FH_UCODE_LOAD_STATUS:
         return v->prph_fh_load;
     case V_PRPH_RFH_Q0_FRBDCB_RIDX:
@@ -368,6 +400,18 @@ static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
             break;
         }
         v->apmg_clk_en = value;
+        break;
+    case V_APMG_PCIDEV_STT_REG:
+        if (v_apmg_drop_write(v)) {
+            break;
+        }
+        v->apmg_stt = value;
+        break;
+    case V_APMG_RTC_INT_STT_REG:
+        if (v_apmg_drop_write(v)) {
+            break;
+        }
+        v->apmg_rtc = value;
         break;
     case V_PRPH_FH_UCODE_LOAD_STATUS:
         v->prph_fh_load = value;
@@ -745,7 +789,7 @@ static void test_virtual_mac_access_denied(void)
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
     k_size_t fw_size;
 
-    ktest_begin("wifi: a card that denies MAC access fails before its NVM is read");
+    ktest_begin("wifi: a card that never wakes fails at D0A, before its NVM is read");
 
     v_reset(&v);
     v.mac_access_denied = true;
@@ -755,19 +799,21 @@ static void test_virtual_mac_access_denied(void)
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK_STR_EQ(brought.reason,
-                    "APMG readback ok, CLOCK_READY timeout: card may be disabled by firmware/ME "
-                    "or powered off; check BIOS Wi-Fi, rfkill, ME state");
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
+                    "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY absent (BIOS Wi-Fi, "
+                    "rfkill or the ME)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
     KT_CHECK_INT_EQ(brought.eeprom, 0u);
+    /* The door was never asked: a card in D0U has no internal window. */
+    KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
 
     fw_size = make_runtime_fw(g_fw_buf, 36u);
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
     KT_CHECK_STR_EQ(sm.reason,
-                    "APMG readback ok, CLOCK_READY timeout: card may be disabled by firmware/ME "
-                    "or powered off; check BIOS Wi-Fi, rfkill, ME state");
+                    "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY absent (BIOS Wi-Fi, "
+                    "rfkill or the ME)");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
     KT_CHECK_INT_EQ(v.sram_loaded, 0u);
@@ -804,60 +850,109 @@ static void test_virtual_eeprom_garbage_after_access(void)
     (void)fw_size;
 }
 
+/*
+ * The model reproduces the metal: a card in D0U loses the HBUS door. The four
+ * bytes of the model are fired directly here, without the driver, so the test
+ * fails if the model ever stops refusing a door it should refuse.
+ */
+static void test_prph_write(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value)
+{
+    io->write(IWL8265_HBUS_TARG_PRPH_WADDR,
+              (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG, io->opaque);
+    io->write(IWL8265_HBUS_TARG_PRPH_WDAT, value, io->opaque);
+}
+
+static k_u32_t test_prph_read(const struct iwl8265_wait_io *io, k_u32_t offset)
+{
+    io->write(IWL8265_HBUS_TARG_PRPH_RADDR,
+              (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG, io->opaque);
+    return io->read(IWL8265_HBUS_TARG_PRPH_RDAT, io->opaque);
+}
+
+static void test_virtual_door_ignores_d0u(void)
+{
+    static struct virtual_8265 v;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    k_u32_t back;
+
+    ktest_begin("wifi: the virtual 8265 refuses the PRPH door while the MAC is in D0U");
+
+    v_reset(&v);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VMAIN | 0x1234u);
+    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
+    KT_CHECK_INT_EQ(back, 0u);
+    KT_CHECK_INT_EQ(v.prph_writes_before_init, 1u);
+    KT_CHECK(!v.init_done);
+
+    /* INIT_DONE opens the door; the same write now lands and reads back. */
+    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
+    v.init_done = true;
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, 0x1234u);
+    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
+    KT_CHECK_INT_EQ(back, 0x1234u);
+    KT_CHECK_INT_EQ(v.prph_writes_before_init, 1u);
+}
+
 static void test_virtual_bringup_ok(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
 
-    ktest_begin("wifi: bring-up grants APM, resets the MAC and validates the EEPROM");
+    ktest_begin("wifi: bring-up moves the MAC to D0A before the first PRPH word");
 
     v_reset(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
     KT_CHECK_INT_EQ(brought.steps, WIFI_8265_STEP_APMG | WIFI_8265_STEP_APM | WIFI_8265_STEP_RESET |
                                        WIFI_8265_STEP_READY | WIFI_8265_STEP_EEPROM);
     KT_CHECK_INT_EQ(brought.hw_rev, 0x000024fdu);
-    /* The wake bit is cleared only after the card's words were read. */
+    /* The number that closes W2: no door write was ever fired at a card in
+     * D0U, and the MAC is in D0A by the time the APMG words land. */
+    KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
+    KT_CHECK(v.init_done);
+    /* The wake bit is cleared only after the card's words were read, and the
+     * release keeps INIT_DONE - the card stays in D0A. */
     KT_CHECK((brought.gp_cntrl & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
+    KT_CHECK((brought.gp_cntrl & V_CSR_GP_INIT_DONE) != 0u);
 }
 
-static void test_virtual_apmg_clock_ok(void)
+static void test_virtual_apmg_config(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
 
-    ktest_begin("wifi: APMG configured and clock comes - bring-up succeeds");
+    ktest_begin("wifi: APMG power and the DMA clock are set after D0A and read back");
 
     v_reset(&v);
-    v.require_apmg = true;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) != 0u);
     KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
-    KT_CHECK((brought.apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u);
+    KT_CHECK((v.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
+    KT_CHECK((v.apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u);
+    KT_CHECK_INT_EQ(brought.apmg_clk_en, v.apmg_clk_en);
 }
 
-static void test_virtual_apmg_clock_never_comes(void)
+static void test_virtual_mac_stays_in_d0u(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
 
-    ktest_begin("wifi: clock never comes after APMG config - fail with reason");
+    ktest_begin("wifi: a card that ignores INIT_DONE stops at D0U with the reason");
 
     v_reset(&v);
-    v.require_apmg = true;
-    v.mac_access_denied = true;
+    v.ignore_init = true;
     v_answer_garbage(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    /* The writes landed: this is a powered-off/disabled card, not a bad door. */
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
-    KT_CHECK(strstr(brought.reason, "CLOCK_READY timeout") != NULL);
-    KT_CHECK(strstr(brought.reason, "firmware/ME or powered off") != NULL);
-    KT_CHECK(strstr(brought.reason, "BIOS Wi-Fi, rfkill, ME") != NULL);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
+    KT_CHECK_STR_EQ(brought.reason,
+                    "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY absent (BIOS Wi-Fi, "
+                    "rfkill or the ME)");
+    /* Nothing was written through a door that never opened. */
+    KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
+    KT_CHECK_INT_EQ(v.apmg_ps, 0u);
 }
 
 static void test_virtual_apmg_write_dropped(void)
@@ -871,9 +966,12 @@ static void test_virtual_apmg_write_dropped(void)
     v_reset(&v);
     v.apmg_writes_dropped = 0xFFFFFFFFu;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK(strstr(brought.reason, "PRPH door did not take the write") != NULL);
+    KT_CHECK_STR_EQ(brought.reason, "the PRPH door did not take the write (PCIDEV_STT)");
+    /* The MAC was awake and the door answered: this is a dead window behind
+     * a live bus, a different fault from a card in D0U. */
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
+    KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
     /* MAC_ACCESS_REQ is never set when the writes did not land. */
     KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
 }
@@ -915,9 +1013,10 @@ void test_wifi_8265_virtual(void)
     test_virtual_no_alive_timeout();
     test_virtual_mac_access_denied();
     test_virtual_eeprom_garbage_after_access();
+    test_virtual_door_ignores_d0u();
     test_virtual_bringup_ok();
-    test_virtual_apmg_clock_ok();
-    test_virtual_apmg_clock_never_comes();
+    test_virtual_apmg_config();
+    test_virtual_mac_stays_in_d0u();
     test_virtual_apmg_write_dropped();
     test_virtual_apmg_write_retry();
     test_state_machine_names();
