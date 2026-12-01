@@ -14,16 +14,15 @@
 #endif
 
 #define KERNEL_VERSION_MAJOR 2
-#define KERNEL_VERSION_MINOR 7
+#define KERNEL_VERSION_MINOR 8
 #define KERNEL_VERSION_PATCH 0
 
 /* A pre-release carries a suffix ("-rc1", "-pre") until the release drops it:
  * the tag is vX.Y.Z or vX.Y.Z-suffix, and the integrity check of a release
  * compares the three numbers with the tag. 2.0.0 has dropped it. */
-/* 2.7.0 is released: the shell is a program, a program built outside the tree
- * runs by its name, and the package of a GPL program installs and runs. The
- * suffix is empty, as it is for every release (docs/release-names.md). */
-#define KERNEL_VERSION_SUFFIX ""
+/* 2.8 is a candidate: the network comes up with the machine and every service
+ * of it runs without a command after the prompt. */
+#define KERNEL_VERSION_SUFFIX "-rc1"
 
 /* Size of the in-kernel log ring buffer (number of retained messages). */
 #ifndef KERNEL_LOG_LINES
