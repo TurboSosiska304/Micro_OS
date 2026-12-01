@@ -8,7 +8,10 @@ MIT, the program keeps its license, and the person who installs it chooses.
 This page is the recipe. It assumes the SDK of 1.3 (`make sdk`: a sysroot with
 the headers, `libmicroos_user.a`, the crt and the linker script, and a CMake
 toolchain file); without it the program is built inside a checkout of this
-tree, which is the same recipe with a shorter path.
+tree, which is the same recipe with a shorter path. The SDK's `lib/program.ld`
+and any build script's `--base` must match the port's `PROGRAM_BASE` (now
+`0x10000000`): a stale `0x02000000` base links an image that faults on first
+access below the window.
 
 ## 1. Take the source and keep it
 

@@ -450,6 +450,11 @@ The limits are the ones of every image of the port and not of the SDK:
 | one read or write | 64 KiB (`KSYS_MAX_IO`) | the block of one system call |
 | the window | 96 MiB | `0x10000000`-`0x16000000`, with a stack of 64 KiB and a room of 1 MiB for it at the top, and the heap and the mappings below the room (ADR 0052, ADR 0057) |
 
+The SDK's `lib/program.ld` default (`__image_text`) and every build script that
+passes `--base` must carry this `PROGRAM_BASE`; a stale `0x02000000` base
+produces an image whose absolute addresses fall in supervisor memory below the
+window and fault as EFAULT on first access.
+
 A program that needs another arena, or no float path at all, rebuilds the
 archive from the sources the SDK carries and links that instead:
 

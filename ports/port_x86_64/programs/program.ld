@@ -51,12 +51,12 @@ SECTIONS
      * not honor SUBALIGN for the start of an output section: it moves the
      * cursor up to the alignment of the input section, and the .text of a
      * compiler that aligns functions to 64 bytes (gcc does) then lands at
-     * 0x2000040 instead of 0x2000020 - 32 bytes past the header, which
+     * 0x10000040 instead of 0x10000020 - 32 bytes past the header, which
      * mkprog.sh refuses. An address on the section itself is exact in every
      * linker of the 2.x line; the wrapper measures the result and corrects a
      * constant move of another linker as well.
      */
-    PROVIDE(__image_text = 0x02000020);
+    PROVIDE(__image_text = 0x10000020);
     . = __image_text;
 
     /*
