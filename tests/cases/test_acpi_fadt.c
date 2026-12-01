@@ -1,0 +1,155 @@
+/*
+ * Micro OS — the FADT of ACPI, parsed pure (port_x86_64_acpi_fadt).
+ *
+ * A revision-1 FADT has no extended fields: the control block of PM1a is
+ * the 32-bit PM1a_CNT_BLK at 0x40. A revision-3 FADT of ACPI 2.0+ has
+ * X_PM1a_CNT_BLK, a GAS at 0xAC; a non-zero GAS wins over the 32-bit
+ * field, and it must name an I/O port (address space id 1) or the block
+ * is refused with the number. S5 on the PM1a control block is SLP_TYP=5
+ * in bits 10-12 with SLP_EN in bit 13.
+ */
+#include "ktest.h"
+#include "tests/tests.h"
+
+#include "port_x86_64_acpi_fadt.h"
+
+#define FADT_REV1_LEN 116u /* ACPI 1.0, ends at FLAGS */
+#define FADT_REV3_LEN 244u /* ACPI 3.0 with the extended fields */
+
+#define PM1_PORT 0x1804u
+
+static void put32(k_u8_t *table, k_u32_t offset, k_u32_t value)
+{
+    table[offset] = (k_u8_t)(value & 0xFFu);
+    table[offset + 1u] = (k_u8_t)((value >> 8) & 0xFFu);
+    table[offset + 2u] = (k_u8_t)((value >> 16) & 0xFFu);
+    table[offset + 3u] = (k_u8_t)((value >> 24) & 0xFFu);
+}
+
+static void put64(k_u8_t *table, k_u32_t offset, k_u64_t value)
+{
+    k_u32_t i;
+
+    for (i = 0; i < 8u; i++) {
+        table[offset + i] = (k_u8_t)((value >> (8u * i)) & 0xFFu);
+    }
+}
+
+/* A revision-1 FADT (no extended fields) with a PM1a control port. */
+static void make_rev1(k_u8_t *table, k_u32_t length, k_u16_t pm1a_port, k_u16_t pm1b_port)
+{
+    k_u32_t i;
+
+    for (i = 0; i < length; i++) {
+        table[i] = 0u;
+    }
+
+    table[PORT_X86_64_ACPI_FADT_REVISION] = 1u;
+    put32(table, PORT_X86_64_ACPI_FADT_PM1A_CNT_BLK, pm1a_port);
+    put32(table, PORT_X86_64_ACPI_FADT_PM1B_CNT_BLK, pm1b_port);
+    put32(table, 0x04u, length); /* Length in the header */
+}
+
+/* A revision-3 FADT with a 12-byte GAS at `gas_offset`. */
+static void make_gas(k_u8_t *table, k_u32_t gas_offset, k_u8_t space, k_u64_t address)
+{
+    table[gas_offset] = space;    /* address space id */
+    table[gas_offset + 1u] = 16u; /* register bit width */
+    table[gas_offset + 2u] = 0u;  /* register bit offset */
+    table[gas_offset + 3u] = 2u;  /* access size: word */
+    put64(table, gas_offset + 4u, address);
+}
+
+/* A revision-3 FADT with the 32-bit field set and an extended GAS. */
+static void make_rev3(k_u8_t *table, k_u32_t length, k_u16_t pm1a_port32, k_u8_t space,
+                      k_u64_t gas_address)
+{
+    k_u32_t i;
+
+    for (i = 0; i < length; i++) {
+        table[i] = 0u;
+    }
+
+    table[PORT_X86_64_ACPI_FADT_REVISION] = 3u;
+    put32(table, 0x04u, length);
+    put32(table, PORT_X86_64_ACPI_FADT_PM1A_CNT_BLK, pm1a_port32);
+    make_gas(table, PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK, space, gas_address);
+}
+
+void test_acpi_fadt(void)
+{
+    k_u8_t table[FADT_REV3_LEN];
+    k_u16_t port = 0xFFFFu;
+    k_u64_t address = 0u;
+    int status;
+    k_u16_t s5;
+
+    /* --- revision 1: no GAS, the 32-bit PM1a_CNT_BLK at 0x40 ----------- */
+    make_rev1(table, FADT_REV1_LEN, PM1_PORT, 0u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV1_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_OK);
+    KT_CHECK_INT_EQ(port, PM1_PORT);
+
+    /* PM1b at 0x44 when it exists, absent when zero. */
+    make_rev1(table, FADT_REV1_LEN, PM1_PORT, 0x1808u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV1_LEN, true, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_OK);
+    KT_CHECK_INT_EQ(port, 0x1808u);
+
+    make_rev1(table, FADT_REV1_LEN, PM1_PORT, 0u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV1_LEN, true, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_ABSENT);
+
+    /* --- revision 3: a non-zero X_PM1a_CNT_BLK GAS wins (0xAC) --------- */
+    make_rev3(table, FADT_REV3_LEN, 0x604u /* a different 32-bit field */,
+              PORT_X86_64_ACPI_GAS_SPACE_IO, PM1_PORT);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_OK);
+    KT_CHECK_INT_EQ(port, PM1_PORT); /* the GAS, not the 32-bit 0x604 */
+    KT_CHECK_INT_EQ(address, PM1_PORT);
+
+    /* A revision-3 FADT with an all-zero GAS falls back to 0x40. */
+    {
+        k_u32_t i;
+        k_u8_t t[FADT_REV3_LEN];
+
+        for (i = 0; i < FADT_REV3_LEN; i++) {
+            t[i] = 0u;
+        }
+        t[PORT_X86_64_ACPI_FADT_REVISION] = 3u;
+        put32(t, PORT_X86_64_ACPI_FADT_PM1A_CNT_BLK, PM1_PORT);
+        status = port_x86_64_acpi_fadt_pm1_cnt_port(t, FADT_REV3_LEN, false, &port, &address);
+        KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_OK);
+        KT_CHECK_INT_EQ(port, PM1_PORT);
+    }
+
+    /* --- negative: a non-zero GAS with address space = memory ---------- */
+    make_rev3(table, FADT_REV3_LEN, PM1_PORT, 0u /* GAS_SPACE_MEMORY */, 0xFED00000u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_NOT_IO);
+    KT_CHECK_INT_EQ(address, 0xFED00000u);
+    KT_CHECK_INT_EQ(port, 0u);
+
+    /* --- an I/O block at an address that is not a 16-bit port ---------- */
+    make_rev3(table, FADT_REV3_LEN, PM1_PORT, PORT_X86_64_ACPI_GAS_SPACE_IO, 0x10000u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_BAD_PORT);
+
+    /* --- S5: SLP_TYP=5 in bits 10-12, SLP_EN in bit 13 ----------------- */
+    s5 = port_x86_64_acpi_pm1_s5_value(0u);
+    KT_CHECK(port_x86_64_acpi_pm1_s5_ok(s5));
+    KT_CHECK_INT_EQ((s5 & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) >> 10, 5u);
+    KT_CHECK((s5 & PORT_X86_64_ACPI_PM1_SLP_EN) != 0u);
+    KT_CHECK_INT_EQ(s5, PORT_X86_64_ACPI_PM1_SLP_TYP_S5 | PORT_X86_64_ACPI_PM1_SLP_EN);
+
+    /* SLP_TYP set to something other than S5, or no SLP_EN, is not ok. */
+    KT_CHECK(!port_x86_64_acpi_pm1_s5_ok(PORT_X86_64_ACPI_PM1_SLP_EN));     /* SLP_TYP=0 */
+    KT_CHECK(!port_x86_64_acpi_pm1_s5_ok(PORT_X86_64_ACPI_PM1_SLP_TYP_S5)); /* no SLP_EN */
+    KT_CHECK(!port_x86_64_acpi_pm1_s5_ok((4u << 10) | PORT_X86_64_ACPI_PM1_SLP_EN));
+
+    /* Other bits are kept; only SLP_TYP and SLP_EN are rewritten. */
+    s5 = port_x86_64_acpi_pm1_s5_value(0x0001u | (3u << 10) | PORT_X86_64_ACPI_PM1_SLP_EN);
+    KT_CHECK((s5 & 0x0001u) != 0u); /* SCI_EN preserved */
+    KT_CHECK(port_x86_64_acpi_pm1_s5_ok(s5));
+    KT_CHECK_INT_EQ((s5 & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) >> 10, 5u);
+}
