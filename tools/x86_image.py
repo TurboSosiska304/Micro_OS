@@ -105,6 +105,9 @@ PROGRAMS = [
     "mfetch",
     "time",
     "service",
+    "poweroff",
+    "halt",
+    "reboot",
     "nx",
     # The attacks of the policy of a page (ADR 0052): the suite of `make
     # mmu-smoke` types one line per program and reads what the map did.

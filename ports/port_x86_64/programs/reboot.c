@@ -1,28 +1,51 @@
 /*
- * Micro OS — reboot, ask the machine to start again cleanly.
+ * Micro OS — reboot, the clean restart of the machine from /bin/sh.
  *
- * The command goes through KSYS_POWER: the kernel syncs the volumes, flushes
- * the disks, unmounts every mount and then asks the port to reboot. On success
- * the call does not return; on failure it reports the error and the machine
- * stays up.
+ * Same clean path as poweroff, then the port resets the machine.
  */
 #include "ulibc.h"
 
-#include <errno.h>
-#include <stdio.h>
 #include <string.h>
+
+#include "kernel/errno.h"
+
+static const char *reason(int rc)
+{
+    switch (rc) {
+    case KERR_PERM:
+        return "only the root takes the machine down";
+    case KERR_IO:
+        return "a disk did not answer the flush, the data is worth more than the speed";
+    case KERR_BUSY:
+        return "the machine is already going down, or a mount is busy";
+    default:
+        return "the volume or the disk refused to leave";
+    }
+}
 
 int main(int argc, char *const argv[], char *const envp[])
 {
-    (void)argc;
-    (void)argv;
+    bool force = argc == 2 && strcmp(argv[1], "-f") == 0;
+    int rc;
+
     (void)envp;
 
-    if (reboot() != 0) {
-        fprintf(stderr, "reboot: %s\n", strerror(errno));
+    if (argc > 1 && !force) {
+        printf("usage: reboot [-f]\n");
         return ULIBC_EXIT_FAILURE;
     }
 
-    fprintf(stderr, "reboot: the machine is still running\n");
-    return ULIBC_EXIT_FAILURE;
+    if (force) {
+        printf("reboot: -f, the machine is taken down without a sync\n");
+    } else {
+        printf("reboot: the clean end of the machine (reboot)\n");
+    }
+
+    rc = reboot();
+    if (rc < 0) {
+        printf("reboot: refused: %s (rc=%d)\n", reason(rc), rc);
+        return ULIBC_EXIT_FAILURE;
+    }
+
+    return ULIBC_EXIT_SUCCESS;
 }
