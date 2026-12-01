@@ -2286,6 +2286,49 @@ def check_pkg_index(root: str, report: Report) -> None:
     report.add(group, name, not offenders, detail)
 
 
+def check_gates(root: str, report: Report) -> None:
+    """A gate that never runs is worse than no gate: it says PASS by silence.
+
+    Every `tools/*_smoke.py` must call its entry point from an
+    `if __name__ == "__main__":` guard (a file that only defines `main()`
+    exits 0 without booting anything, and a Makefile target then reports
+    success), and must print a line with `PASS` when it succeeds, so a
+    green run is a sentence and not an empty screen.
+    """
+    group = "gates"
+    name = "every smoke gate runs its entry point and says PASS"
+    tools = os.path.join(root, "tools")
+    if not os.path.isdir(tools):
+        report.add(group, name, False, "missing tools/")
+        return
+
+    offenders = []
+    checked = 0
+    for entry in sorted(os.listdir(tools)):
+        if not entry.endswith("_smoke.py"):
+            continue
+        checked += 1
+        path = os.path.join(tools, entry)
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+        except OSError as err:
+            offenders.append(f"{entry}: cannot read ({err})")
+            continue
+
+        guarded = '__name__ == "__main__"' in text.replace("'", '"')
+        speaks = "pass" in text.lower()
+        if not guarded:
+            offenders.append(f"{entry}: no __main__ guard (a run boots nothing)")
+        if not speaks:
+            offenders.append(f"{entry}: never says a check passed (a pass is silent)")
+
+    detail = "; ".join(offenders[:MAX_REPORTED])
+    if not detail:
+        detail = f"{checked} gate(s) checked"
+    report.add(group, name, not offenders, detail)
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(description="the integrity check of Micro OS")
     parser.add_argument(
@@ -2341,6 +2384,7 @@ def main(argv: list) -> int:
         check_git(root, report)
     check_abi_doc(root, report)
     check_pkg_index(root, report)
+    check_gates(root, report)
     check_sources(root, report, files)
     if not args.skip_format:
         check_format(root, report, files, "clang-format")
