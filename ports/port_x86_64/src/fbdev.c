@@ -143,6 +143,50 @@ static int fbdev_present(k_u64_t argument)
     }
 }
 
+static int fbdev_readback(k_u64_t argument)
+{
+    struct fb_present_surface request;
+    struct fb_info info;
+    struct k_fb_surface destination;
+    k_u64_t bytes;
+
+    if (!k_port_exec_contains((const void *)(uintptr_t)argument, sizeof(request))) {
+        return KERR_FAULT;
+    }
+
+    k_port_exec_user_access_begin();
+    memcpy(&request, (const void *)(uintptr_t)argument, sizeof(request));
+    k_port_exec_user_access_end();
+
+    if (request.base == 0u || request.width == 0u || request.height == 0u ||
+        request.pitch < request.width || !port_x86_64_fb_info(&info) ||
+        request.width != info.width || request.height != info.height) {
+        return KERR_INVAL;
+    }
+
+    bytes = (k_u64_t)request.pitch * (k_u64_t)request.height * (k_u64_t)fb_pixel_bytes(info.format);
+    if (bytes > (k_u64_t)((k_size_t)-1)) {
+        return KERR_TOOBIG;
+    }
+    if (!k_port_exec_contains((const void *)(uintptr_t)request.base, (k_size_t)bytes)) {
+        return KERR_FAULT;
+    }
+
+    destination.base = (k_u16_t *)(uintptr_t)request.base;
+    destination.width = request.width;
+    destination.height = request.height;
+    destination.pitch = request.pitch;
+    destination.format = info.format;
+
+    k_port_exec_user_access_begin();
+    {
+        int rc = k_fb_readback(&destination);
+
+        k_port_exec_user_access_end();
+        return rc;
+    }
+}
+
 static int fbdev_ioctl(k_u32_t request, k_u64_t arg)
 {
     switch (request) {
@@ -165,6 +209,8 @@ static int fbdev_ioctl(k_u32_t request, k_u64_t arg)
         return 0;
     case FBIO_PRESENT:
         return fbdev_present(arg);
+    case FBIO_READBACK:
+        return fbdev_readback(arg);
     default:
         return KERR_INVAL;
     }

@@ -82,6 +82,13 @@ struct k_fb_ops {
     int (*flush)(void *context, const struct k_fb_rect *rect);
     int (*present)(void *context, const struct k_fb_surface *dst, const struct k_fb_surface *src);
     int (*present_release)(void *context);
+    /*
+     * Copy the frame the device currently shows into `dst`. `dst` has the
+     * same dimensions and format as the picture the device presents. The
+     * device that cannot read its scanout back answers KERR_NOTSUP; the
+     * caller treats that as an honest SKIP, never as a pass.
+     */
+    int (*readback)(void *context, const struct k_fb_surface *dst);
 };
 
 /*
@@ -110,5 +117,12 @@ int k_fb_fill(const struct k_fb_surface *surface, const struct k_fb_rect *rect, 
 int k_fb_blit(const struct k_fb_surface *surface, const struct k_fb_rect *dst, const void *src,
               k_u32_t src_pitch, k_u32_t src_x, k_u32_t src_y);
 int k_fb_flush(const struct k_fb_surface *surface, const struct k_fb_rect *rect);
+
+/*
+ * Read the frame the device currently shows into `dst`. 0 on success,
+ * KERR_NOTSUP when the device has no readback (or no device is registered),
+ * another negative error on a real failure.
+ */
+int k_fb_readback(const struct k_fb_surface *dst);
 
 #endif /* MICRO_OS_KERNEL_FB_OPS_H */

@@ -103,6 +103,7 @@ static void run_tests(void *arg)
     test_ui_wm();
     test_wm_coalesce();
     test_fb_ops();
+    test_fb_parity();
     test_input_debounce();
     test_input_hid();
     test_ps2();

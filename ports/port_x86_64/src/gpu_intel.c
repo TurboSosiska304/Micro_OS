@@ -1186,9 +1186,63 @@ static int gpu_intel_present_release(void *context)
     return ok ? 0 : -1;
 }
 
+static int gpu_intel_readback(void *context, const struct k_fb_surface *dst)
+{
+    const struct gpu_intel_info *info = (const struct gpu_intel_info *)context;
+    struct k_fb_surface screen;
+    const k_u8_t *src_base;
+    k_u8_t *dst_base;
+    k_u32_t row;
+    k_u8_t pixel_bytes;
+
+    if (info == NULL || dst == NULL || dst->base == NULL || dst->width == 0u || dst->height == 0u) {
+        return KERR_INVAL;
+    }
+    if (!gpu_intel_present_ready(info)) {
+        return KERR_NOTSUP;
+    }
+
+    /*
+     * A zero-copy present maps the plane onto the program's own RAM buffer.
+     * Reading it back would compare the buffer with itself - a tautology, not
+     * parity. A real readback is only meaningful when the device holds a copy
+     * (a VRAM/scanout surface distinct from the source).
+     */
+    if (s_flip.active >= 0 && s_flip.active < (int)GPU_INTEL_FLIP_SURFACES) {
+        const struct gpu_intel_flip_slot *slot = &s_flip.slots[s_flip.active];
+
+        if (slot->mapped && slot->base != 0u) {
+            kinfo("gpu: readback: the plane scans the program's memory, there is nothing to read "
+                  "back");
+            return KERR_NOTSUP;
+        }
+    }
+
+    if (!port_x86_64_fb_surface(&screen)) {
+        return KERR_NOTSUP;
+    }
+
+    if (screen.width != dst->width || screen.height != dst->height) {
+        return KERR_INVAL;
+    }
+
+    pixel_bytes = fb_pixel_bytes(dst->format);
+    src_base = (const k_u8_t *)(const void *)screen.base;
+    dst_base = (k_u8_t *)(void *)dst->base;
+    for (row = 0u; row < dst->height; row++) {
+        const k_u8_t *srow =
+            src_base + (k_size_t)row * (k_size_t)screen.pitch * (k_size_t)pixel_bytes;
+        k_u8_t *drow = dst_base + (k_size_t)row * (k_size_t)dst->pitch * (k_size_t)pixel_bytes;
+        memcpy(drow, srow, (k_size_t)dst->width * (k_size_t)pixel_bytes);
+    }
+
+    return 0;
+}
+
 static const struct k_fb_ops s_gpu_intel_present_ops = {
     .present = gpu_intel_present,
     .present_release = gpu_intel_present_release,
+    .readback = gpu_intel_readback,
 };
 
 static struct {
