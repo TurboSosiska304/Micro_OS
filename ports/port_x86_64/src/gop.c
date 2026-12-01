@@ -485,14 +485,16 @@ static void masks_of(k_u32_t format, k_u32_t *red, k_u32_t *green, k_u32_t *blue
 {
     switch (format) {
     case PORT_X86_64_PIXEL_RGBX32:
-        *red = 0x00FF0000u;
-        *green = 0x0000FF00u;
-        *blue = 0x000000FFu;
-        return;
-    case PORT_X86_64_PIXEL_BGRX32:
+        /* Red byte first in memory: R, G, B, X. */
         *red = 0x000000FFu;
         *green = 0x0000FF00u;
         *blue = 0x00FF0000u;
+        return;
+    case PORT_X86_64_PIXEL_BGRX32:
+        /* Blue byte first in memory: B, G, R, X. */
+        *red = 0x00FF0000u;
+        *green = 0x0000FF00u;
+        *blue = 0x000000FFu;
         return;
     default:
         *red = 0u;

@@ -31,11 +31,24 @@ struct photo_file {
 };
 
 struct photo_out {
-    uint16_t *pixels;
+    void *pixels;
     uint32_t width;
     uint32_t height;
     uint32_t pitch;
+    k_u8_t format;
 };
+
+static inline k_u32_t rgb565_to_xrgb8888(k_u16_t p)
+{
+    k_u32_t r = (k_u32_t)((p >> 11) & 0x1Fu);
+    k_u32_t g = (k_u32_t)((p >> 5) & 0x3Fu);
+    k_u32_t b = (k_u32_t)(p & 0x1Fu);
+
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return (r << 16) | (g << 8) | b;
+}
 
 struct photo_ctx {
     struct photo_file file;
@@ -71,6 +84,7 @@ static int photo_out(JDEC *jd, void *bitmap, JRECT *rect)
         uint32_t dy = (uint32_t)rect->top + y;
         uint32_t dx = (uint32_t)rect->left;
         uint32_t copy_w = bw;
+        uint32_t x;
 
         if (dy >= out->height) {
             break;
@@ -81,8 +95,18 @@ static int photo_out(JDEC *jd, void *bitmap, JRECT *rect)
         if (dx + copy_w > out->width) {
             copy_w = out->width - dx;
         }
-        memcpy(out->pixels + (size_t)dy * out->pitch + dx, src + (size_t)y * bw,
-               (size_t)copy_w * sizeof(uint16_t));
+        if (out->format == FB_FORMAT_XRGB8888) {
+            k_u32_t *dst =
+                (k_u32_t *)((k_u8_t *)out->pixels + (size_t)dy * (size_t)out->pitch * 4u) + dx;
+            const uint16_t *srow = src + (size_t)y * bw;
+            for (x = 0; x < copy_w; x++) {
+                dst[x] = rgb565_to_xrgb8888(srow[x]);
+            }
+        } else {
+            uint16_t *dst =
+                (uint16_t *)((k_u8_t *)out->pixels + (size_t)dy * (size_t)out->pitch * 2u) + dx;
+            memcpy(dst, src + (size_t)y * bw, (size_t)copy_w * sizeof(uint16_t));
+        }
     }
 
     return 1;
@@ -207,7 +231,7 @@ int main(int argc, char *const argv[], char *const envp[])
         free(jpeg);
         return 1;
     }
-    if (info.format != FB_FORMAT_RGB565) {
+    if (info.format != FB_FORMAT_RGB565 && info.format != FB_FORMAT_XRGB8888) {
         n = snprintf(line, sizeof(line), "photo: unsupported fb format %u\n",
                      (unsigned)info.format);
         if (n > 0) {
@@ -226,9 +250,8 @@ int main(int argc, char *const argv[], char *const envp[])
     out_w = (unsigned)(jd.width >> scale);
     out_h = (unsigned)(jd.height >> scale);
 
-    bytes = (size_t)info.pitch * (size_t)info.height * sizeof(uint16_t);
-    ctx.out.pixels =
-        (uint16_t *)mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    bytes = (size_t)info.pitch * (size_t)info.height * (size_t)fb_pixel_bytes(info.format);
+    ctx.out.pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (ctx.out.pixels == MAP_FAILED) {
         (void)write(1, "photo: mmap failed\n", 19);
         (void)close(fd);
@@ -239,6 +262,7 @@ int main(int argc, char *const argv[], char *const envp[])
     ctx.out.width = info.width;
     ctx.out.height = info.height;
     ctx.out.pitch = info.pitch;
+    ctx.out.format = info.format;
 
     t0 = prog_uptime();
     jr = jd_decomp(&jd, photo_out, scale);
