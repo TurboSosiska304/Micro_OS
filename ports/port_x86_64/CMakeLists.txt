@@ -546,6 +546,20 @@ set_source_files_properties("${ZLIB_DIR}/port/zlib_os.c"
 set_source_files_properties(${ZLIB_SOURCES}
     PROPERTIES OBJECT_DEPENDS "${ZLIB_DIR}/port/zconf.h")
 
+# --- gfx3d: the 3D math and rasterizer of the G3 lane (plan-gpu.md) ----------
+#
+# Pure integer fixed-point Q16.16 math and a software RGB565 rasterizer. No
+# floating point, no libm: the same sources compile for the host tests and for
+# a userland program of the x86-64 port.
+set(GFX3D_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../components/gfx3d")
+microos_userland_library(microos_user_gfx3d
+    SOURCES
+        "${GFX3D_DIR}/src/vec.c"
+        "${GFX3D_DIR}/src/mat.c"
+        "${GFX3D_DIR}/src/raster.c"
+    INCLUDES "${GFX3D_DIR}/include"
+)
+
 add_libc_program(echo)
 add_libc_program(mkdir)
 add_libc_program(mv)
@@ -595,6 +609,20 @@ add_libc_program(big)
 add_libc_program(fbtest SOURCES "${LIBC_USER_DIR}/src/usleep.c"
                                "${LIBC_USER_DIR}/src/unistd_ext.c"
                                "${LIBC_USER_DIR}/src/stat.c")
+
+# The G5 lane of the GPU plan (docs/plan-gpu.md): a 3D scene rendered by the
+# gfx3d rasterizer and presented through /dev/fb0. The gate is `make x86-3d-smoke`.
+add_libc_program(demo3d
+    SOURCES
+        "${LIBC_USER_DIR}/src/usleep.c"
+        "${LIBC_USER_DIR}/src/unistd_ext.c"
+        "${LIBC_USER_DIR}/src/stat.c"
+        "${LIBC_USER_DIR}/src/file.c"
+        "${LIBC_USER_DIR}/src/malloc.c"
+        "${PROGRAM_DIR}/compiler_rt.c"
+    LIBRARIES microos_user_gfx3d
+    INCLUDES "${GFX3D_DIR}/include"
+)
 
 # The keyboard as events (ADR 0040): the smoke test of the USB types a key and
 # reads the code and the edge of it out of /dev/input0, which is the promise
