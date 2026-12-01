@@ -314,6 +314,15 @@ log without a filter. The rules that follow from the table:
   one command text; ten small calls cost ten, each re-sent with the context.
 * **A subagent for exploration**, whose report is the only thing that comes
   back, and whose own reads stay in its context.
+* **`tools/handoff.py`** is the first command of a session that comes back to
+  the tree: the branch, the lanes with commits the release branch does not
+  have, the merges of the last day, the open debts and the end of
+  `autopilot/STATE.md`, in one screen. The lanes write their report to
+  `docs/lanes/<lane>.md` (the shape is in `docs/lanes/README.md`) - a report
+  read when needed, not a chat message paid for on every turn. A vector index
+  over this tree was considered and set aside: the corpus is small enough for
+  `grep`, which is also exact, and a second index drifts from the files it was
+  built from.
 
 Serena (`opencode.jsonc`, clangd through `compile_commands.json`) answers a
 symbol question in ~1 KB and is the right tool for "where is this defined";
