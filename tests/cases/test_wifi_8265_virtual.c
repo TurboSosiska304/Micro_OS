@@ -74,6 +74,9 @@
 #define V_APMG_PS_MSK_PWR_SRC 0x03000000u
 #define V_APMG_PS_VAL_PWR_SRC_VMAIN 0x00000000u
 
+/* The port's CLOCK_READY_MS budget, in microseconds: 50 ms. */
+#define V_CLOCK_BUDGET_US (50u * 1000u)
+
 #define V_SRAM_SIZE (256u * 1024u)
 #define V_CSR_WORDS 0x800u
 
@@ -117,6 +120,16 @@ struct virtual_8265 {
      * lands, so the readback must fail before MAC_ACCESS_REQ. */
     k_u32_t apmg_writes_dropped;
     k_u64_t now_ms;
+    /* A microsecond clock for the waits of the bring-up: every poll of a
+     * register costs five of them, so W3's number is not a constant. */
+    k_u64_t us_clock;
+    /* What the loader programmed before ALIVE: the context descriptor and
+     * the RX ring of the 8265. The test reads these back. */
+    k_u32_t ctxt_ba_lo;
+    k_u32_t ctxt_ba_hi;
+    k_u32_t rfh_dma_cfg;
+    k_u32_t rfh_gen_cfg;
+    k_u32_t rfh_rxq_active;
     /* RX ring pointers the loader programmed. */
     k_u64_t rbd_phys;
     k_u64_t rx_buf_phys;
@@ -282,8 +295,12 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         v_prph_write(v, v->prph_waddr & 0x000FFFFFu, value);
     }
 
+    if (off == 0x040u) {
+        v->ctxt_ba_lo = value;
+    }
     if (off == 0x044u) {
         /* CTXT_INFO_BA high half: image and context are in place. */
+        v->ctxt_ba_hi = value;
         if (v->sram_loaded > 0u) {
             v_post_alive(v);
         }
@@ -434,6 +451,15 @@ static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         /* status phys low - ignore */
         break;
     case 0xA08204u:
+        break;
+    case 0xA09820u: /* RFH_RXF_DMA_CFG: the RX ring is armed */
+        v->rfh_dma_cfg = value;
+        break;
+    case 0xA09800u: /* RFH_GEN_CFG */
+        v->rfh_gen_cfg = value;
+        break;
+    case 0xA0980Cu: /* RFH_RXF_RXQ_ACTIVE: the queue is live */
+        v->rfh_rxq_active = value;
         break;
     case 0xA08100u:
         break;
@@ -624,7 +650,10 @@ static void sm_set(struct iwl8265_sm *sm, enum iwl8265_sm_state state, const cha
  * cannot pass by modelling a different sequence from the driver. */
 static k_u32_t v_wait_read(k_u32_t off, void *opaque)
 {
-    return v_csr_read((struct virtual_8265 *)opaque, off);
+    struct virtual_8265 *v = (struct virtual_8265 *)opaque;
+
+    v->us_clock += 5u;
+    return v_csr_read(v, off);
 }
 
 static void v_wait_write(k_u32_t off, k_u32_t value, void *opaque)
@@ -637,9 +666,14 @@ static k_u64_t v_wait_ticks(void *opaque)
     return op_now_ms(opaque);
 }
 
+static k_u64_t v_wait_us(void *opaque)
+{
+    return ((struct virtual_8265 *)opaque)->us_clock;
+}
+
 static int sm_bringup(struct iwl8265_sm *sm, struct virtual_8265 *v, struct wifi_8265_bringup *out)
 {
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, v, v_wait_us};
     int rc = wifi_8265_bringup(&io, out);
 
     if (rc != KERR_NONE) {
@@ -786,7 +820,7 @@ static void test_virtual_mac_access_denied(void)
     struct wifi_iwl8265_load_ops ops;
     struct iwl8265_sm sm;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
     k_size_t fw_size;
 
     ktest_begin("wifi: a card that never wakes fails at D0A, before its NVM is read");
@@ -826,7 +860,7 @@ static void test_virtual_eeprom_garbage_after_access(void)
     struct wifi_iwl8265_load_ops ops;
     struct iwl8265_sm sm;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
     k_size_t fw_size;
 
     ktest_begin("wifi: EEPROM 0x555555d5 after APM is garbage, not firmware API 0");
@@ -872,7 +906,7 @@ static k_u32_t test_prph_read(const struct iwl8265_wait_io *io, k_u32_t offset)
 static void test_virtual_door_ignores_d0u(void)
 {
     static struct virtual_8265 v;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
     k_u32_t back;
 
     ktest_begin("wifi: the virtual 8265 refuses the PRPH door while the MAC is in D0U");
@@ -897,7 +931,7 @@ static void test_virtual_bringup_ok(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
 
     ktest_begin("wifi: bring-up moves the MAC to D0A before the first PRPH word");
 
@@ -914,13 +948,19 @@ static void test_virtual_bringup_ok(void)
      * release keeps INIT_DONE - the card stays in D0A. */
     KT_CHECK((brought.gp_cntrl & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
     KT_CHECK((brought.gp_cntrl & V_CSR_GP_INIT_DONE) != 0u);
+    /* W3's numbers: both clock waits are timed in microseconds, and the
+     * model spends five of them on every poll. */
+    KT_CHECK(brought.clock_us > 0u);
+    KT_CHECK(brought.clock_us <= V_CLOCK_BUDGET_US);
+    KT_CHECK(brought.access_us > 0u);
+    KT_CHECK(brought.access_us <= V_CLOCK_BUDGET_US);
 }
 
 static void test_virtual_apmg_config(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
 
     ktest_begin("wifi: APMG power and the DMA clock are set after D0A and read back");
 
@@ -937,7 +977,7 @@ static void test_virtual_mac_stays_in_d0u(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
 
     ktest_begin("wifi: a card that ignores INIT_DONE stops at D0U with the reason");
 
@@ -959,7 +999,7 @@ static void test_virtual_apmg_write_dropped(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
 
     ktest_begin("wifi: a PRPH write that never lands is caught by readback");
 
@@ -980,7 +1020,7 @@ static void test_virtual_apmg_write_retry(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v};
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
 
     ktest_begin("wifi: a PRPH door that settles on the second write is not a dead card");
 
@@ -990,6 +1030,57 @@ static void test_virtual_apmg_write_retry(void)
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
+}
+
+/*
+ * W4, the host half: the loader pages the image in, writes the context
+ * descriptor, arms the RX ring and waits for ALIVE. The model answers with an
+ * ALIVE packet of known versions, so the gate is the number of the packet and
+ * not "the call returned zero".
+ */
+static void test_virtual_alive_numbers(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_iwl8265_load_ops ops;
+    struct wifi_iwl8265_fw parsed;
+    struct wifi_iwl8265_alive alive;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_sm sm_scratch;
+    k_size_t fw_size;
+
+    ktest_begin("wifi: the virtual 8265 loads the context, arms the RX ring and posts ALIVE");
+
+    v_reset(&v);
+    v_ops(&v, &ops);
+    memset(&alive, 0, sizeof(alive));
+    fw_size = make_runtime_fw(g_fw_buf, 36u);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw_buf, fw_size, &parsed), WIFI_IWL8265_FW_OK);
+
+    /* The loader runs after the bring-up, as it does at the boot: the door of
+     * the card is open only in D0A. */
+    KT_CHECK_INT_EQ(sm_bringup(&sm_scratch, &v, &brought), KERR_NONE);
+    KT_CHECK_INT_EQ(wifi_iwl8265_load(&parsed, &ops, &alive), 0);
+
+    /* The ALIVE notification: the interrupt bit, the status and the two
+     * versions the firmware names about itself. */
+    KT_CHECK(v.alive_posted);
+    KT_CHECK((v.csr[V_CSR_INT / 4u] & V_CSR_INT_ALIVE) != 0u);
+    KT_CHECK(alive.valid);
+    KT_CHECK_INT_EQ(alive.status, 0xCAFEu);
+    KT_CHECK_INT_EQ(alive.lmac_major, 1u);
+    KT_CHECK_INT_EQ(alive.lmac_minor, 0u);
+    KT_CHECK_INT_EQ(alive.umac_major, 1u);
+    KT_CHECK_INT_EQ(alive.umac_minor, 0u);
+    KT_CHECK_INT_EQ(alive.scd_base, 0x12340000u);
+
+    /* The context descriptor and the RX ring, as the card received them. */
+    KT_CHECK(v.ctxt_ba_lo != 0u);
+    KT_CHECK(v.rfh_dma_cfg != 0u);
+    KT_CHECK(v.rfh_gen_cfg != 0u);
+    KT_CHECK(v.rfh_rxq_active != 0u);
+    KT_CHECK(v.rbd_phys != 0u);
+    KT_CHECK(v.sram_loaded > 0u);
+    KT_CHECK(v.crc != 0u);
 }
 
 static void test_state_machine_names(void)
@@ -1019,5 +1110,6 @@ void test_wifi_8265_virtual(void)
     test_virtual_mac_stays_in_d0u();
     test_virtual_apmg_write_dropped();
     test_virtual_apmg_write_retry();
+    test_virtual_alive_numbers();
     test_state_machine_names();
 }

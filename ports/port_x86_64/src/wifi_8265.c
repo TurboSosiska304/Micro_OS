@@ -49,6 +49,10 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 /* The configuration-space registers of the power capability and of the
  * command word; the port's PCI header only names the ones every driver uses. */
 #define WIFI_8265_PCI_STATUS 0x06u
+/* Subsystem vendor in the low half, subsystem id in the high half. The X1
+ * Carbon's 8265 is 8086:0010 "Windstorm Peak" or 8086:1010, and the metal log
+ * of the first run is what settles which one this laptop carries. */
+#define WIFI_8265_PCI_SUBSYSTEM 0x2Cu
 #define WIFI_8265_PCI_STATUS_CAP_LIST 0x0010u
 #define WIFI_8265_PCI_CAP_POINTER 0x34u
 #define WIFI_8265_PCI_CAP_ID_POWER 0x01u
@@ -178,42 +182,83 @@ static k_u64_t wifi_8265_ticks_cb(void *opaque)
     return wifi_test_ticks();
 }
 
+/* The TSC of the port, calibrated against the PIT at the boot, is the only
+ * clock of this machine finer than the millisecond tick. W3 of the WiFi
+ * ladder asks for the microseconds of a register, and a card that answers in
+ * twenty of them has no answer at all in ticks. A machine whose TSC could not
+ * be calibrated returns zero, and the waits then log milliseconds only. */
+static k_u64_t wifi_8265_now_us_cb(void *opaque)
+{
+    K_UNUSED(opaque);
+#ifdef MICRO_OS_HOST_TEST
+    return 0u;
+#else
+    const struct port_x86_64_info *info = port_x86_64_info();
+    k_u64_t ticks_per_us;
+
+    if (info == NULL || info->cpu_hz == 0u || !info->tsc_calibrated) {
+        return 0u;
+    }
+
+    ticks_per_us = info->cpu_hz / 1000000u;
+    if (ticks_per_us == 0u) {
+        ticks_per_us = 1u;
+    }
+
+    return port_rdtsc() / ticks_per_us;
+#endif
+}
+
 static const struct iwl8265_wait_io g_wait_io = {
-    wifi_8265_mmio_cb,
-    wifi_8265_mmio_write_cb,
-    wifi_8265_ticks_cb,
-    NULL,
+    wifi_8265_mmio_cb, wifi_8265_mmio_write_cb, wifi_8265_ticks_cb, NULL, wifi_8265_now_us_cb,
 };
 
 /*
  * One bounded wait of the probe. The log names the register, the last word
- * read and the milliseconds spent, so a card that does not answer says
- * exactly where it stopped. The value is kept for the state as well.
+ * read and the time spent - milliseconds always, microseconds where the port
+ * has a finer clock than the PIT - so a card that does not answer says exactly
+ * where it stopped, and a card that answers says in what time. The value and
+ * the microseconds are kept for the state and for W3 of the WiFi ladder.
  */
 static void wifi_8265_mmio_write(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t value);
 
 static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const char *name,
-                           k_u32_t mask, k_u32_t expect, k_u32_t budget_ms, k_u32_t *value)
+                           k_u32_t mask, k_u32_t expect, k_u32_t budget_ms, k_u32_t *value,
+                           k_u32_t *spent_us)
 {
     k_u32_t last = 0u;
     k_u32_t spent = 0u;
+    k_u64_t start_us = io->now_us != NULL ? io->now_us(io->opaque) : 0u;
+    k_u32_t us = 0u;
 
     if (!iwl8265_wait_bits(io, reg, mask, expect, budget_ms, &last, &spent)) {
-        kerror("wifi: timeout waiting for %s (CSR 0x%03x 0x%08x after %u ms)", name, (unsigned)reg,
-               (unsigned)last, (unsigned)spent);
+        if (io->now_us != NULL) {
+            us = (k_u32_t)(io->now_us(io->opaque) - start_us);
+        }
+        kerror("wifi: timeout waiting for %s (CSR 0x%03x 0x%08x after %u ms, %u us)", name,
+               (unsigned)reg, (unsigned)last, (unsigned)spent, (unsigned)us);
 
         if (value != NULL) {
             *value = last;
+        }
+        if (spent_us != NULL) {
+            *spent_us = us;
         }
 
         return false;
     }
 
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up wait %s: 0x%08x after %u ms", name, (unsigned)last,
-         (unsigned)spent);
+    if (io->now_us != NULL) {
+        us = (k_u32_t)(io->now_us(io->opaque) - start_us);
+    }
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up wait %s: 0x%08x after %u ms, %u us", name,
+         (unsigned)last, (unsigned)spent, (unsigned)us);
 
     if (value != NULL) {
         *value = last;
+    }
+    if (spent_us != NULL) {
+        *spent_us = us;
     }
 
     return true;
@@ -300,7 +345,7 @@ static bool wifi_8265_hw_ready(const struct iwl8265_wait_io *io, k_u32_t *value)
 {
     wifi_8265_csr_set_bits(io, IWL8265_CSR_HW_IF_CONFIG, IWL8265_HW_IF_NIC_READY);
     if (!wifi_8265_wait(io, IWL8265_CSR_HW_IF_CONFIG, "NIC_READY", IWL8265_HW_IF_NIC_READY,
-                        IWL8265_HW_IF_NIC_READY, WIFI_8265_HW_READY_MS, value)) {
+                        IWL8265_HW_IF_NIC_READY, WIFI_8265_HW_READY_MS, value, NULL)) {
         return false;
     }
 
@@ -368,7 +413,7 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
 
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after INIT_DONE",
                         IWL8265_GP_CLOCK_READY, IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS,
-                        &value)) {
+                        &value, &out->clock_us)) {
         out->gp_cntrl = value;
         wifi_8265_bringup_reason(out, "the MAC stayed in D0U: INIT_DONE set, MAC_CLOCK_READY "
                                       "absent (BIOS Wi-Fi, rfkill or the ME)");
@@ -377,8 +422,8 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
 
     out->gp_cntrl = value;
     out->steps |= WIFI_8265_STEP_APM;
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up APM: INIT_DONE, MAC_CLOCK_READY 0x%08x",
-         (unsigned)value);
+    klog(K_LOG_LEVEL_INFO, "wifi: bring-up APM: INIT_DONE, MAC_CLOCK_READY 0x%08x in %u us",
+         (unsigned)value, (unsigned)out->clock_us);
     return true;
 }
 
@@ -491,7 +536,8 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
      * the initialization, so it comes after the APMG step. */
     wifi_8265_csr_set_bits(io, IWL8265_CSR_GP_CNTRL, IWL8265_GP_MAC_ACCESS_REQ);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC access request", IWL8265_GP_CLOCK_READY,
-                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value)) {
+                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value,
+                        &out->access_us)) {
         wifi_8265_bringup_reason(out, "MAC_ACCESS_REQ was not answered by CLOCK_READY");
         wifi_8265_bringup_release(io);
         return KERR_IO;
@@ -504,7 +550,7 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
     wifi_8265_delay_ms(WIFI_8265_RESET_SETTLE_MS);
     wifi_8265_mmio_write(io, IWL8265_CSR_RESET, 0u);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset", IWL8265_GP_CLOCK_READY,
-                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value)) {
+                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
         wifi_8265_bringup_reason(out,
                                  "MAC access was not granted (clock did not return after reset)");
         wifi_8265_bringup_release(io);
@@ -617,6 +663,7 @@ int wifi_8265_attach(void)
     g_state.vendor = port_x86_64_pci_read16(&card, PCI_VENDOR);
     g_state.device = port_x86_64_pci_read16(&card, PCI_DEVICE);
     g_state.revision = (k_u8_t)(port_x86_64_pci_read16(&card, PCI_REVISION) & 0xFFu);
+    g_state.subsystem = port_x86_64_pci_read32(&card, WIFI_8265_PCI_SUBSYSTEM);
     g_state.bus = card.bus;
     g_state.slot = card.slot;
     g_state.function = card.function;
@@ -624,7 +671,11 @@ int wifi_8265_attach(void)
     if (!wifi_8265_power_d0(&card, &pmcsr)) {
         return wifi_8265_fail(KERR_IO, "the card did not enter D0 (PMCSR power bits still set)");
     }
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up PCI: PMCSR 0x%04x (D0)", (unsigned)pmcsr);
+    klog(K_LOG_LEVEL_INFO,
+         "wifi: bring-up PCI: %04x:%04x rev %02x subsys %04x:%04x, PMCSR 0x%04x (D0)",
+         (unsigned)g_state.vendor, (unsigned)g_state.device, (unsigned)g_state.revision,
+         (unsigned)(g_state.subsystem & 0xFFFFu), (unsigned)(g_state.subsystem >> 16),
+         (unsigned)pmcsr);
 
     /* Enable the memory window and bus mastering without throwing away the
      * bits the firmware set, and clear the command's interrupt disable: the
@@ -761,7 +812,7 @@ int wifi_8265_power_sequence(const struct iwl8265_wait_io *io, k_u32_t *hw_confi
                          value | IWL8265_HW_IF_HAP_WAKE_L1A | IWL8265_HW_IF_NIC_READY);
 
     if (!wifi_8265_wait(io, IWL8265_CSR_HW_IF_CONFIG, "NIC_READY", IWL8265_HW_IF_NIC_READY,
-                        IWL8265_HW_IF_NIC_READY, WIFI_8265_HW_READY_MS, &value)) {
+                        IWL8265_HW_IF_NIC_READY, WIFI_8265_HW_READY_MS, &value, NULL)) {
         return KERR_IO;
     }
     wifi_8265_mmio_write(io, IWL8265_CSR_MBOX_SET_REG, IWL8265_MBOX_SET_OS_ALIVE);
@@ -770,14 +821,14 @@ int wifi_8265_power_sequence(const struct iwl8265_wait_io *io, k_u32_t *hw_confi
     wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value | IWL8265_GP_MAC_ACCESS_REQ);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC_CLOCK_READY",
                         IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP, IWL8265_GP_CLOCK_READY,
-                        WIFI_8265_CLOCK_READY_MS, &value)) {
+                        WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
         return KERR_IO;
     }
 
     value = io->read(IWL8265_CSR_GP_CNTRL, io->opaque);
     wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value | IWL8265_GP_INIT_DONE);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "INIT_DONE clock", IWL8265_GP_CLOCK_READY,
-                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value)) {
+                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
         return KERR_IO;
     }
 

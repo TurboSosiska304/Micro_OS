@@ -190,8 +190,13 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
  * callbacks are an argument of a header-only primitive.
  *
  * "ticks" are the milliseconds of port_x86_64_ticks(), so the budget and the
- * spent time have the same unit. `last` and `spent` are written on both
- * paths, so a caller can log the exact register, value and timeout.
+ * spent time have the same unit. `now_us` is the same clock in microseconds,
+ * where the port has one: W3 of the WiFi ladder is the number of microseconds
+ * a register took to answer, which a millisecond tick cannot name on a card
+ * that answers in twenty of them. It is zero - and the wait logs no
+ * microseconds - on a port or a mock without the finer clock.
+ * `last` and `spent` are written on both paths, so a caller can log the exact
+ * register, value and timeout.
  */
 typedef k_u32_t (*iwl8265_mmio_read_t)(k_u32_t offset, void *opaque);
 typedef void (*iwl8265_mmio_write_t)(k_u32_t offset, k_u32_t value, void *opaque);
@@ -202,6 +207,7 @@ struct iwl8265_wait_io {
     iwl8265_mmio_write_t write;
     iwl8265_ticks_t ticks;
     void *opaque;
+    iwl8265_ticks_t now_us;
 };
 
 static inline bool iwl8265_wait_bits(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t mask,

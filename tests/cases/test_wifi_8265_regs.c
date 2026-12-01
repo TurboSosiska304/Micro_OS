@@ -104,7 +104,7 @@ void test_wifi_8265_regs(void)
 
     /* A wait that is already satisfied reports the first value and no time. */
     fake = (struct fake_mmio){0u, IWL8265_GP_CLOCK_READY, 1u, 1u, 0u, 0u};
-    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake};
+    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake, NULL};
     last = 0u;
     spent = 99u;
     KT_CHECK(iwl8265_wait_bits(&io, IWL8265_CSR_GP_CNTRL, IWL8265_GP_CLOCK_READY,
@@ -115,7 +115,7 @@ void test_wifi_8265_regs(void)
 
     /* A card that answers after two reads is inside the budget. */
     fake = (struct fake_mmio){0u, IWL8265_HW_IF_NIC_READY, 3u, 2u, 0u, 0u};
-    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake};
+    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake, NULL};
     last = 0u;
     spent = 0u;
     KT_CHECK(iwl8265_wait_bits(&io, IWL8265_CSR_HW_IF_CONFIG, IWL8265_HW_IF_NIC_READY,
@@ -127,7 +127,7 @@ void test_wifi_8265_regs(void)
     /* A card that never answers stops at the deadline and reports its last
      * word and the milliseconds it spent, so the failure can be logged. */
     fake = (struct fake_mmio){0u, 0u, 100u, 5u, 0u, 0u};
-    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake};
+    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake, NULL};
     last = 0xFFFFFFFFu;
     spent = 0u;
     KT_CHECK(!iwl8265_wait_bits(&io, IWL8265_CSR_GP_CNTRL,
@@ -145,7 +145,7 @@ void test_wifi_8265_regs(void)
                               1u,
                               0u,
                               0u};
-    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake};
+    io = (struct iwl8265_wait_io){fake_read, NULL, fake_ticks, &fake, NULL};
     KT_CHECK(!iwl8265_wait_bits(&io, IWL8265_CSR_GP_CNTRL,
                                 IWL8265_GP_CLOCK_READY | IWL8265_GP_GOING_TO_SLEEP,
                                 IWL8265_GP_CLOCK_READY, 15u, NULL, NULL));

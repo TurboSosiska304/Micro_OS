@@ -76,6 +76,8 @@ struct wifi_8265_bringup {
     k_u32_t eeprom_gp;
     k_u32_t otp_gp;
     k_u32_t gp_cntrl;
+    k_u32_t clock_us;  /* microseconds from INIT_DONE to MAC_CLOCK_READY */
+    k_u32_t access_us; /* microseconds from MAC_ACCESS_REQ to MAC_CLOCK_READY */
     char reason[128];
 };
 
@@ -112,6 +114,7 @@ struct wifi_8265_state {
     k_u8_t bus;
     k_u8_t slot;
     k_u8_t function;
+    k_u32_t subsystem; /* vendor in the low half, id in the high half */
     k_u64_t bar0;
     k_u32_t bar0_size;
     k_u32_t hw_rev;
