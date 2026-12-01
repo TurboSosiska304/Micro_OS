@@ -26,6 +26,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_IMAGE = os.path.join(ROOT, "build-uefi", "esp.img")
 GOLDEN = os.path.join(ROOT, "tests", "corpus", "gfx3d", "demo3d_frame0.ppm")
+GOLDEN_1920 = os.path.join(ROOT, "tests", "corpus", "gfx3d", "demo3d_frame0_1920x1080.ppm")
 PROMPT = "$ "
 DEMO_DONE_RE = re.compile(
     r"demo3d: (?:(\d+) triangles, (\d+)x(\d+), )?(\d+) frames in (\d+) ms"
@@ -352,8 +353,10 @@ def main(argv: list) -> int:
             print(banner)
 
         expect("boots under OVMF", "MicroOS" in banner or "micro: MicroOS" in banner)
+        panel_1920 = re.search(r"1920x1080", banner) is not None
         expect("32 bpp GOP panel",
-               re.search(r"32 bpp (bgrx|rgbx)", banner) is not None, "from boot banner")
+               re.search(r"32 bpp (bgrx|rgbx)", banner) is not None,
+               "1920x1080" if panel_1920 else "from boot banner")
 
         machine.send("/bin/demo3d")
         ready_seen = machine.wait_for("demo3d: ready", 120.0)
@@ -421,14 +424,19 @@ def main(argv: list) -> int:
         expect("frames not blank", len(not_blank) >= 1, f"{len(not_blank)} non-blank")
         expect("animation changes", len(unique) >= 2, f"{len(unique)} distinct")
 
-        ref = read_ppm(GOLDEN)
+        if ready_pic is not None and ready_pic.width == 1920 and ready_pic.height == 1080:
+            ref = read_ppm(GOLDEN_1920)
+            ref_name = "1920x1080"
+        else:
+            ref = read_ppm(GOLDEN)
+            ref_name = "1280x800"
         if ref is not None and ready_pic is not None:
             if ready_pic.width >= ref.width and ready_pic.height >= ref.height:
                 ok_ref, detail = compare_crop(ready_pic, ref)
-                # On a 32bpp panel whose size differs from the 1280x800 golden
-                # capture, the render is scaled - the golden is informational.
                 if ready_pic.width == 1280 and ready_pic.height == 800:
                     expect(f"frame 0 matches reference ({ref.width}x{ref.height})", ok_ref, detail)
+                elif ready_pic.width == 1920 and ready_pic.height == 1080:
+                    expect(f"frame 0 matches {ref_name} reference ({ref.width}x{ref.height})", ok_ref, detail)
                 else:
                     print(f"  info frame 0 vs reference: {'ok' if ok_ref else 'differs'}  {detail}")
                     checks.append("frame 0 reference (info)")
