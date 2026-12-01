@@ -100,9 +100,34 @@ static void test_reads_large_firmware(void)
     }
 }
 
+static void test_crc32(void)
+{
+    static const k_u8_t digits[] = "123456789";
+    k_u8_t *bytes;
+    k_size_t size = 12u * 1024u;
+
+    ktest_begin("wifi: the firmware checksum is the zlib CRC-32");
+
+    KT_CHECK_INT_EQ(wifi_iwl8265_crc32(NULL, 0u), 0u);
+    KT_CHECK_INT_EQ(wifi_iwl8265_crc32(digits, 0u), 0u);
+    KT_CHECK_INT_EQ(wifi_iwl8265_crc32(digits, sizeof(digits) - 1u), 0xCBF43926u);
+
+    /* A file-sized run of one byte checks the loop, not just the short
+     * vector; the expected word is the one zlib gives for the same bytes. */
+    bytes = kmm_alloc(size, KMM_PRIORITY_KERNEL);
+    KT_CHECK(bytes != NULL);
+    if (bytes != NULL) {
+        memset(bytes, 0xA5, size);
+        KT_CHECK_INT_EQ(wifi_iwl8265_crc32(bytes, size), 0x75D9B3A1u);
+        kmm_free(bytes);
+    }
+}
+
 void test_wifi_8265_fw_file(void)
 {
     int rc;
+
+    test_crc32();
 
     (void)vfs_umount("/");
     (void)ramfs_vfs_reset();

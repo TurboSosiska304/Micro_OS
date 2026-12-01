@@ -175,3 +175,29 @@ enum wifi_iwl8265_fw_file_result wifi_iwl8265_fw_file_load(struct wifi_iwl8265_f
 
     return WIFI_IWL8265_FW_FILE_NONE;
 }
+
+static k_u32_t crc32_step(k_u32_t crc, k_u8_t byte)
+{
+    k_u32_t i;
+
+    crc ^= byte;
+    for (i = 0u; i < 8u; i++) {
+        if ((crc & 1u) != 0u) {
+            crc = (crc >> 1) ^ 0xEDB88320u;
+        } else {
+            crc >>= 1;
+        }
+    }
+    return crc;
+}
+
+k_u32_t wifi_iwl8265_crc32(const k_u8_t *data, k_size_t size)
+{
+    k_u32_t crc = 0xFFFFFFFFu;
+    k_size_t i;
+
+    for (i = 0u; i < size; i++) {
+        crc = crc32_step(crc, data[i]);
+    }
+    return ~crc;
+}

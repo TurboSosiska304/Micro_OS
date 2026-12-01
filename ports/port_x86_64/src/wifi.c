@@ -31,6 +31,7 @@ static bool g_wifi_registered;
 static struct wifi_iwl8265_fw_file g_firmware_file;
 static struct wifi_iwl8265_fw g_firmware;
 static bool g_firmware_parsed;
+static k_u32_t g_firmware_crc;
 static struct wifi_iwl8265_alive g_alive;
 static const char *g_firmware_error = "firmware file cannot be read";
 
@@ -156,6 +157,7 @@ static int wifi_read_firmware(void)
         memset(&g_firmware_file, 0, sizeof(g_firmware_file));
     }
     g_firmware_parsed = false;
+    g_firmware_crc = 0u;
     g_firmware_error = "firmware file cannot be read";
 
     file_result = wifi_iwl8265_fw_file_load(&g_firmware_file);
@@ -188,6 +190,13 @@ static int wifi_read_firmware(void)
         return -1;
     }
     g_firmware_parsed = true;
+    g_firmware_crc = wifi_iwl8265_crc32(g_firmware_file.data, g_firmware_file.size);
+
+    /* The path, the size and the checksum are the proof that the right file
+     * arrived on the metal; the API says which card generation it is for. */
+    klog(K_LOG_LEVEL_INFO, "wifi: firmware: %s api %u, %u bytes ok (crc32 0x%08x)",
+         g_firmware_file.path, (unsigned)g_firmware.api, (unsigned)g_firmware_file.size,
+         (unsigned)g_firmware_crc);
     return 0;
 }
 
@@ -312,8 +321,11 @@ const char *port_x86_64_wifi_format(char *buf, k_size_t size)
                     (unsigned)state->bar0, (unsigned)state->bar0_size);
 
     if (g_firmware_parsed) {
-        n = wifi_append(buf, size, n, "wifi: firmware API %u build %u, %s\n",
-                        (unsigned)g_firmware.api, (unsigned)g_firmware.build, g_firmware.version);
+        n = wifi_append(buf, size, n,
+                        "wifi: firmware API %u build %u, %s, %u bytes, "
+                        "crc32 0x%08x\n",
+                        (unsigned)g_firmware.api, (unsigned)g_firmware.build, g_firmware.version,
+                        (unsigned)g_firmware_file.size, (unsigned)g_firmware_crc);
     } else {
         n = wifi_append(buf, size, n,
                         "wifi: firmware not read; no validated card to load it into\n");
@@ -387,6 +399,14 @@ static int wifi_start(bool confirmed)
         return KSHELL_ERROR;
     }
 
+    /* Validate the card before touching the file: a card that did not answer
+     * bring-up must not be fed a firmware, even when the file is present. */
+    if (state->phase != WIFI_8265_PHASE_POWER_UP) {
+        kshell_printf("wifi: card phase is %s, cannot load firmware\n",
+                      wifi_8265_phase_name(state->phase));
+        return KSHELL_ERROR;
+    }
+
     rc = wifi_read_firmware();
     if (rc == 2) {
         wifi_state_set(WIFI_8265_PHASE_SKIP, "firmware missing or unsupported");
@@ -398,12 +418,6 @@ static int wifi_start(bool confirmed)
     if (rc != 0) {
         wifi_state_set(WIFI_8265_PHASE_FAILED, g_firmware_error);
         kshell_printf("wifi: %s\n", g_firmware_error);
-        return KSHELL_ERROR;
-    }
-
-    if (state->phase != WIFI_8265_PHASE_POWER_UP) {
-        kshell_printf("wifi: card phase is %s, cannot load firmware\n",
-                      wifi_8265_phase_name(state->phase));
         return KSHELL_ERROR;
     }
 
