@@ -41,26 +41,69 @@ static inline gfx3d_wide_t edge_fn(gfx3d_fixed_t ax, gfx3d_fixed_t ay, gfx3d_fix
 }
 
 /*
- * The barycentric sum: (w0*v0 + w1*v1 + w2*v2) / area, where the weights are
- * Q32.32 and the values are Q16.16. A single product may be as large as
- * 2^62 * 2^16, which does not fit in 64 bits; the sum and the division are
- * done in 128 bits. The sanitizer of the suite found the overflow in the
- * colour interpolation first, and a wrapped product is a wrong pixel, not a
- * slower one.
+ * An attribute interpolated as (w0*v0 + w1*v1 + w2*v2) / area, stepped over the
+ * bounding box without a division in the pixel loop. The 128-bit sum and its
+ * division live only in the per-triangle setup; the inner loop advances val by
+ * the precomputed quotient and carries the remainder, so a pixel is an add, a
+ * compare and at most one correction.
+ *
+ * val is the Q16.16 value at the current pixel. err is the remainder of the
+ * trunc-toward-zero division: sum = val * area + err, |err| < area, and err has
+ * the same sign as sum (or is zero). step_val/step_err are the same pair for
+ * the change of one pixel in x.
  */
-static inline gfx3d_wide_t bary(gfx3d_wide_t w0, gfx3d_wide_t w1, gfx3d_wide_t w2, gfx3d_fixed_t v0,
-                                gfx3d_fixed_t v1, gfx3d_fixed_t v2, gfx3d_wide_t area)
-{
-#if defined(__SIZEOF_INT128__)
-    __int128 sum = (__int128)w0 * v0 + (__int128)w1 * v1 + (__int128)w2 * v2;
+typedef struct gfx3d_dda {
+    int32_t val;
+    gfx3d_wide_t err;
+    int32_t step_val;
+    gfx3d_wide_t step_err;
+} gfx3d_dda;
 
-    return (gfx3d_wide_t)(sum / (__int128)area);
+#if defined(__SIZEOF_INT128__)
+static inline __int128 bary_sum(gfx3d_wide_t w0, gfx3d_wide_t w1, gfx3d_wide_t w2, gfx3d_wide_t v0,
+                                gfx3d_wide_t v1, gfx3d_wide_t v2)
+{
+    return (__int128)w0 * v0 + (__int128)w1 * v1 + (__int128)w2 * v2;
+}
+
+/* Floor division of a 128-bit sum by a positive 64-bit area: 0 <= err < area. */
+static inline void bary_divrem(__int128 sum, gfx3d_wide_t area, int32_t *val, gfx3d_wide_t *err)
+{
+    __int128 q = sum / (__int128)area;
+    __int128 r = sum % (__int128)area;
+
+    if (r < 0) {
+        q -= 1;
+        r += area;
+    }
+    *val = (int32_t)q;
+    *err = (gfx3d_wide_t)r;
+}
+
+static inline void dda_init(gfx3d_dda *d, gfx3d_wide_t w0, gfx3d_wide_t w1, gfx3d_wide_t w2,
+                            gfx3d_wide_t step_w0, gfx3d_wide_t step_w1, gfx3d_wide_t step_w2,
+                            gfx3d_wide_t v0, gfx3d_wide_t v1, gfx3d_wide_t v2, gfx3d_wide_t area)
+{
+    bary_divrem(bary_sum(w0, w1, w2, v0, v1, v2), area, &d->val, &d->err);
+    bary_divrem(bary_sum(step_w0, step_w1, step_w2, v0, v1, v2), area, &d->step_val, &d->step_err);
+}
+
+/* Advance by one pixel in x. No division, no 128-bit multiply. */
+static inline void dda_step(gfx3d_dda *d, gfx3d_wide_t area)
+{
+    d->val += d->step_val;
+    d->err += d->step_err;
+    if (d->err >= area) {
+        d->val++;
+        d->err -= area;
+    } else if (d->err < 0) {
+        d->val--;
+        d->err += area;
+    }
+}
 #else
-    /* A machine without 128-bit arithmetic is the board, and the board has no
-     * 3D (plan-gpu): the build stops here rather than lie about a pixel. */
 #error "the rasterizer needs 128-bit arithmetic for the barycentric weights"
 #endif
-}
 
 void gfx3d_target_clear(gfx3d_target *target, gfx3d_pixel_t pixel)
 {
@@ -153,15 +196,15 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
     int32_t min_y;
     int32_t max_y;
     int32_t y;
-    uint32_t r0;
-    uint32_t g0;
-    uint32_t b0;
-    uint32_t r1;
-    uint32_t g1;
-    uint32_t b1;
-    uint32_t r2;
-    uint32_t g2;
-    uint32_t b2;
+    gfx3d_wide_t w0_row;
+    gfx3d_wide_t w1_row;
+    gfx3d_wide_t w2_row;
+    gfx3d_wide_t step_x_w0;
+    gfx3d_wide_t step_x_w1;
+    gfx3d_wide_t step_x_w2;
+    gfx3d_wide_t step_y_w0;
+    gfx3d_wide_t step_y_w1;
+    gfx3d_wide_t step_y_w2;
 
     if (target == NULL || target->pixels == NULL || target->depth == NULL) {
         return;
@@ -214,69 +257,87 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
         return;
     }
 
-    r0 = gfx3d_rgb565_r(v0.color);
-    g0 = gfx3d_rgb565_g(v0.color);
-    b0 = gfx3d_rgb565_b(v0.color);
-    r1 = gfx3d_rgb565_r(v1.color);
-    g1 = gfx3d_rgb565_g(v1.color);
-    b1 = gfx3d_rgb565_b(v1.color);
-    r2 = gfx3d_rgb565_r(v2.color);
-    g2 = gfx3d_rgb565_g(v2.color);
-    b2 = gfx3d_rgb565_b(v2.color);
+    /*
+     * The edge functions are affine in screen space: a step of one pixel in x
+     * or y adds a constant to each weight. The constant is the edge gradient
+     * times GFX3D_ONE (the Q16.16 step of the pixel center), computed once per
+     * triangle so the inner loop does only additions.
+     */
+    step_x_w0 = ((gfx3d_wide_t)v1.y - (gfx3d_wide_t)v2.y) * (gfx3d_wide_t)65536;
+    step_x_w1 = ((gfx3d_wide_t)v2.y - (gfx3d_wide_t)v0.y) * (gfx3d_wide_t)65536;
+    step_x_w2 = ((gfx3d_wide_t)v0.y - (gfx3d_wide_t)v1.y) * (gfx3d_wide_t)65536;
+    step_y_w0 = ((gfx3d_wide_t)v2.x - (gfx3d_wide_t)v1.x) * (gfx3d_wide_t)65536;
+    step_y_w1 = ((gfx3d_wide_t)v0.x - (gfx3d_wide_t)v2.x) * (gfx3d_wide_t)65536;
+    step_y_w2 = ((gfx3d_wide_t)v1.x - (gfx3d_wide_t)v0.x) * (gfx3d_wide_t)65536;
+
+    {
+        gfx3d_fixed_t px0 = ((gfx3d_fixed_t)min_x << 16) + GFX3D_HALF;
+        gfx3d_fixed_t py0 = ((gfx3d_fixed_t)min_y << 16) + GFX3D_HALF;
+
+        w0_row = edge_fn(v1.x, v1.y, v2.x, v2.y, px0, py0);
+        w1_row = edge_fn(v2.x, v2.y, v0.x, v0.y, px0, py0);
+        w2_row = edge_fn(v0.x, v0.y, v1.x, v1.y, px0, py0);
+    }
 
     for (y = min_y; y <= max_y; y++) {
         int32_t x;
-        gfx3d_fixed_t py = ((gfx3d_fixed_t)y << 16) + GFX3D_HALF;
+        gfx3d_wide_t w0 = w0_row;
+        gfx3d_wide_t w1 = w1_row;
+        gfx3d_wide_t w2 = w2_row;
         gfx3d_pixel_t *row_px = target->pixels + (size_t)y * target->stride_pixels;
         int32_t *row_z = target->depth + (size_t)y * target->stride_pixels;
+        gfx3d_dda zdda;
+        gfx3d_dda rdda;
+        gfx3d_dda gdda;
+        gfx3d_dda bdda;
 
-        for (x = min_x; x <= max_x; x++) {
-            gfx3d_fixed_t px = ((gfx3d_fixed_t)x << 16) + GFX3D_HALF;
-            gfx3d_wide_t w0;
-            gfx3d_wide_t w1;
-            gfx3d_wide_t w2;
-            int32_t z;
+        dda_init(&zdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0.z, v1.z, v2.z, area);
+        dda_init(&rdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2,
+                 (int32_t)gfx3d_rgb565_r(v0.color), (int32_t)gfx3d_rgb565_r(v1.color),
+                 (int32_t)gfx3d_rgb565_r(v2.color), area);
+        dda_init(&gdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2,
+                 (int32_t)gfx3d_rgb565_g(v0.color), (int32_t)gfx3d_rgb565_g(v1.color),
+                 (int32_t)gfx3d_rgb565_g(v2.color), area);
+        dda_init(&bdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2,
+                 (int32_t)gfx3d_rgb565_b(v0.color), (int32_t)gfx3d_rgb565_b(v1.color),
+                 (int32_t)gfx3d_rgb565_b(v2.color), area);
 
-            /*
-             * Barycentric weights are the edge functions of the opposite
-             * edges. The winding is counter-clockwise for a front face, so
-             * a point inside the triangle has all three weights >= 0. We
-             * include the edge (>= 0) so adjacent triangles that share an
-             * edge cover it exactly once when their shared vertices have the
-             * same coordinates; the depth test breaks ties in draw order,
-             * which is the stable rule for the shared edge.
-             */
-            w0 = edge_fn(v1.x, v1.y, v2.x, v2.y, px, py);
-            w1 = edge_fn(v2.x, v2.y, v0.x, v0.y, px, py);
-            w2 = edge_fn(v0.x, v0.y, v1.x, v1.y, px, py);
-
+        x = min_x;
+        while (x <= max_x && (w0 < 0 || w1 < 0 || w2 < 0)) {
+            w0 += step_x_w0;
+            w1 += step_x_w1;
+            w2 += step_x_w2;
+            dda_step(&zdda, area);
+            dda_step(&rdda, area);
+            dda_step(&gdda, area);
+            dda_step(&bdda, area);
+            x++;
+        }
+        for (; x <= max_x; x++) {
             if (w0 < 0 || w1 < 0 || w2 < 0) {
-                continue;
+                break;
             }
-
-            /*
-             * Depth is interpolated in Q16.16: z = (w0*z0 + w1*z1 + w2*z2)
-             * / area. The weights sum to area, so the result stays in the
-             * range of the input depths. The division is integer with
-             * truncation toward zero; because area > 0 and the numerator is
-             * a sum of signed products, truncation is the same as floor for
-             * the non-negative numerator produced by inside points.
-             */
-            z = (int32_t)bary(w0, w1, w2, v0.z, v1.z, v2.z, area);
-
-            if (z >= row_z[x]) {
-                continue;
-            }
-
-            {
-                uint32_t r = (uint32_t)bary(w0, w1, w2, r0, r1, r2, area);
-                uint32_t g = (uint32_t)bary(w0, w1, w2, g0, g1, g2, area);
-                uint32_t b = (uint32_t)bary(w0, w1, w2, b0, b1, b2, area);
+            if (zdda.val < row_z[x]) {
+                uint32_t r = (uint32_t)rdda.val;
+                uint32_t g = (uint32_t)gdda.val;
+                uint32_t b = (uint32_t)bdda.val;
 
                 row_px[x] = (gfx3d_pixel_t)((r << 11) | (g << 5) | b);
+                row_z[x] = zdda.val;
             }
-            row_z[x] = z;
+
+            w0 += step_x_w0;
+            w1 += step_x_w1;
+            w2 += step_x_w2;
+            dda_step(&zdda, area);
+            dda_step(&rdda, area);
+            dda_step(&gdda, area);
+            dda_step(&bdda, area);
         }
+
+        w0_row += step_y_w0;
+        w1_row += step_y_w1;
+        w2_row += step_y_w2;
     }
 }
 
@@ -492,6 +553,21 @@ void gfx3d_draw_triangle_textured(gfx3d_target *target, const gfx3d_texture *tex
     int32_t min_y;
     int32_t max_y;
     int32_t y;
+    gfx3d_wide_t w0_row;
+    gfx3d_wide_t w1_row;
+    gfx3d_wide_t w2_row;
+    gfx3d_wide_t step_x_w0;
+    gfx3d_wide_t step_x_w1;
+    gfx3d_wide_t step_x_w2;
+    gfx3d_wide_t step_y_w0;
+    gfx3d_wide_t step_y_w1;
+    gfx3d_wide_t step_y_w2;
+    gfx3d_fixed_t v0_uow;
+    gfx3d_fixed_t v0_vow;
+    gfx3d_fixed_t v1_uow;
+    gfx3d_fixed_t v1_vow;
+    gfx3d_fixed_t v2_uow;
+    gfx3d_fixed_t v2_vow;
 
     if (target == NULL || target->pixels == NULL || target->depth == NULL || tex == NULL ||
         tex->pixels == NULL || tex->width == 0 || tex->height == 0) {
@@ -537,54 +613,90 @@ void gfx3d_draw_triangle_textured(gfx3d_target *target, const gfx3d_texture *tex
         return;
     }
 
+    step_x_w0 = ((gfx3d_wide_t)v1.y - (gfx3d_wide_t)v2.y) * (gfx3d_wide_t)65536;
+    step_x_w1 = ((gfx3d_wide_t)v2.y - (gfx3d_wide_t)v0.y) * (gfx3d_wide_t)65536;
+    step_x_w2 = ((gfx3d_wide_t)v0.y - (gfx3d_wide_t)v1.y) * (gfx3d_wide_t)65536;
+    step_y_w0 = ((gfx3d_wide_t)v2.x - (gfx3d_wide_t)v1.x) * (gfx3d_wide_t)65536;
+    step_y_w1 = ((gfx3d_wide_t)v0.x - (gfx3d_wide_t)v2.x) * (gfx3d_wide_t)65536;
+    step_y_w2 = ((gfx3d_wide_t)v1.x - (gfx3d_wide_t)v0.x) * (gfx3d_wide_t)65536;
+
+    {
+        gfx3d_fixed_t px0 = ((gfx3d_fixed_t)min_x << 16) + GFX3D_HALF;
+        gfx3d_fixed_t py0 = ((gfx3d_fixed_t)min_y << 16) + GFX3D_HALF;
+
+        w0_row = edge_fn(v1.x, v1.y, v2.x, v2.y, px0, py0);
+        w1_row = edge_fn(v2.x, v2.y, v0.x, v0.y, px0, py0);
+        w2_row = edge_fn(v0.x, v0.y, v1.x, v1.y, px0, py0);
+    }
+
+    v0_uow = persp_mul(v0.u, v0.inv_w);
+    v0_vow = persp_mul(v0.v, v0.inv_w);
+    v1_uow = persp_mul(v1.u, v1.inv_w);
+    v1_vow = persp_mul(v1.v, v1.inv_w);
+    v2_uow = persp_mul(v2.u, v2.inv_w);
+    v2_vow = persp_mul(v2.v, v2.inv_w);
+
     for (y = min_y; y <= max_y; y++) {
         int32_t x;
-        gfx3d_fixed_t py = ((gfx3d_fixed_t)y << 16) + GFX3D_HALF;
+        gfx3d_wide_t w0 = w0_row;
+        gfx3d_wide_t w1 = w1_row;
+        gfx3d_wide_t w2 = w2_row;
         gfx3d_pixel_t *row_px = target->pixels + (size_t)y * target->stride_pixels;
         int32_t *row_z = target->depth + (size_t)y * target->stride_pixels;
+        gfx3d_dda zdda;
+        gfx3d_dda iwdda;
+        gfx3d_dda uowdda;
+        gfx3d_dda vowdda;
 
-        for (x = min_x; x <= max_x; x++) {
-            gfx3d_fixed_t px = ((gfx3d_fixed_t)x << 16) + GFX3D_HALF;
-            gfx3d_wide_t w0;
-            gfx3d_wide_t w1;
-            gfx3d_wide_t w2;
-            int32_t z;
-            gfx3d_wide_t inv_w;
-            gfx3d_fixed_t u;
-            gfx3d_fixed_t v;
+        dda_init(&zdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0.z, v1.z, v2.z, area);
+        dda_init(&iwdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0.inv_w, v1.inv_w, v2.inv_w,
+                 area);
+        dda_init(&uowdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0_uow, v1_uow, v2_uow,
+                 area);
+        dda_init(&vowdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0_vow, v1_vow, v2_vow,
+                 area);
 
-            w0 = edge_fn(v1.x, v1.y, v2.x, v2.y, px, py);
-            w1 = edge_fn(v2.x, v2.y, v0.x, v0.y, px, py);
-            w2 = edge_fn(v0.x, v0.y, v1.x, v1.y, px, py);
-
-            if (w0 < 0 || w1 < 0 || w2 < 0) {
-                continue;
-            }
-
-            z = (int32_t)bary(w0, w1, w2, v0.z, v1.z, v2.z, area);
-            if (z >= row_z[x]) {
-                continue;
-            }
-
-            inv_w = bary(w0, w1, w2, v0.inv_w, v1.inv_w, v2.inv_w, area);
-            if (inv_w <= 0) {
-                inv_w = 1;
-            }
-
-            {
-                gfx3d_wide_t uow = bary(w0, w1, w2, persp_mul(v0.u, v0.inv_w),
-                                        persp_mul(v1.u, v1.inv_w), persp_mul(v2.u, v2.inv_w), area);
-                gfx3d_wide_t vow = bary(w0, w1, w2, persp_mul(v0.v, v0.inv_w),
-                                        persp_mul(v1.v, v1.inv_w), persp_mul(v2.v, v2.inv_w), area);
-
-                /* Recover u,v from (u/w)/(1/w). Both are Q16.16, result Q16.16. */
-                u = (gfx3d_fixed_t)(((gfx3d_wide_t)uow * GFX3D_ONE) / inv_w);
-                v = (gfx3d_fixed_t)(((gfx3d_wide_t)vow * GFX3D_ONE) / inv_w);
-            }
-
-            row_px[x] = sample_texture(tex, u, v);
-            row_z[x] = z;
+        x = min_x;
+        while (x <= max_x && (w0 < 0 || w1 < 0 || w2 < 0)) {
+            w0 += step_x_w0;
+            w1 += step_x_w1;
+            w2 += step_x_w2;
+            dda_step(&zdda, area);
+            dda_step(&iwdda, area);
+            dda_step(&uowdda, area);
+            dda_step(&vowdda, area);
+            x++;
         }
+        for (; x <= max_x; x++) {
+            if (w0 < 0 || w1 < 0 || w2 < 0) {
+                break;
+            }
+            if (zdda.val < row_z[x]) {
+                gfx3d_wide_t inv_w = iwdda.val;
+                gfx3d_fixed_t u;
+                gfx3d_fixed_t vtx;
+
+                if (inv_w <= 0) {
+                    inv_w = 1;
+                }
+                u = (gfx3d_fixed_t)(((gfx3d_wide_t)uowdda.val * GFX3D_ONE) / inv_w);
+                vtx = (gfx3d_fixed_t)(((gfx3d_wide_t)vowdda.val * GFX3D_ONE) / inv_w);
+                row_px[x] = sample_texture(tex, u, vtx);
+                row_z[x] = zdda.val;
+            }
+
+            w0 += step_x_w0;
+            w1 += step_x_w1;
+            w2 += step_x_w2;
+            dda_step(&zdda, area);
+            dda_step(&iwdda, area);
+            dda_step(&uowdda, area);
+            dda_step(&vowdda, area);
+        }
+
+        w0_row += step_y_w0;
+        w1_row += step_y_w1;
+        w2_row += step_y_w2;
     }
 }
 
