@@ -93,7 +93,7 @@ DISK_TOOL = os.path.join(ROOT, "tools", "x86_image.py")
 
 
 def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose: bool,
-               session: str = "wm") -> int:
+               session: str = "wm", extra: list | None = None) -> int:
     """The image the loader carries into the memory, with the stick's volumes.
 
     The live root of a stick is the image of the boot and not the volume, and
@@ -104,6 +104,10 @@ def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose
     disks of the port and `boot0p1` - never `usb0p2`, the name the volume of
     the stick gets on the bus of the machine. The list is written here, in the
     image the stick boots, or the person's file has nowhere to live.
+
+    A file the person asked for with --file belongs on the stick whichever
+    partition the machine ends up mounting: the writable volume, and the
+    read-only boot image that is used when the USB storage is not brought up.
     """
     command = [
         sys.executable, DISK_TOOL,
@@ -117,6 +121,8 @@ def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose
 
     if ports:
         command += ["--ports", ports]
+    if extra:
+        command += extra
 
     return run(command, verbose)
 
@@ -250,20 +256,20 @@ def main(argv: list) -> int:
 
     disk = os.path.join(work, "disk.img")
 
-    if build_disk(disk, args.build, args.mkfs, args.ports, args.verbose, args.session) != 0:
-        print("the image of the boot is not written", file=sys.stderr)
-        return 1
-
-    if build_esp(esp, args.build, disk, args.esp_mb, args.verbose) != 0:
-        print("the ESP of the stick is not written", file=sys.stderr)
-        return 1
-
     files: list = []
     for pair in args.file:
         if "=" not in pair:
             print(f"--file wants PATH=HOST, got {pair}", file=sys.stderr)
             return 2
         files += ["--file", pair]
+
+    if build_disk(disk, args.build, args.mkfs, args.ports, args.verbose, args.session, files) != 0:
+        print("the image of the boot is not written", file=sys.stderr)
+        return 1
+
+    if build_esp(esp, args.build, disk, args.esp_mb, args.verbose) != 0:
+        print("the ESP of the stick is not written", file=sys.stderr)
+        return 1
 
     if build_volume(volume, args.build, args.mkfs, args.volume_mb, args.second, args.ports,
                     args.verbose, files) != 0:
