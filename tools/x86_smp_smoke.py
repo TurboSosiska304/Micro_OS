@@ -292,6 +292,8 @@ def run_machine(loader: str, kernel: str, image: str, timeout: float, seconds: f
         "-monitor",
         f"unix:{monitor_path},server=on,wait=off",
         "-no-reboot",
+        "-append",
+        "shell=kshell",
         # The disk of the machine: the programs of /bin are files of the
         # MicroFS volume in it, as in the smoke of one core (ADR 0008).
         "-drive",

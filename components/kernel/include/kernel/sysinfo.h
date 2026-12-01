@@ -37,4 +37,10 @@ k_u64_t k_sysinfo_uptime_us(void);
  */
 k_u64_t k_sysinfo_uptime_ms(void);
 
+/*
+ * Milliseconds this core has spent idle: halted or waiting for work instead
+ * of running a task. A core the port does not know answers 0.
+ */
+k_u64_t k_sysinfo_idle_ms(k_u32_t cpu);
+
 #endif /* MICRO_OS_KERNEL_SYSINFO_H */

@@ -334,6 +334,7 @@ const char *k_port_arch(void)
  */
 static k_u32_t s_cpu_count;
 static pthread_once_t s_cpu_once = PTHREAD_ONCE_INIT;
+static k_u64_t s_idle_us[KERNEL_CPUS_MAX];
 
 static void host_cpus_init(void)
 {
@@ -383,13 +384,22 @@ k_u32_t k_port_cpu_id(void)
     return self != NULL ? __atomic_load_n(&self->cpu, __ATOMIC_RELAXED) : 0u;
 }
 
+k_u64_t k_port_cpu_idle_ms(k_u32_t cpu)
+{
+    if (cpu >= KERNEL_CPUS_MAX) {
+        return 0u;
+    }
+
+    return __atomic_load_n(&s_idle_us[cpu], __ATOMIC_RELAXED) / 1000u;
+}
+
 /*
  * The contract this port was written for: the assert turns a header that
  * grew (or changed its meaning) into a build error, the way vermagic does
  * for a module of Linux.
  */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 18u
+#define PORT_API_MINOR 19u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_host does not speak the contract of this kernel");
@@ -1121,10 +1131,23 @@ void k_port_task_sleep_ms(k_u32_t ms)
 {
     struct task *self = k_port_task_current();
     host_task_ctl *ctl = (self != NULL) ? (host_task_ctl *)self->ctx : NULL;
+    struct timespec start;
+    struct timespec end;
     struct timespec deadline;
+    k_u32_t cpu;
 
     if (ms == 0) {
         return;
+    }
+
+    cpu = (self != NULL) ? __atomic_load_n(&self->cpu, __ATOMIC_RELAXED) : 0u;
+    if (cpu >= KERNEL_CPUS_MAX) {
+        cpu = 0u;
+    }
+
+    if (clock_gettime(CLOCK_MONOTONIC, &start) != 0) {
+        start.tv_sec = 0;
+        start.tv_nsec = 0;
     }
 
     if (ctl == NULL) {
@@ -1136,41 +1159,52 @@ void k_port_task_sleep_ms(k_u32_t ms)
         while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
             /* retry */
         }
-
-        return;
-    }
-
-    if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
-        deadline.tv_sec = 0;
-        deadline.tv_nsec = 0;
-    }
-
-    deadline.tv_sec += (time_t)(ms / 1000u);
-    deadline.tv_nsec += (long)(ms % 1000u) * 1000000L;
-
-    if (deadline.tv_nsec >= 1000000000L) {
-        deadline.tv_sec++;
-        deadline.tv_nsec -= 1000000000L;
-    }
-
-    pthread_mutex_lock(&ctl->lock);
-
-    while (!ctl->woken) {
-        if (pthread_cond_timedwait(&ctl->cond, &ctl->lock, &deadline) != 0) {
-            /* The deadline, or a condition that cannot be waited on any
-             * more: either way this sleep is over. */
-            break;
+    } else {
+        if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
+            deadline.tv_sec = 0;
+            deadline.tv_nsec = 0;
         }
+
+        deadline.tv_sec += (time_t)(ms / 1000u);
+        deadline.tv_nsec += (long)(ms % 1000u) * 1000000L;
+
+        if (deadline.tv_nsec >= 1000000000L) {
+            deadline.tv_sec++;
+            deadline.tv_nsec -= 1000000000L;
+        }
+
+        pthread_mutex_lock(&ctl->lock);
+
+        while (!ctl->woken) {
+            if (pthread_cond_timedwait(&ctl->cond, &ctl->lock, &deadline) != 0) {
+                /* The deadline, or a condition that cannot be waited on any
+                 * more: either way this sleep is over. */
+                break;
+            }
+        }
+
+        /*
+         * The flag is consumed whether the wait ended by it or by its deadline:
+         * a wake that lost the race with the clock must not cut the next sleep of
+         * this task.
+         */
+        ctl->woken = false;
+
+        pthread_mutex_unlock(&ctl->lock);
     }
 
-    /*
-     * The flag is consumed whether the wait ended by it or by its deadline:
-     * a wake that lost the race with the clock must not cut the next sleep of
-     * this task.
-     */
-    ctl->woken = false;
+    if (clock_gettime(CLOCK_MONOTONIC, &end) == 0 && start.tv_sec != 0) {
+        k_u64_t elapsed_us;
 
-    pthread_mutex_unlock(&ctl->lock);
+        elapsed_us = (k_u64_t)(end.tv_sec - start.tv_sec) * 1000000u;
+        if (end.tv_nsec >= start.tv_nsec) {
+            elapsed_us += (k_u64_t)(end.tv_nsec - start.tv_nsec) / 1000u;
+        } else {
+            elapsed_us -= (k_u64_t)(start.tv_nsec - end.tv_nsec) / 1000u;
+        }
+
+        __atomic_fetch_add(&s_idle_us[cpu], elapsed_us, __ATOMIC_RELAXED);
+    }
 }
 
 void k_port_task_exit(int code)
