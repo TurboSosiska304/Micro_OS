@@ -302,6 +302,36 @@ int session_authenticate(const char *given, struct user_account *out, k_u32_t de
 #define SESSION_SCRIPT "/etc/session"
 #define SESSION_SCRIPT_MAX 512
 
+static bool session_cmdline_has(const char *key)
+{
+    const char *cmdline = k_port_cmdline();
+
+    return cmdline != NULL && strstr(cmdline, key) != NULL;
+}
+
+static bool session_shell_kshell_forced(void)
+{
+    return session_cmdline_has("shell=kshell") || session_cmdline_has("session=kshell");
+}
+
+static bool session_shell_program_forced(void)
+{
+    return session_cmdline_has("shell=sh") || session_cmdline_has("session=sh") ||
+           session_cmdline_has("session=shell");
+}
+
+static bool session_program_none(void)
+{
+    return session_cmdline_has("shell=none") || session_cmdline_has("session=none");
+}
+
+static bool session_skip_startup(void)
+{
+    /* A gate that asks for a shell prompt does not want the desktop of the
+     * image to start before it; the session script is the person's machine. */
+    return session_shell_kshell_forced() || session_shell_program_forced();
+}
+
 static bool session_startup(void)
 {
     struct vfs_file file;
@@ -311,6 +341,11 @@ static bool session_startup(void)
     int got;
     int rc;
     k_size_t at = 0;
+    bool ran = false;
+
+    if (session_skip_startup()) {
+        return false;
+    }
 
     rc = vfs_open(SESSION_SCRIPT, VFS_O_RDONLY, &file, priv);
     if (rc != 0) {
@@ -330,6 +365,7 @@ static bool session_startup(void)
     while (text[at] != '\0') {
         k_size_t length = 0;
         bool cut = false;
+        int status;
 
         while (text[at] != '\0' && text[at] != '\n' && length + 1 < sizeof(line)) {
             line[length++] = text[at++];
@@ -367,30 +403,19 @@ static bool session_startup(void)
         }
 
         kinfo("session: %s", line);
+        ran = true;
+        status = kshell_execute(line);
 
-        if (kshell_execute(line) == KSHELL_LOGOUT) {
+        if (status == KSHELL_LOGOUT) {
             return true;
         }
     }
 
+    if (ran) {
+        kinfo("session: the desk gave the shell back");
+    }
+
     return false;
-}
-
-static bool session_cmdline_has(const char *key)
-{
-    const char *cmdline = k_port_cmdline();
-
-    return cmdline != NULL && strstr(cmdline, key) != NULL;
-}
-
-static bool session_shell_kshell_forced(void)
-{
-    return session_cmdline_has("shell=kshell");
-}
-
-static bool session_program_none(void)
-{
-    return session_cmdline_has("shell=none") || session_cmdline_has("session=none");
 }
 
 static bool session_shell_program_exists(void)

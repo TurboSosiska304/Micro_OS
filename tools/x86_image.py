@@ -206,6 +206,11 @@ ACCOUNTS_PASSWD = "root:0:0:/:/bin/sh\nguest:7:7:/home/guest:/bin/sh"
 # this system has one gid and no supplementary group.
 ACCOUNTS_GROUP = "root:0:\nguest:7:"
 
+# The console session of the image (ADR 0054): `wm` starts the desktop of a
+# person, `sh` leaves the shell at the prompt. A gate that drives the prompt
+# passes `--session sh` or boots with `-append session=shell`.
+SESSION_WM = "exec /bin/wm\n"
+
 
 def accounts_shadow() -> str:
     """The text of /etc/shadow of the image, with the hash of the root."""
@@ -1054,6 +1059,7 @@ def build_image(
     journal: bool = True,
     ports: str | None = None,
     volume_only: bool = False,
+    session: str = "sh",
 ) -> int:
     """Write the image with the programs of the build and /etc/setting.
 
@@ -1269,6 +1275,10 @@ def build_image(
     entries.append(tree_text("/etc/passwd", ACCOUNTS_PASSWD))
     entries.append(tree_text("/etc/group", ACCOUNTS_GROUP))
     entries.append(tree_text("/etc/shadow", accounts_shadow(), 0o600))
+    # The console session (ADR 0054): a person's image starts the desktop; a
+    # gate image keeps the shell prompt, or the boot passes session=shell.
+    if session == "wm":
+        entries.append(tree_text("/etc/session", SESSION_WM))
     entries.append(tree_dir("/home"))
     entries.append(tree_dir("/home/guest"))
     entries.append(tree_dir("/tmp", 0o777))
@@ -1458,6 +1468,13 @@ def main(argv: list) -> int:
         help="write the MicroFS volume alone, with no MBR: a partition of "
              "another table (the stick of ADR 0056)",
     )
+    parser.add_argument(
+        "--session",
+        choices=("wm", "sh", "none"),
+        default="sh",
+        help="the console session of /etc/session: wm starts the desktop, sh "
+             "leaves the prompt (default: sh; a release image passes wm)",
+    )
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -1517,6 +1534,7 @@ def main(argv: list) -> int:
         not args.no_journal,
         ports,
         args.volume_only,
+        args.session,
     )
 
     if rc == 0 and args.volume_only:

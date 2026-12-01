@@ -296,7 +296,7 @@ def build_foreign(work: str, build: str, mkfs: str, volume_mb: int | None,
     """A stick of the same shape whose second partition is a volume of nobody."""
     image = os.path.join(work, "foreign.img")
     command = [sys.executable, STICK_TOOL, "--image", image, "--build", build, "--mkfs", mkfs,
-               "--second", "fat32"]
+               "--second", "fat32", "--session", "sh"]
     if volume_mb is not None:
         command += ["--volume-mb", str(volume_mb)]
     if verbose:
@@ -313,6 +313,8 @@ def main(argv: list) -> int:
     parser.add_argument("--image", default=DEFAULT_STICK, help="the stick of the run")
     parser.add_argument("--build", default=DEFAULT_BUILD, help="the directory of the kernel")
     parser.add_argument("--mkfs", default=DEFAULT_MKFS, help="the host tool of MicroFS")
+    parser.add_argument("--ports", default=os.path.join(ROOT, "build-ports", "programs"),
+                        help="the programs of the SDK on the stick")
     parser.add_argument("--volume-mb", type=int, default=None,
                         help="the size of the foreign stick's volume (the tool's default)")
     parser.add_argument("--ovmf-code", default=None, help="the code of the firmware")
@@ -334,13 +336,24 @@ def main(argv: list) -> int:
               file=sys.stderr)
         return 2
 
-    if not os.path.isfile(args.image):
-        print(f"missing {args.image}: run make uefi-stick", file=sys.stderr)
-        return 2
-
     work = tempfile.mkdtemp(prefix="stick-gate-", dir="/tmp/opencode")
     stick = os.path.join(work, "stick.img")
-    shutil.copyfile(args.image, stick)
+    # The gate drives the shell prompt; the person's stick boots to wm. Build a
+    # session=sh stick so the persistence checks stay the same.
+    cmd = [sys.executable, STICK_TOOL, "--image", stick, "--build", args.build,
+           "--mkfs", args.mkfs, "--session", "sh"]
+    ports = args.ports if args.ports and os.path.isdir(args.ports) else None
+    if ports:
+        cmd += ["--ports", ports]
+    if args.volume_mb is not None:
+        cmd += ["--volume-mb", str(args.volume_mb)]
+    if args.verbose:
+        print("+ " + " ".join(cmd), file=sys.stderr)
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode != 0:
+        print(r.stdout, file=sys.stderr)
+        print("the stick of the gate is not written", file=sys.stderr)
+        return 2
 
     try:
         before = digest(stick)

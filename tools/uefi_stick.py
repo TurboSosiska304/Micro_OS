@@ -92,7 +92,8 @@ def run(command: list, verbose: bool) -> int:
 DISK_TOOL = os.path.join(ROOT, "tools", "x86_image.py")
 
 
-def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose: bool) -> int:
+def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose: bool,
+               session: str = "wm") -> int:
     """The image the loader carries into the memory, with the stick's volumes.
 
     The live root of a stick is the image of the boot and not the volume, and
@@ -110,6 +111,8 @@ def build_disk(image: str, build_dir: str, mkfs: str, ports: str | None, verbose
         "--build", build_dir,
         "--mkfs", mkfs,
         "--volumes", ",".join(STICK_VOLUMES),
+        # A person's stick boots to the desktop; a gate passes session=sh.
+        "--session", session,
     ]
 
     if ports:
@@ -229,6 +232,9 @@ def main(argv: list) -> int:
     parser.add_argument("--file", action="append", default=[], metavar="PATH=HOST",
                         help="a file of the host on the volume, repeatable "
                         "(a picture for /bin/photo, a text to read); PATH=HOST")
+    parser.add_argument("--session", choices=("wm", "sh", "none"), default="wm",
+                        help="console session of the boot image: wm for a person, "
+                        "sh for a gate that drives the prompt (default: wm)")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -244,7 +250,7 @@ def main(argv: list) -> int:
 
     disk = os.path.join(work, "disk.img")
 
-    if build_disk(disk, args.build, args.mkfs, args.ports, args.verbose) != 0:
+    if build_disk(disk, args.build, args.mkfs, args.ports, args.verbose, args.session) != 0:
         print("the image of the boot is not written", file=sys.stderr)
         return 1
 
