@@ -234,52 +234,64 @@ class Machine:
             self.process.stdout.close()
 
 
-def check_frame(picture: Picture) -> tuple[bool, str, int | None]:
-    """Verify a screendump is a complete, non-torn fbtest frame.
+def classify_frame(picture: Picture) -> tuple[str, str, int | None]:
+    """Decide what a screendump is: an fbtest frame, a tear, or the console.
 
-    Returns (ok, detail, frame_number).
+    Returns (kind, detail, frame_number) where kind is "frame" (complete),
+    "torn" (a frame with a row from another frame or a half-row) or
+    "console" (the screen after fbtest gave the framebuffer back).
+
+    A console shot is not a defect: the gate always takes one after the
+    program returned. It must not be read as a frame, and the old check did
+    exactly that whenever row 0 happened to be black - which is the color of
+    frame 0 - and then reported a tear in row 1, a console text row.
     """
     if picture.width != VBE_WIDTH or picture.height != VBE_HEIGHT:
-        return False, f"unexpected size {picture.width}x{picture.height}", None
+        return "other", f"unexpected size {picture.width}x{picture.height}", None
 
-    # Detect frame number from row 0: R5=0, G6=frame, B5=0.
-    ok0, first, bad, bad_x = picture.row_uniform(0)
-    if not ok0:
-        return False, f"torn row 0 at x={bad_x}: {first} vs {bad}", None
-
-    r = (first[0] >> 3) & 0x1F
-    g6 = (first[1] >> 2) & 0x3F
-    b = (first[2] >> 3) & 0x1F
-    if r != 0 or b != 0:
-        return False, f"row 0 does not match fbtest pattern: pixel {first}", None
-    frame = g6
-
+    rows = []
+    matching = 0
+    frames: set[int] = set()
     for y in range(VBE_HEIGHT):
-        uniform, px, bad_px, bad_x = picture.row_uniform(y)
+        uniform, px, bad, bad_x = picture.row_uniform(y)
+        rows.append((uniform, px, bad, bad_x))
         if not uniform:
-            return (
-                False,
-                f"torn row {y} at x={bad_x}: {px} vs {bad_px} (frame {frame})",
-                frame,
-            )
+            continue
+        # A row of a frame carries its own y and frame: R5 = y & 0x1F,
+        # G6 = frame, B5 = (y >> 5) & 0x1F.
+        r = (px[0] >> 3) & 0x1F
+        g6 = (px[1] >> 2) & 0x3F
+        b = (px[2] >> 3) & 0x1F
+        if r == (y & 0x1F) and b == ((y >> 5) & 0x1F) and px == expected_pixel(g6, y):
+            matching += 1
+            frames.add(g6)
+
+    # Half the screen is the line between "a frame, torn" and "not a frame".
+    # A torn frame keeps every other row; console text breaks most of them,
+    # and text-free console rows are black, which only row 0 of frame 0 is.
+    if matching * 2 < VBE_HEIGHT:
+        return "console", f"{matching} of {VBE_HEIGHT} row(s) look like an fbtest frame", None
+
+    frame = min(frames) if frames else None
+    for y, (uniform, px, bad, bad_x) in enumerate(rows):
+        if not uniform:
+            return "torn", f"torn row {y} at x={bad_x}: {px} vs {bad} (frame {frame})", frame
         expect = expected_pixel(frame, y)
         if px != expect:
-            # If the row is uniform but its frame number differs, it's a
-            # between-row tear (top from frame k, bottom from frame k+1).
             rg = (px[1] >> 2) & 0x3F
-            if expected_pixel(rg, y) == px and rg != frame:
+            if px == expected_pixel(rg, y) and rg != frame:
                 return (
-                    False,
+                    "torn",
                     f"row {y} from frame {rg}, expected frame {frame} (tear between frames)",
                     frame,
                 )
             return (
-                False,
+                "torn",
                 f"row {y} does not match fbtest pattern: got {px} expected {expect} (frame {frame})",
                 None,
             )
 
-    return True, f"frame {frame} ok", frame
+    return "frame", f"frame {frame} ok", frame
 
 
 def run_fb_gate(loader: str, kernel: str, image: str, timeout: float, verbose: bool) -> list[tuple[str, bool, str]]:
@@ -346,12 +358,13 @@ def run_fb_gate(loader: str, kernel: str, image: str, timeout: float, verbose: b
             torn: list[str] = []
             checked = 0
             for idx, pic in enumerate(screendumps):
-                ok, detail, frame = check_frame(pic)
-                if frame is None and not ok and "does not match fbtest pattern" in detail:
-                    # Not a fbtest frame (console before/after) - ignore.
+                kind, detail, frame = classify_frame(pic)
+                if kind not in ("frame", "torn"):
+                    # The console before fbtest took the screen or after it
+                    # gave it back: not a frame, and not a tear either.
                     continue
                 checked += 1
-                if ok:
+                if kind == "frame":
                     fb_frames.append((idx, frame if frame is not None else -1))
                 else:
                     torn.append(f"shot {idx}: {detail}")
@@ -371,10 +384,19 @@ def run_fb_gate(loader: str, kernel: str, image: str, timeout: float, verbose: b
             # The last captured fbtest frame must be complete.
             if fb_frames:
                 last_idx, last_frame = fb_frames[-1]
-                lok, ldetail, _ = check_frame(screendumps[last_idx])
-                checks.append(("last captured frame complete", lok, ldetail))
+                lkind, ldetail, _ = classify_frame(screendumps[last_idx])
+                checks.append(("last captured frame complete", lkind == "frame", ldetail))
             else:
                 checks.append(("last captured frame complete", False, "no fbtest frames captured"))
+
+            # The screenshot after the program must be the console again, not
+            # a frame left on the screen: that is the give-back, and it is the
+            # console classifier above doing its own job.
+            if final_pic is not None:
+                fkind, fdetail, _ = classify_frame(final_pic)
+                checks.append(("the console came back after fbtest", fkind != "frame", fdetail))
+            else:
+                checks.append(("the console came back after fbtest", False, "no final screendump"))
 
             fps = done_count / elapsed if elapsed > 0 else 0.0
             checks.append((
