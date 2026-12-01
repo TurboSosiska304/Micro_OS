@@ -161,6 +161,7 @@ chose.
 | 54 | `fsync` | `fd` | 0, or an error |
 | 55 | `setsid` | - | the new session id, or an error |
 | 56 | `power` | `action, flags` | 0 never on success; a negative error when the machine stays up |
+| 57 | `service` | `name, arg` | 0, or an error |
 
 The numbers 0 to 22 are frozen, 23 to 26 were the next free ones; pipes took
 27 and 28 (ADR 0014), signals the three after them (ADR 0015), the limits of

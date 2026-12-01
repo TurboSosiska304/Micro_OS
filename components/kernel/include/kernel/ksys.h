@@ -79,7 +79,8 @@
 #define KSYS_FSYNC 54         /* fsync(fd) */
 #define KSYS_SETSID 55        /* setsid() -> the new session id */
 #define KSYS_POWER 56         /* power(action, flags) - clean halt/off/reboot */
-#define KSYS_COUNT 57         /* the number of the system calls */
+#define KSYS_SERVICE 57       /* service(name, arg) - start or stop a service of the machine */
+#define KSYS_COUNT 58         /* the number of the system calls */
 
 /*
  * The action of KSYS_POWER. The numbers are the ABI of the call and are not
@@ -412,6 +413,13 @@ int ksys_reboot(void);
  * the clean sequence.
  */
 int ksys_power(k_u32_t action, k_u32_t flags);
+/*
+ * Start or stop a service of the machine by name: "httpd", "telnet", "ntp".
+ * `arg` is a string the service reads (a port, "on"/"off", a server) or NULL
+ * for the default. The call is the way a program of ring 3 asks the kernel to
+ * bring a service up, the same work the builtin of the shell did.
+ */
+int ksys_service(const char *name, const char *arg);
 int ksys_fork(void);
 int ksys_getppid(void);
 k_i32_t ksys_getpgid(k_u32_t pid);

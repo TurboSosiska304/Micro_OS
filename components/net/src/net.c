@@ -458,6 +458,69 @@ static int httpd_stop_all(void)
     return KSHELL_OK;
 }
 
+static int cmd_httpd(int argc, char **argv);
+int k_service_httpd(const char *arg);
+
+int k_service_httpd(const char *arg)
+{
+    char buf[128];
+    char *argv[4];
+    int argc = 0;
+    char *p;
+
+    if (arg == NULL) {
+        arg = "";
+    }
+
+    while (*arg == ' ' || *arg == '\t') {
+        arg++;
+    }
+
+    if (*arg == '\0') {
+        /* Default: start the status page on the default port. */
+        char *av[] = {"httpd"};
+        return cmd_httpd(1, av) == KSHELL_OK ? 0 : KERR_INVAL;
+    }
+
+    if (strcmp(arg, "off") == 0) {
+        char *av[] = {"httpd", "off"};
+        return cmd_httpd(2, av) == KSHELL_OK ? 0 : KERR_INVAL;
+    }
+
+    strncpy(buf, arg, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+
+    argv[argc++] = "httpd";
+    p = buf;
+    while (*p != '\0' && argc < 4) {
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        argv[argc++] = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        *p++ = '\0';
+    }
+
+    {
+        int rc = cmd_httpd(argc, argv);
+        if (rc == KSHELL_OK) {
+            return 0;
+        }
+        if (rc == KSHELL_USAGE) {
+            return KERR_INVAL;
+        }
+        return KERR_INVAL;
+    }
+}
+
 /*
  * The command does not start a server by itself at the boot: a machine of
  * this size opens a port when its owner says so, from a script of init or
@@ -954,6 +1017,35 @@ static int cmd_ntp(int argc, char **argv)
     }
 
     return KSHELL_OK;
+}
+
+int k_service_ntp(const char *arg);
+int k_service_ntp(const char *arg)
+{
+    char *av[3];
+    int ac = 1;
+
+    av[0] = "ntp";
+    if (arg != NULL) {
+        while (*arg == ' ' || *arg == '\t') {
+            arg++;
+        }
+        if (*arg != '\0') {
+            av[1] = (char *)arg;
+            ac = 2;
+        }
+    }
+
+    {
+        int rc = cmd_ntp(ac, av);
+        if (rc == KSHELL_OK) {
+            return 0;
+        }
+        if (rc == KSHELL_USAGE) {
+            return KERR_INVAL;
+        }
+        return KERR_IO;
+    }
 }
 #endif /* MICRO_OS_NET_NTP */
 

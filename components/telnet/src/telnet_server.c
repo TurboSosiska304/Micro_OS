@@ -32,6 +32,7 @@
 
 #include "config/session.h"
 #include "kernel/console.h"
+#include "kernel/errno.h"
 #include "kernel/kmm.h"
 #include "kernel/kmod.h"
 #include "kernel/lock.h"
@@ -520,6 +521,35 @@ static int cmd_telnet(int argc, char **argv)
 
     kshell_printf("usage: telnet [on|off]\n");
     return KSHELL_USAGE;
+}
+
+int k_service_telnet(const char *arg);
+int k_service_telnet(const char *arg)
+{
+    char *av[3];
+    int ac = 1;
+
+    av[0] = "telnet";
+    if (arg != NULL) {
+        while (*arg == ' ' || *arg == '\t') {
+            arg++;
+        }
+        if (*arg != '\0') {
+            av[1] = (char *)arg;
+            ac = 2;
+        }
+    }
+
+    {
+        int rc = cmd_telnet(ac, av);
+        if (rc == KSHELL_OK) {
+            return 0;
+        }
+        if (rc == KSHELL_USAGE) {
+            return KERR_INVAL;
+        }
+        return KERR_INVAL;
+    }
 }
 
 static const struct kmod s_telnet_module = {

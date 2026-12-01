@@ -9,7 +9,9 @@
 
 #include <string.h>
 
+#include "kernel/errno.h"
 #include "kernel/kmm.h"
+#include "kernel/ksys.h"
 #include "kernel/log.h"
 #include "kernel/task.h"
 #include "kernel/vfs.h"
@@ -20,6 +22,55 @@
 
 /* The place of one line: one command of the shell, as in the shell itself. */
 #define INITD_LINE_MAX 128
+
+extern int k_service_httpd(const char *arg) __attribute__((weak));
+extern int k_service_telnet(const char *arg) __attribute__((weak));
+extern int k_service_ntp(const char *arg) __attribute__((weak));
+
+static int run_service_line(const char *args)
+{
+    char name[32];
+    const char *arg;
+    k_size_t i = 0;
+
+    while (*args == ' ' || *args == '\t') {
+        args++;
+    }
+    while (args[i] != '\0' && args[i] != ' ' && args[i] != '\t' && i + 1 < sizeof(name)) {
+        name[i] = args[i];
+        i++;
+    }
+    name[i] = '\0';
+    arg = args + i;
+    while (*arg == ' ' || *arg == '\t') {
+        arg++;
+    }
+    if (name[0] == '\0') {
+        return KSHELL_USAGE;
+    }
+
+    {
+        int rc = KERR_NOSYS;
+
+        if (strcmp(name, "httpd") == 0) {
+            rc = (k_service_httpd != NULL) ? k_service_httpd(arg) : KERR_NOSYS;
+        } else if (strcmp(name, "telnet") == 0) {
+            rc = (k_service_telnet != NULL) ? k_service_telnet(arg) : KERR_NOSYS;
+        } else if (strcmp(name, "ntp") == 0) {
+            rc = (k_service_ntp != NULL) ? k_service_ntp(arg) : KERR_NOSYS;
+        } else {
+            return KSHELL_NOT_FOUND;
+        }
+
+        if (rc == 0) {
+            return KSHELL_OK;
+        }
+        if (rc == KERR_NOSYS) {
+            return KSHELL_OK;
+        }
+        return KSHELL_ERROR;
+    }
+}
 
 /*
  * Run one line of a script. The spaces around it are not a part of the
@@ -41,6 +92,14 @@ static int run_line(char *line)
 
     if (len == 0 || start[0] == '#') {
         return KSHELL_OK;
+    }
+
+    if (strncmp(start, "service ", 8) == 0) {
+        int rc = run_service_line(start + 8);
+        if (rc == KSHELL_OK) {
+            return rc;
+        }
+        /* Fall back to the shell so /bin/service or a script can answer. */
     }
 
     return kshell_execute(start);

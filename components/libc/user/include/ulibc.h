@@ -119,6 +119,8 @@ int reboot_hard(void);
 int poweroff(void);
 /* Cleanly halt the machine. On success the call does not return. */
 int halt(void);
+/* Start or stop a service of the machine (httpd, telnet, ntp). */
+int microos_service(const char *name, const char *arg);
 
 /*
  * The calls of the POSIX shape that a portable source expects: a file removed
