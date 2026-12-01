@@ -135,7 +135,7 @@ def build_esp(image: str, build_dir: str, disk: str, esp_mb: int, verbose: bool)
 
 
 def build_volume(image: str, build_dir: str, mkfs: str, volume_mb: int, second: str,
-                 ports: str | None, verbose: bool) -> int:
+                 ports: str | None, verbose: bool, extra: list | None = None) -> int:
     """The second partition: a MicroFS volume of this system, or a foreign one."""
     if not os.path.isfile(mkfs):
         print(f"missing {mkfs}: run make build", file=sys.stderr)
@@ -155,6 +155,7 @@ def build_volume(image: str, build_dir: str, mkfs: str, volume_mb: int, second: 
             journal=True,
             volume_only=True,
             ports=ports,
+            extra=extra,
             verbose=verbose,
         )
 
@@ -225,6 +226,9 @@ def main(argv: list) -> int:
     parser.add_argument("--ports", default=None, metavar="DIR",
                         help="the programs of the SDK into /bin/ports of the volume "
                         "(default: none; `make uefi-stick` passes build-ports/programs)")
+    parser.add_argument("--file", action="append", default=[], metavar="PATH=HOST",
+                        help="a file of the host on the volume, repeatable "
+                        "(a picture for /bin/photo, a text to read); PATH=HOST")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -248,8 +252,15 @@ def main(argv: list) -> int:
         print("the ESP of the stick is not written", file=sys.stderr)
         return 1
 
+    files: list = []
+    for pair in args.file:
+        if "=" not in pair:
+            print(f"--file wants PATH=HOST, got {pair}", file=sys.stderr)
+            return 2
+        files += ["--file", pair]
+
     if build_volume(volume, args.build, args.mkfs, args.volume_mb, args.second, args.ports,
-                    args.verbose) != 0:
+                    args.verbose, files) != 0:
         print("the volume of the stick is not written", file=sys.stderr)
         return 1
 

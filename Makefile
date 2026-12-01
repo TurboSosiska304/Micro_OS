@@ -596,10 +596,14 @@ UEFI_STICK := $(UEFI_BUILD)/stick.img
 # installs programs and the firmware of the WiFi into it, and the floor is
 # one gigabyte. A build that needs another size says so here or on the line.
 UEFI_STICK_VOLUME_MB ?= 1024
+# A file a person wants on the stick without rebuilding the tree: the picture
+# of /bin/photo, a text to read. Empty by default; `make uefi-stick
+# UEFI_STICK_EXTRA='--file /etc/photo.jpg=/tmp/photo.jpg'` puts one there.
+UEFI_STICK_EXTRA ?=
 
 uefi-stick: uefi x86-disk $(PORTS_STAMP)
 	python3 tools/uefi_stick.py --image $(UEFI_STICK) --build $(X86_BUILD) --mkfs $(X86_MKFS) \
-		--volume-mb $(UEFI_STICK_VOLUME_MB) --ports $(PORTS_DIR)
+		--volume-mb $(UEFI_STICK_VOLUME_MB) --ports $(PORTS_DIR) $(UEFI_STICK_EXTRA)
 	@echo "$(UEFI_STICK): write it with dd to a stick and start it from the menu of the firmware"
 	@echo "  it is a stick of two partitions: the ESP of the firmware and the volume of the machine"
 
