@@ -2759,7 +2759,7 @@ int kshell_run_program(int argc, char **argv)
 
         if (found == 0) {
             kshell_eprintf("%s: command not found. Type 'help' for the list.\n", argv[0]);
-            return KSHELL_ERROR;
+            return KSHELL_NOT_FOUND;
         }
     }
 
@@ -2797,7 +2797,7 @@ int kshell_run_program(int argc, char **argv)
         kshell_eprintf("%s: command not found. Type 'help' for the list.\n", argv[0]);
     }
 
-    return KSHELL_ERROR;
+    return KSHELL_NOT_FOUND;
 }
 
 /*

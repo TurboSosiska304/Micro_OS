@@ -46,6 +46,12 @@
  * script or a stage of a pipe answers it as any other status.
  */
 #define KSHELL_LOGOUT (-3)
+/*
+ * The name is not a command of the table and not a program of the PATH:
+ * the line named a service this image does not carry. A script of the boot
+ * treats it as a skip, not as a failure of the boot.
+ */
+#define KSHELL_NOT_FOUND (-4)
 
 /*
  * A command is not called for `-h` or `--help` as its first word: the shell

@@ -158,7 +158,7 @@ BUILD = os.environ.get("X86_BUILD", os.path.join(ROOT, "build-x86-net"))
 IMAGE_CA_BUNDLE = os.path.join(ROOT, "tools", "ca", "mozilla.pem")
 
 
-def build_disk_image(destination: str) -> bool:
+def build_disk_image(destination: str, ntp_port: int | None = None) -> bool:
     """Write the disk of the release with the programs of this build.
 
     The image of /bin and /etc is the one `make x86-disk` writes, made here
@@ -166,26 +166,34 @@ def build_disk_image(destination: str) -> bool:
     machine of a person and not only the volume of the memory. The tool of the
     volume is the host build (`build-host/tools/microos_mkfs`); a tree without
     it keeps the machine of ram0 and says so.
+
+    `ntp_port` is the clock of this test: the boot script of /etc/init.d/ntp
+    points at it, so "date already by NTP" is proved by the machine's own
+    boot and not by an external pool the QEMU wire cannot reach.
     """
     mkfs = os.path.join(ROOT, "build-host", "tools", "microos_mkfs")
 
     if not os.path.isfile(mkfs):
         return False
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            os.path.join(ROOT, "tools", "x86_image.py"),
-            "--image",
-            destination,
-            "--build",
-            BUILD,
-            "--mkfs",
-            mkfs,
-        ],
-        check=False,
-        capture_output=True,
-    )
+    command = [
+        sys.executable,
+        os.path.join(ROOT, "tools", "x86_image.py"),
+        "--image",
+        destination,
+        "--build",
+        BUILD,
+        "--mkfs",
+        mkfs,
+    ]
+
+    if ntp_port is not None:
+        command += [
+            "--text",
+            f"/etc/init.d/ntp=ntp 10.0.2.2:{ntp_port}\n",
+        ]
+
+    result = subprocess.run(command, check=False, capture_output=True)
 
     return result.returncode == 0 and os.path.isfile(destination)
 
@@ -915,6 +923,46 @@ def check(output: str, answers: dict, host: dict, dns_name: str | None, commands
         "every command is answered",
         len(answers) == commands,
         f"{len(answers)} of {commands} block(s)",
+    )
+
+    # --- plan 2.8 E1: the services of the boot, before a command ----------
+    boot_page = host.get("boot_page", "")
+    boot_health = host.get("boot_health", "")
+    expect(
+        "boot: httpd answers before any command",
+        "HTTP/1.0 200 OK" in boot_page and "MicroOS" in boot_page,
+        boot_page[:120],
+    )
+    expect(
+        "boot: /health answers at boot",
+        boot_health.endswith("\r\n\r\nok\n"),
+        boot_health[:80],
+    )
+
+    boot_telnet = host.get("boot_telnet", False)
+    expect(
+        "boot: telnet accepts before any command",
+        bool(boot_telnet),
+        host.get("boot_telnet_error", str(boot_telnet)),
+    )
+
+    ntp_ok = re.search(r"ntp: 20\d\d-\d\d-\d\d \d\d:\d\d:\d\d UTC", output) is not None
+    ntp_skip = (
+        "ntp: boot sync skipped" in output
+        or "ntp: no answer" in output
+        or "ntp: skipped" in output
+    )
+    expect(
+        "boot: the clock is set by NTP or the skip is honest",
+        ntp_ok or ntp_skip,
+        "no NTP line in the boot log",
+    )
+
+    lease_file = answers.get("network-file", "")
+    expect(
+        "boot: /etc/network contains the lease",
+        "address 10.0.2.15" in lease_file and "source dhcp" in lease_file,
+        lease_file.strip()[:160],
     )
 
     # --- the device
@@ -1938,6 +1986,37 @@ def main(argv: list) -> int:
         steps.append(("host", call))
         labels.append(None)
 
+    # The services of the boot (plan 2.8 E1): httpd, telnet and the lease
+    # of the network come up from /etc/init.d before a person types a line.
+    # The checks run here - host actions, no guest command - and the boot
+    # log below proves the clock or the honest skip.
+    def boot_httpd() -> None:
+        host["boot_page"] = host_get(fwd_port, "/")
+        host["boot_health"] = host_get(fwd_port, "/health")
+
+    def boot_telnet() -> None:
+        client = None
+        try:
+            client = Telnet(telnet_port)
+            client.wait("login: ")
+            host["boot_telnet"] = "login: " in client.text
+            client.send("root")
+            client.wait("password: ")
+            client.send("microos")
+            client.wait("microos> ")
+            client.send("logout")
+            client.wait("logout: the session ends", timeout=10.0)
+            host["boot_telnet_closed"] = client.closed()
+        except Exception as error:
+            host["boot_telnet_error"] = f"{type(error).__name__}: {error}"
+            host["boot_telnet"] = False
+        finally:
+            if client is not None:
+                client.close()
+
+    action(boot_httpd)
+    action(boot_telnet)
+
     command("netinfo", "netinfo")
     command("cat /etc/network", "network-file")
     command("ps", "ps")
@@ -1951,7 +2030,8 @@ def main(argv: list) -> int:
     command(f"wget http://10.0.2.2:{http.port}/half.bin /part.bin", "wget-resume")
 
     disk = os.path.join(tempfile.mkdtemp(prefix="microos-disk-"), "programs.img")
-    if not build_disk_image(disk):
+    boot_ntp = tls_state.get("ntp_port")
+    if not build_disk_image(disk, ntp_port=boot_ntp):
         disk = None
     tls_state["disk"] = disk is not None
 

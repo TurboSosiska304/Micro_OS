@@ -500,7 +500,13 @@ static int cmd_httpd(int argc, char **argv)
     if (net_http_server_running()) {
         /* One server is one port: a second `httpd` says where the page is and
          * leaves the server alone. Moving it is `httpd off` and then
-         * `httpd`. */
+         * `httpd`. The same port is an idempotent start - the boot may have
+         * brought it up already. */
+        if (argc == 1 || net_http_server_port() == port) {
+            kshell_printf("httpd: the page is on port %u\n", (unsigned)net_http_server_port());
+            return KSHELL_OK;
+        }
+
         kshell_printf("httpd: already on port %u\n", (unsigned)net_http_server_port());
         return KSHELL_OK;
     }

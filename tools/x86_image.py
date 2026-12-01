@@ -1241,6 +1241,17 @@ def build_image(
 
     entries.append(tree_text("/etc/setting", SETTING))
 
+    # The services of the boot (plan 2.8 E1): the network, the page of the
+    # state, the shell over the air and the clock come up from /etc/init.d,
+    # each in a task of its own, so a person finds the machine ready after
+    # the boot and not after a line typed at the prompt. The network comes
+    # first by name: the others wait on net_config_apply() when they touch
+    # the wire, and a line of the log says what happened.
+    entries.append(tree_text("/etc/init.d/network", "netinfo\n"))
+    entries.append(tree_text("/etc/init.d/httpd", "httpd 8080\n"))
+    entries.append(tree_text("/etc/init.d/telnet", "telnet on\n"))
+    entries.append(tree_text("/etc/init.d/ntp", "ntp\n"))
+
     # The accounts of the machine: the two files of ADR 0033, and the home
     # directory of the second user, so that `su - guest` has a directory to
     # enter. The hash of the password of root is written by this tool; the
