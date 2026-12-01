@@ -170,13 +170,42 @@ static int read_packet(struct mqtt_client *client, struct mqtt_packet *out)
     return MQTT_OK;
 }
 
-static void close_client(struct mqtt_client *client)
+static void session_close(struct mqtt_client *client)
 {
     if (client->socket != NULL) {
         k_socket_close(client->socket);
     }
 
+    client->socket = NULL;
+    client->connected = false;
+}
+
+static void close_client(struct mqtt_client *client)
+{
+    session_close(client);
     memset(client, 0, sizeof(*client));
+}
+
+static void remember_subscription(struct mqtt_client *client, const char *topic, int qos)
+{
+    k_size_t i;
+
+    for (i = 0; i < client->sub_count; i++) {
+        if (strcmp(client->subs[i].topic, topic) == 0) {
+            client->subs[i].qos = qos;
+            client->subs[i].active = true;
+            return;
+        }
+    }
+
+    if (client->sub_count < MQTT_SUB_MAX) {
+        struct mqtt_subscription *sub = &client->subs[client->sub_count++];
+
+        strncpy(sub->topic, topic, MQTT_TOPIC_MAX);
+        sub->topic[MQTT_TOPIC_MAX] = '\0';
+        sub->qos = qos;
+        sub->active = true;
+    }
 }
 
 /* --- the packet id --- */
@@ -256,6 +285,133 @@ static int wait_for_ack(struct mqtt_client *client, k_u8_t type, k_u16_t id)
     }
 }
 
+static int session_send_connect(struct mqtt_client *client)
+{
+    k_u8_t packet[MQTT_PACKET_MAX];
+    struct mqtt_packet answer;
+    k_size_t id_length = strlen(client->client_id);
+    k_size_t body_length;
+    k_size_t pos = 0;
+    int rc;
+
+    body_length = 2 + 4 + 1 + 1 + 2 + 2 + id_length;
+
+    packet[pos++] = 0x10;
+    pos += put_varint(packet + pos, body_length);
+    pos += put_string(packet + pos, "MQTT", 4);
+    packet[pos++] = 4;
+    packet[pos++] = 0x02; /* clean session */
+    pos += put_u16(packet + pos, client->keepalive_s);
+    pos += put_string(packet + pos, client->client_id, id_length);
+
+    rc = send_bytes(client, packet, pos);
+    if (rc != MQTT_OK) {
+        return rc;
+    }
+
+    rc = read_packet(client, &answer);
+    if (rc != MQTT_OK) {
+        return rc;
+    }
+
+    if (answer.type != 2 || answer.length != 2) {
+        return MQTT_ERROR;
+    }
+
+    if (answer.body[1] != 0) {
+        return MQTT_REFUSED;
+    }
+
+    client->last_sent_ms = k_sysinfo_uptime_ms();
+    client->connected = true;
+
+    return MQTT_OK;
+}
+
+static int session_restore_subscriptions(struct mqtt_client *client)
+{
+    k_size_t i;
+
+    for (i = 0; i < client->sub_count; i++) {
+        struct mqtt_subscription *sub = &client->subs[i];
+        int rc;
+
+        if (!sub->active) {
+            continue;
+        }
+
+        rc = mqtt_subscribe(client, sub->topic, sub->qos);
+        if (rc != MQTT_OK) {
+            return rc;
+        }
+    }
+
+    return MQTT_OK;
+}
+
+static int mqtt_reconnect(struct mqtt_client *client)
+{
+    k_u32_t delay;
+    int rc;
+
+    if (client == NULL || client->host[0] == '\0' || client->port == 0) {
+        return MQTT_INVALID;
+    }
+
+    if (client->reconnecting) {
+        return MQTT_ERROR;
+    }
+
+    client->reconnecting = true;
+    session_close(client);
+    client->reconnect_attempts++;
+
+    delay = client->backoff_ms;
+    if (delay < MQTT_BACKOFF_MIN_MS) {
+        delay = MQTT_BACKOFF_MIN_MS;
+    }
+    if (delay > MQTT_BACKOFF_MAX_MS) {
+        delay = MQTT_BACKOFF_MAX_MS;
+    }
+
+    k_sched_sleep_ms(delay);
+
+    client->backoff_ms = delay * 2u;
+    if (client->backoff_ms > MQTT_BACKOFF_MAX_MS) {
+        client->backoff_ms = MQTT_BACKOFF_MAX_MS;
+    }
+
+    client->socket = k_socket_connect(client->host, client->port, MQTT_TIMEOUT_MS);
+    if (client->socket == NULL) {
+        client->last_error = MQTT_ERROR;
+        client->reconnecting = false;
+        return MQTT_ERROR;
+    }
+
+    rc = session_send_connect(client);
+    if (rc != MQTT_OK) {
+        client->last_error = rc;
+        session_close(client);
+        client->reconnecting = false;
+        return rc;
+    }
+
+    rc = session_restore_subscriptions(client);
+    if (rc != MQTT_OK) {
+        client->last_error = rc;
+        session_close(client);
+        client->reconnecting = false;
+        return rc;
+    }
+
+    client->reconnects++;
+    client->last_error = MQTT_OK;
+    client->backoff_ms = MQTT_BACKOFF_MIN_MS;
+    client->reconnecting = false;
+
+    return MQTT_OK;
+}
+
 /* --- the session --- */
 
 int mqtt_connect(struct mqtt_client *client, const char *host, k_u16_t port, const char *client_id,
@@ -279,6 +435,22 @@ int mqtt_connect(struct mqtt_client *client, const char *host, k_u16_t port, con
 
     memset(client, 0, sizeof(*client));
 
+    {
+        k_size_t host_len = strlen(host);
+        if (host_len >= MQTT_HOST_MAX) {
+            return MQTT_INVALID;
+        }
+        memcpy(client->host, host, host_len + 1);
+    }
+    memcpy(client->client_id, client_id, id_length + 1);
+    client->port = port;
+    client->keepalive_s = keepalive_s;
+    client->backoff_ms = MQTT_BACKOFF_MIN_MS;
+    client->reconnect_attempts = 0;
+    client->reconnects = 0;
+    client->last_error = MQTT_OK;
+    client->reconnecting = false;
+
     /* The protocol name, the level, the flags, the clock and the client id. */
     body_length = 2 + 4 + 1 + 1 + 2 + 2 + id_length;
 
@@ -292,34 +464,39 @@ int mqtt_connect(struct mqtt_client *client, const char *host, k_u16_t port, con
 
     client->socket = k_socket_connect(host, port, MQTT_TIMEOUT_MS);
     if (client->socket == NULL) {
+        client->last_error = MQTT_ERROR;
         return MQTT_ERROR;
     }
 
     rc = send_bytes(client, packet, pos);
     if (rc != MQTT_OK) {
-        close_client(client);
+        client->last_error = rc;
+        session_close(client);
         return rc;
     }
 
     rc = read_packet(client, &answer);
     if (rc != MQTT_OK) {
-        close_client(client);
+        client->last_error = rc;
+        session_close(client);
         return rc;
     }
 
     if (answer.type != 2 || answer.length != 2) {
-        close_client(client);
+        client->last_error = MQTT_ERROR;
+        session_close(client);
         return MQTT_ERROR;
     }
 
     if (answer.body[1] != 0) {
-        close_client(client);
+        client->last_error = MQTT_REFUSED;
+        session_close(client);
         return MQTT_REFUSED;
     }
 
-    client->keepalive_s = keepalive_s;
     client->last_sent_ms = k_sysinfo_uptime_ms();
     client->connected = true;
+    client->last_error = MQTT_OK;
 
     return MQTT_OK;
 }
@@ -340,8 +517,8 @@ void mqtt_disconnect(struct mqtt_client *client)
     close_client(client);
 }
 
-int mqtt_publish(struct mqtt_client *client, const char *topic, const void *payload, k_size_t len,
-                 int qos)
+static int mqtt_publish_once(struct mqtt_client *client, const char *topic, const void *payload,
+                             k_size_t len, int qos)
 {
     k_u8_t packet[MQTT_PACKET_MAX];
     k_size_t topic_length;
@@ -350,31 +527,13 @@ int mqtt_publish(struct mqtt_client *client, const char *topic, const void *payl
     k_u16_t id = 0;
     int rc;
 
-    if (client == NULL || !client->connected || topic == NULL) {
-        return MQTT_INVALID;
-    }
-
-    if (qos < 0 || qos > 1) {
-        return MQTT_INVALID;
-    }
-
-    if (len > 0 && payload == NULL) {
-        return MQTT_INVALID;
-    }
-
     topic_length = strlen(topic);
-    if (topic_length == 0 || topic_length > MQTT_TOPIC_MAX || len > MQTT_PAYLOAD_MAX) {
-        return MQTT_TOO_LONG;
-    }
-
     body_length = 2 + topic_length + len + (qos == 1 ? 2 : 0);
 
-    /* The header is one byte and the length at most four. */
     if (body_length + 5 > sizeof(packet)) {
         return MQTT_TOO_LONG;
     }
 
-    /* PUBLISH is the one packet whose flags carry the QoS of the message. */
     packet[pos++] = (k_u8_t)(0x30 | (qos == 1 ? 0x02 : 0x00));
     pos += put_varint(packet + pos, body_length);
     pos += put_string(packet + pos, topic, topic_length);
@@ -395,13 +554,62 @@ int mqtt_publish(struct mqtt_client *client, const char *topic, const void *payl
     }
 
     if (qos == 1) {
-        return wait_for_ack(client, 4, id); /* PUBACK */
+        return wait_for_ack(client, 4, id);
     }
 
     return MQTT_OK;
 }
 
-int mqtt_subscribe(struct mqtt_client *client, const char *topic, int qos)
+int mqtt_publish(struct mqtt_client *client, const char *topic, const void *payload, k_size_t len,
+                 int qos)
+{
+    k_size_t topic_length;
+    int rc;
+
+    if (client == NULL || topic == NULL) {
+        return MQTT_INVALID;
+    }
+
+    if (!client->connected) {
+        if (client->reconnecting || client->host[0] == '\0') {
+            return MQTT_INVALID;
+        }
+        rc = mqtt_reconnect(client);
+        if (rc != MQTT_OK) {
+            return rc;
+        }
+    }
+
+    if (qos < 0 || qos > 1) {
+        return MQTT_INVALID;
+    }
+
+    if (len > 0 && payload == NULL) {
+        return MQTT_INVALID;
+    }
+
+    topic_length = strlen(topic);
+    if (topic_length == 0 || topic_length > MQTT_TOPIC_MAX || len > MQTT_PAYLOAD_MAX) {
+        return MQTT_TOO_LONG;
+    }
+
+    rc = mqtt_publish_once(client, topic, payload, len, qos);
+    if ((rc == MQTT_ERROR || rc == MQTT_NO_ANSWER) && !client->reconnecting) {
+        client->last_error = rc;
+        rc = mqtt_reconnect(client);
+        if (rc == MQTT_OK) {
+            rc = mqtt_publish_once(client, topic, payload, len, qos);
+        }
+    }
+
+    if (rc != MQTT_OK) {
+        client->last_error = rc;
+    }
+
+    return rc;
+}
+
+static int mqtt_subscribe_once(struct mqtt_client *client, const char *topic, int qos)
 {
     k_u8_t packet[MQTT_PACKET_MAX];
     k_size_t topic_length;
@@ -410,8 +618,45 @@ int mqtt_subscribe(struct mqtt_client *client, const char *topic, int qos)
     k_u16_t id;
     int rc;
 
-    if (client == NULL || !client->connected || topic == NULL) {
+    topic_length = strlen(topic);
+    body_length = 2 + 2 + topic_length + 1;
+    if (body_length + 5 > sizeof(packet)) {
+        return MQTT_TOO_LONG;
+    }
+
+    id = next_packet_id(client);
+
+    packet[pos++] = 0x82;
+    pos += put_varint(packet + pos, body_length);
+    pos += put_u16(packet + pos, id);
+    pos += put_string(packet + pos, topic, topic_length);
+    packet[pos++] = (k_u8_t)qos;
+
+    rc = send_bytes(client, packet, pos);
+    if (rc != MQTT_OK) {
+        return rc;
+    }
+
+    return wait_for_ack(client, 9, id);
+}
+
+int mqtt_subscribe(struct mqtt_client *client, const char *topic, int qos)
+{
+    k_size_t topic_length;
+    int rc;
+
+    if (client == NULL || topic == NULL) {
         return MQTT_INVALID;
+    }
+
+    if (!client->connected) {
+        if (client->reconnecting || client->host[0] == '\0') {
+            return MQTT_INVALID;
+        }
+        rc = mqtt_reconnect(client);
+        if (rc != MQTT_OK) {
+            return rc;
+        }
     }
 
     if (qos < 0 || qos > 1) {
@@ -423,29 +668,25 @@ int mqtt_subscribe(struct mqtt_client *client, const char *topic, int qos)
         return MQTT_TOO_LONG;
     }
 
-    /* The packet id, the filter and the QoS that is asked for. */
-    body_length = 2 + 2 + topic_length + 1;
-    if (body_length + 5 > sizeof(packet)) {
-        return MQTT_TOO_LONG;
+    rc = mqtt_subscribe_once(client, topic, qos);
+    if ((rc == MQTT_ERROR || rc == MQTT_NO_ANSWER) && !client->reconnecting) {
+        client->last_error = rc;
+        rc = mqtt_reconnect(client);
+        if (rc == MQTT_OK) {
+            rc = mqtt_subscribe_once(client, topic, qos);
+        }
     }
 
-    id = next_packet_id(client);
-
-    packet[pos++] = 0x82; /* SUBSCRIBE, the reserved flags are 0b0010 */
-    pos += put_varint(packet + pos, body_length);
-    pos += put_u16(packet + pos, id);
-    pos += put_string(packet + pos, topic, topic_length);
-    packet[pos++] = (k_u8_t)qos;
-
-    rc = send_bytes(client, packet, pos);
-    if (rc != MQTT_OK) {
-        return rc;
+    if (rc == MQTT_OK) {
+        remember_subscription(client, topic, qos);
+    } else {
+        client->last_error = rc;
     }
 
-    return wait_for_ack(client, 9, id); /* SUBACK */
+    return rc;
 }
 
-int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
+static int mqtt_poll_once(struct mqtt_client *client, struct mqtt_message *message)
 {
     struct mqtt_packet packet;
     k_size_t pos;
@@ -455,19 +696,11 @@ int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
     int qos;
     int rc;
 
-    if (client == NULL || !client->connected || message == NULL) {
-        return MQTT_INVALID;
-    }
-
     rc = read_packet(client, &packet);
     if (rc != MQTT_OK) {
         return rc;
     }
 
-    /*
-     * The acknowledgements and the keepalive are the business of the calls
-     * that asked for them. A packet that reaches the reader is a message.
-     */
     if (packet.type != 3) {
         if (packet.type == 4 || packet.type == 9 || packet.type == 13) {
             return 0;
@@ -477,7 +710,6 @@ int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
 
     qos = (packet.flags >> 1) & 0x03;
     if (qos > 1) {
-        /* QoS 2 has a handshake of its own, and the board does not need it. */
         return MQTT_INVALID;
     }
 
@@ -500,10 +732,6 @@ int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
                        packet.body[pos + topic_length + 1]);
     }
 
-    /*
-     * The packet id of a QoS 1 message sits between the topic and the
-     * payload, so the payload starts two bytes further, not the topic.
-     */
     pos += topic_length + (qos == 1 ? 2 : 0);
 
     payload_length = packet.length - pos;
@@ -524,7 +752,7 @@ int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
     if (qos == 1) {
         k_u8_t ack[4];
 
-        ack[0] = 0x40; /* PUBACK */
+        ack[0] = 0x40;
         ack[1] = 0x02;
         put_u16(ack + 2, id);
 
@@ -537,19 +765,84 @@ int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
     return 1;
 }
 
-int mqtt_ping(struct mqtt_client *client)
+int mqtt_poll(struct mqtt_client *client, struct mqtt_message *message)
 {
-    static const k_u8_t ping[2] = {0xc0, 0x00}; /* PINGREQ */
+    int rc;
 
-    if (client == NULL || !client->connected) {
+    if (client == NULL || message == NULL) {
         return MQTT_INVALID;
     }
+
+    if (!client->connected) {
+        if (client->reconnecting || client->host[0] == '\0') {
+            return MQTT_INVALID;
+        }
+        rc = mqtt_reconnect(client);
+        if (rc != MQTT_OK) {
+            return rc;
+        }
+    }
+
+    rc = mqtt_poll_once(client, message);
+    if (rc == MQTT_ERROR && !client->reconnecting) {
+        client->last_error = rc;
+        rc = mqtt_reconnect(client);
+        if (rc == MQTT_OK) {
+            return 0;
+        }
+    }
+
+    if (rc < 0) {
+        client->last_error = rc;
+    }
+
+    return rc;
+}
+
+static int mqtt_ping_once(struct mqtt_client *client)
+{
+    static const k_u8_t ping[2] = {0xc0, 0x00};
 
     if (send_bytes(client, ping, sizeof(ping)) != MQTT_OK) {
         return MQTT_ERROR;
     }
 
-    return wait_for_ack(client, 13, 0); /* PINGRESP */
+    return wait_for_ack(client, 13, 0);
+}
+
+int mqtt_ping(struct mqtt_client *client)
+{
+    int rc;
+
+    if (client == NULL) {
+        return MQTT_INVALID;
+    }
+
+    if (!client->connected) {
+        if (client->reconnecting || client->host[0] == '\0') {
+            return MQTT_INVALID;
+        }
+        rc = mqtt_reconnect(client);
+        if (rc != MQTT_OK) {
+            return rc;
+        }
+    }
+
+    rc = mqtt_ping_once(client);
+    if ((rc == MQTT_ERROR || rc == MQTT_NO_ANSWER) && !client->reconnecting) {
+        client->last_error = rc;
+        rc = mqtt_reconnect(client);
+        if (rc == MQTT_OK) {
+            /* A fresh session is already alive; a PING is not required. */
+            return MQTT_OK;
+        }
+    }
+
+    if (rc != MQTT_OK) {
+        client->last_error = rc;
+    }
+
+    return rc;
 }
 
 int mqtt_keepalive(struct mqtt_client *client)
@@ -558,8 +851,16 @@ int mqtt_keepalive(struct mqtt_client *client)
     k_u64_t elapsed_ms;
     int rc;
 
-    if (client == NULL || !client->connected) {
+    if (client == NULL) {
         return MQTT_INVALID;
+    }
+
+    if (!client->connected) {
+        if (client->reconnecting || client->host[0] == '\0') {
+            return MQTT_INVALID;
+        }
+        rc = mqtt_reconnect(client);
+        return rc == MQTT_OK ? 1 : rc;
     }
 
     if (client->keepalive_s == 0) {

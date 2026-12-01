@@ -67,10 +67,10 @@ option(MICRO_OS_WIFI "the WiFi station" OFF)
 # The network of the machine (K6): the port has its own IPv4 stack and a
 # virtio-net driver (src/net.c, src/virtio_net.c), which are always part of
 # the image and cost nothing when QEMU was given no card. This switch adds
-# the commands of components/net - `http`, `httpd` and `ntp` - on top of that
+# the commands of components/net - `http`, `httpd`, `ntp` and `mqtt` - on top of that
 # stack. It is off by default: the smoke test of the machine keeps the same
 # command list, and `make x86-net-smoke` builds a second image with it on.
-option(MICRO_OS_X86_NET "the http, httpd and ntp commands of components/net" OFF)
+option(MICRO_OS_X86_NET "the http, httpd, ntp and mqtt commands of components/net" OFF)
 
 # The policy of the signed image (ADR 0020): on, the loader refuses an image
 # that did not pass and no byte of it runs; off, the loader still verifies,
@@ -256,6 +256,7 @@ if(MICRO_OS_X86_NET)
         "${NET_DIR}/src/ntp.c"
         "${NET_DIR}/src/net_http_server.c"
         "${NET_DIR}/src/httpd.c"
+        "${NET_DIR}/src/mqtt.c"
         "${NET_DIR}/src/tls.c"
         "${NET_DIR}/src/tls_server.c"
         # The update over the network: the download and its check are
@@ -1721,7 +1722,7 @@ target_compile_definitions(microos64 PRIVATE
     MICRO_OS_NET_HTTP=$<BOOL:${MICRO_OS_X86_NET}>
     MICRO_OS_NET_HTTP_SERVER=$<BOOL:${MICRO_OS_X86_NET}>
     MICRO_OS_NET_NTP=$<BOOL:${MICRO_OS_X86_NET}>
-    MICRO_OS_NET_MQTT=0
+    MICRO_OS_NET_MQTT=$<BOOL:${MICRO_OS_X86_NET}>
     MICRO_OS_TLS=$<BOOL:${MICRO_OS_X86_NET}>
     MICRO_OS_TELNET=$<BOOL:${MICRO_OS_TELNET}>
     MICRO_OS_WIFI=$<BOOL:${MICRO_OS_WIFI}>

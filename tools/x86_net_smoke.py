@@ -66,6 +66,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mqtt_broker import MqttBroker  # noqa: E402
+
 # The prompt of the shell. It is written in one call, so a line of another
 # task never splits it and the answers can be separated by it.
 PROMPT = "microos> "
@@ -1326,6 +1329,22 @@ def check(output: str, answers: dict, host: dict, dns_name: str | None, commands
                 f"{match.group(1)} asked, {match.group(2)} hit",
             )
 
+    # --- MQTT: a broker of the host, a break, a reconnect, a restored subscription
+    mqtt = answers.get("mqtt-reconnect", "")
+    expect("mqtt: the command reaches phase1", "mqtt: phase1 ok" in mqtt, mqtt.strip())
+    expect("mqtt: the broker received the first publish",
+           bool(host.get("mqtt_phase1")), str(host.get("mqtt_phase1_detail", "")))
+    expect("mqtt: the broker broke the connection", host.get("mqtt_dropped", 0) >= 1,
+           str(host.get("mqtt_dropped", 0)))
+    expect("mqtt: the client reconnected",
+           "mqtt: reconnected" in mqtt and host.get("mqtt_connects", 0) >= 2,
+           mqtt.strip() + " connects=" + str(host.get("mqtt_connects", 0)))
+    expect("mqtt: the broker received the second publish",
+           bool(host.get("mqtt_phase2")), str(host.get("mqtt_phase2_detail", "")))
+    expect("mqtt: the subscription was restored after reconnect",
+           bool(host.get("mqtt_resub")), str(host.get("mqtt_resub_detail", "")))
+    expect("mqtt: the command reaches phase2", "mqtt: phase2 ok" in mqtt, mqtt.strip())
+
     # --- the shell over the air (ADR 0033): the door of the socket
     error = host.get("telnet_error")
     expect("telnet: a session opens over the socket", error is None, str(error))
@@ -1532,7 +1551,7 @@ def resolvable_name() -> str | None:
 
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(description="the network smoke test of the x86-64 port")
-    parser.add_argument("--timeout", type=float, default=150.0, help="the seconds the machine gets")
+    parser.add_argument("--timeout", type=float, default=180.0, help="the seconds the machine gets")
     parser.add_argument("--verbose", action="store_true", help="print the console of the machine")
     args = parser.parse_args(argv)
 
@@ -1566,6 +1585,14 @@ def main(argv: list) -> int:
     http = HttpServer(repository)
     udp.start()
     http.start()
+
+    # The MQTT broker of the reconnect gate: the machine connects, publishes,
+    # the broker drops the connection, the client reconnects with backoff and
+    # publishes again. The broker records subscriptions so the restore is a
+    # fact, not a claim.
+    mqtt_broker = MqttBroker()
+    mqtt_broker.drop_after_publish = b"phase1"
+    mqtt_broker.start()
 
     # --- the servers of TLS (ADR 0024 §3), when the host can make a
     # certificate. Three certificates and one NTP answer: the store of the
@@ -2033,6 +2060,9 @@ def main(argv: list) -> int:
     action(fetch_after_close)
     command("netinfo", "netinfo-after")
 
+    # --- MQTT: reconnect and a restored subscription (the broker of the host)
+    command(f"mqtt reconnect 10.0.2.2 {mqtt_broker.port} test/recon", "mqtt-reconnect")
+
     # --- the shell over the air: the password of the socket, not of the UART
     action(telnet_root)
     action(telnet_refused)
@@ -2074,6 +2104,7 @@ def main(argv: list) -> int:
         sink.close()
         udp.close()
         http.close()
+        mqtt_broker.close()
         for server in tls_servers:
             server.close()
         if ntp is not None:
@@ -2098,6 +2129,15 @@ def main(argv: list) -> int:
         if position < len(blocks):
             answers[label] = blocks[position]
             position += 1
+
+    host["mqtt_connects"] = mqtt_broker.connects
+    host["mqtt_dropped"] = mqtt_broker.dropped
+    host["mqtt_phase1"] = mqtt_broker.has_publish(b"phase1")
+    host["mqtt_phase2"] = mqtt_broker.has_publish(b"phase2")
+    host["mqtt_resub"] = mqtt_broker.has_subscribe(connect=2)
+    host["mqtt_phase1_detail"] = f"connects={mqtt_broker.connects} publishes={len(mqtt_broker.publishes)}"
+    host["mqtt_phase2_detail"] = f"connects={mqtt_broker.connects} publishes={len(mqtt_broker.publishes)}"
+    host["mqtt_resub_detail"] = f"subscribes={len(mqtt_broker.subscribes)}"
 
     checks, notes = check(output, answers, host, dns_name,
                           commands=sum(1 for k, _ in steps if k == "cmd"), tls_state=tls_state)

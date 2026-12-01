@@ -20,6 +20,7 @@
 #include "kernel/errno.h"
 #include "kernel/log.h"
 #include "kernel/net.h"
+#include "kernel/sched.h"
 #include "kernel/vfs.h"
 #include "kshell/kshell.h"
 #include "net/httpd.h"
@@ -955,7 +956,78 @@ static int cmd_ntp(int argc, char **argv)
  * One message and out: the command is a way to send a word to a broker from a
  * script or from the console, not a client that lives in the board. The
  * keepalive is zero because the session lasts exactly one packet.
+ *
+ * The `reconnect` form is the e2e gate of the session: it connects, subscribes,
+ * publishes, waits for the broker to break the wire, lets the client recover
+ * with its own backoff, and publishes again. The broker of the test controls
+ * the break and checks that the subscription came back.
  */
+static int cmd_mqtt_reconnect(const char *host, k_u16_t port, const char *topic)
+{
+    struct mqtt_client client;
+    struct mqtt_message message;
+    k_u32_t waited = 0;
+    int rc;
+
+    rc = mqtt_connect(&client, host, port, "microos-recon", 2);
+    if (rc != MQTT_OK) {
+        kshell_printf("mqtt: %s: %s\n", host,
+                      rc == MQTT_REFUSED ? "the broker refused the client"
+                                         : "no session with the broker");
+        return KSHELL_ERROR;
+    }
+
+    rc = mqtt_subscribe(&client, topic, 0);
+    if (rc != MQTT_OK) {
+        mqtt_disconnect(&client);
+        kshell_printf("mqtt: subscribe failed (%d)\n", rc);
+        return KSHELL_ERROR;
+    }
+
+    rc = mqtt_publish(&client, topic, "phase1", 6, 0);
+    if (rc != MQTT_OK) {
+        mqtt_disconnect(&client);
+        kshell_printf("mqtt: phase1 publish failed (%d)\n", rc);
+        return KSHELL_ERROR;
+    }
+
+    kshell_printf("mqtt: phase1 ok\n");
+
+    while (waited < 30000u) {
+        rc = mqtt_poll(&client, &message);
+        if (rc == 1) {
+            /* The broker may echo a message; the gate cares that the session
+             * is alive, so a message is not a failure. */
+        }
+
+        rc = mqtt_keepalive(&client);
+        if (rc < 0 && client.reconnects == 0) {
+            /* keepalive tried and failed; the reconnect loop below will
+             * notice through reconnects/connected. */
+        }
+
+        if (client.reconnects > 0 && client.connected) {
+            rc = mqtt_publish(&client, topic, "phase2", 6, 0);
+            if (rc == MQTT_OK) {
+                kshell_printf("mqtt: reconnected attempts=%u reconnects=%u\n",
+                              (unsigned)client.reconnect_attempts, (unsigned)client.reconnects);
+                kshell_printf("mqtt: phase2 ok\n");
+                mqtt_disconnect(&client);
+                return KSHELL_OK;
+            }
+        }
+
+        k_sched_sleep_ms(100);
+        waited += 100;
+    }
+
+    kshell_printf("mqtt: reconnect timeout attempts=%u reconnects=%u last=%d\n",
+                  (unsigned)client.reconnect_attempts, (unsigned)client.reconnects,
+                  client.last_error);
+    mqtt_disconnect(&client);
+    return KSHELL_ERROR;
+}
+
 static int cmd_mqtt(int argc, char **argv)
 {
     struct mqtt_client client;
@@ -963,8 +1035,17 @@ static int cmd_mqtt(int argc, char **argv)
     k_size_t length;
     int rc;
 
+    if (argc == 5 && strcmp(argv[1], "reconnect") == 0) {
+        if (!parse_port(argv[3], &port)) {
+            kshell_printf("usage: mqtt reconnect <host> <port> <topic>\n");
+            return KSHELL_USAGE;
+        }
+        return cmd_mqtt_reconnect(argv[2], port, argv[4]);
+    }
+
     if (argc != 5 || !parse_port(argv[2], &port)) {
         kshell_printf("usage: mqtt <host> <port> <topic> <message>\n");
+        kshell_printf("       mqtt reconnect <host> <port> <topic>\n");
         return KSHELL_USAGE;
     }
 
@@ -1018,7 +1099,9 @@ int net_register(void)
                           cmd_httpd);
 #endif
 #if MICRO_OS_NET_MQTT
-    rc |= kshell_register("mqtt", "publish over MQTT: mqtt <host> <port> <topic> <message>",
+    rc |= kshell_register("mqtt",
+                          "publish over MQTT: mqtt <host> <port> <topic> <message>"
+                          " | mqtt reconnect <host> <port> <topic>",
                           cmd_mqtt);
 #endif
 

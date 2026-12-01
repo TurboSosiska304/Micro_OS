@@ -30,6 +30,14 @@
 #define MQTT_TOPIC_MAX 128
 #define MQTT_PAYLOAD_MAX 256
 #define MQTT_CLIENT_ID_MAX 32
+#define MQTT_HOST_MAX 128
+
+/* The subscriptions the client restores after a reconnect. */
+#define MQTT_SUB_MAX 8
+
+/* The backoff of a reconnect: 1 s, 2 s, 4 s, and 4 s from there on. */
+#define MQTT_BACKOFF_MIN_MS 1000u
+#define MQTT_BACKOFF_MAX_MS 4000u
 
 /* The largest packet the reader accepts: the body of a PUBLISH and its head. */
 #define MQTT_PACKET_MAX (MQTT_TOPIC_MAX + MQTT_PAYLOAD_MAX + 32)
@@ -41,10 +49,19 @@
 #define MQTT_NO_ANSWER (-4) /* the broker said nothing in time */
 #define MQTT_REFUSED (-5)   /* the broker refused the session or a subscription */
 
+/* One subscription to restore after a reconnect. */
+struct mqtt_subscription {
+    char topic[MQTT_TOPIC_MAX + 1];
+    int qos;
+    bool active;
+};
+
 /*
  * The session and the packet buffer of the reader. A caller starts with
  * `mqtt_connect`, which fills the whole structure, and ends with
- * `mqtt_disconnect`; nothing else in it is for the caller to touch.
+ * `mqtt_disconnect`. The connection parameters, the subscriptions and the
+ * reconnect counters are kept so the client can recover a broken session by
+ * itself.
  */
 struct mqtt_client {
     k_socket_t *socket;
@@ -53,6 +70,22 @@ struct mqtt_client {
     k_u16_t keepalive_s;
     k_u64_t last_sent_ms;
     bool connected;
+
+    /* The address of the broker, kept for a reconnect. */
+    char host[MQTT_HOST_MAX];
+    k_u16_t port;
+    char client_id[MQTT_CLIENT_ID_MAX + 1];
+
+    /* Subscriptions restored after a reconnect. */
+    struct mqtt_subscription subs[MQTT_SUB_MAX];
+    k_size_t sub_count;
+
+    /* The status of the reconnect, readable by the caller. */
+    k_u32_t reconnect_attempts;
+    k_u32_t reconnects;
+    int last_error;
+    k_u32_t backoff_ms;
+    bool reconnecting;
 };
 
 /* One message that came from the broker, in the buffers of the client. */
