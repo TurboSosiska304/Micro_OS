@@ -102,6 +102,24 @@ static inline void dda_step(gfx3d_dda *d, gfx3d_wide_t area)
         d->err += area;
     }
 }
+
+/* Advance by n pixels in x. Used once per row to skip the head of the span
+ * without stepping the DDA per pixel. */
+static inline void dda_advance(gfx3d_dda *d, int32_t n, gfx3d_wide_t area)
+{
+    __int128 err = (__int128)d->err + (__int128)n * (gfx3d_wide_t)d->step_err;
+    __int128 val = (__int128)d->val + (__int128)n * (gfx3d_wide_t)d->step_val;
+    __int128 adj = err / (__int128)area;
+    __int128 rem = err % (__int128)area;
+
+    if (rem < 0) {
+        adj -= 1;
+        rem += area;
+    }
+    val += adj;
+    d->val = (int32_t)val;
+    d->err = (gfx3d_wide_t)rem;
+}
 #else
 #error "the rasterizer needs 128-bit arithmetic for the barycentric weights"
 #endif
@@ -312,6 +330,35 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
         gfx3d_dda gdda;
         gfx3d_dda bdda;
 
+        {
+            int32_t dx = 0;
+            gfx3d_wide_t ws[3] = {w0, w1, w2};
+            gfx3d_wide_t ss[3] = {step_x_w0, step_x_w1, step_x_w2};
+            int edge;
+
+            for (edge = 0; edge < 3; edge++) {
+                if (ws[edge] < 0) {
+                    int32_t need;
+
+                    if (ss[edge] <= 0) {
+                        dx = (max_x - min_x) + 1;
+                        break;
+                    }
+                    need = (int32_t)((-ws[edge] + ss[edge] - 1) / ss[edge]);
+                    if (need > dx) {
+                        dx = need;
+                    }
+                }
+            }
+            x = min_x + dx;
+            if (x > max_x) {
+                goto next_row;
+            }
+            w0 = w0_row + (gfx3d_wide_t)dx * step_x_w0;
+            w1 = w1_row + (gfx3d_wide_t)dx * step_x_w1;
+            w2 = w2_row + (gfx3d_wide_t)dx * step_x_w2;
+        }
+
         dda_init(&zdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0.z, v1.z, v2.z, area);
         dda_init(&rdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2,
                  (int32_t)gfx3d_rgb565_r(v0.color), (int32_t)gfx3d_rgb565_r(v1.color),
@@ -322,18 +369,6 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
         dda_init(&bdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2,
                  (int32_t)gfx3d_rgb565_b(v0.color), (int32_t)gfx3d_rgb565_b(v1.color),
                  (int32_t)gfx3d_rgb565_b(v2.color), area);
-
-        x = min_x;
-        while (x <= max_x && (w0 < 0 || w1 < 0 || w2 < 0)) {
-            w0 += step_x_w0;
-            w1 += step_x_w1;
-            w2 += step_x_w2;
-            dda_step(&zdda, area);
-            dda_step(&rdda, area);
-            dda_step(&gdda, area);
-            dda_step(&bdda, area);
-            x++;
-        }
         for (; x <= max_x; x++) {
             if (w0 < 0 || w1 < 0 || w2 < 0) {
                 break;
@@ -356,6 +391,7 @@ void gfx3d_draw_triangle(gfx3d_target *target, gfx3d_vertex v0, gfx3d_vertex v1,
             dda_step(&bdda, area);
         }
 
+    next_row:
         w0_row += step_y_w0;
         w1_row += step_y_w1;
         w2_row += step_y_w2;
@@ -669,6 +705,35 @@ void gfx3d_draw_triangle_textured(gfx3d_target *target, const gfx3d_texture *tex
         gfx3d_dda uowdda;
         gfx3d_dda vowdda;
 
+        {
+            int32_t dx = 0;
+            gfx3d_wide_t ws[3] = {w0, w1, w2};
+            gfx3d_wide_t ss[3] = {step_x_w0, step_x_w1, step_x_w2};
+            int edge;
+
+            for (edge = 0; edge < 3; edge++) {
+                if (ws[edge] < 0) {
+                    int32_t need;
+
+                    if (ss[edge] <= 0) {
+                        dx = (max_x - min_x) + 1;
+                        break;
+                    }
+                    need = (int32_t)((-ws[edge] + ss[edge] - 1) / ss[edge]);
+                    if (need > dx) {
+                        dx = need;
+                    }
+                }
+            }
+            x = min_x + dx;
+            if (x > max_x) {
+                goto next_row;
+            }
+            w0 = w0_row + (gfx3d_wide_t)dx * step_x_w0;
+            w1 = w1_row + (gfx3d_wide_t)dx * step_x_w1;
+            w2 = w2_row + (gfx3d_wide_t)dx * step_x_w2;
+        }
+
         dda_init(&zdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0.z, v1.z, v2.z, area);
         dda_init(&iwdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0.inv_w, v1.inv_w, v2.inv_w,
                  area);
@@ -676,18 +741,6 @@ void gfx3d_draw_triangle_textured(gfx3d_target *target, const gfx3d_texture *tex
                  area);
         dda_init(&vowdda, w0, w1, w2, step_x_w0, step_x_w1, step_x_w2, v0_vow, v1_vow, v2_vow,
                  area);
-
-        x = min_x;
-        while (x <= max_x && (w0 < 0 || w1 < 0 || w2 < 0)) {
-            w0 += step_x_w0;
-            w1 += step_x_w1;
-            w2 += step_x_w2;
-            dda_step(&zdda, area);
-            dda_step(&iwdda, area);
-            dda_step(&uowdda, area);
-            dda_step(&vowdda, area);
-            x++;
-        }
         for (; x <= max_x; x++) {
             if (w0 < 0 || w1 < 0 || w2 < 0) {
                 break;
@@ -715,6 +768,7 @@ void gfx3d_draw_triangle_textured(gfx3d_target *target, const gfx3d_texture *tex
             dda_step(&vowdda, area);
         }
 
+    next_row:
         w0_row += step_y_w0;
         w1_row += step_y_w1;
         w2_row += step_y_w2;
