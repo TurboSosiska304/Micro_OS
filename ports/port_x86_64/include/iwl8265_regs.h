@@ -41,6 +41,7 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define IWL8265_CSR_EEPROM_REG 0x02Cu
 #define IWL8265_CSR_EEPROM_GP 0x030u
 #define IWL8265_CSR_OTP_GP_REG 0x034u
+#define IWL8265_CSR_GIO_REG 0x03Cu
 #define IWL8265_CSR_MBOX_SET_REG 0x088u
 #define IWL8265_CSR_GIO_CHICKEN_BITS 0x100u
 #define IWL8265_CSR_DBG_HPET_MEM_REG 0x240u
@@ -50,6 +51,7 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define IWL8265_HW_IF_HAP_WAKE_L1A 0x00080000u   /* bit 19: wake the PCIe link */
 #define IWL8265_HW_IF_EEPROM_OWN_SEM 0x00200000u /* bit 21: status, read only */
 #define IWL8265_HW_IF_NIC_READY 0x00400000u      /* bit 22: PCI owns the card */
+#define IWL8265_HW_IF_PREPARE 0x08000000u        /* bit 27: ask the ME to let go */
 #define IWL8265_HW_IF_PERSIST_MODE 0x40000000u   /* bit 30: keep the setup in S3 */
 
 /* CSR_MBOX_SET_REG is a set-to-one mailbox: write the bit, never a read-back. */
@@ -80,6 +82,7 @@ static inline bool iwl8265_garbage_word(k_u32_t value)
 
 /* Bits of the two chicken registers and the PCIe link power register. */
 #define IWL8265_GIO_CHICKEN_L1A_NO_L0S_RX 0x00800000u /* bit 23 */
+#define IWL8265_GIO_VAL_L0S_DISABLED 0x00000002u      /* CSR_GIO_REG bit 1 */
 #define IWL8265_DBG_HPET_MEM_VALUE 0xFFFF0000u
 #define IWL8265_LINK_PWR_MGMT_DISABLED 0x80000000u /* bit 31: disable link PM */
 
@@ -140,6 +143,7 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 #define IWL8265_APMG_CLK_DIS_REG (IWL8265_APMG_BASE + 0x0008u)
 #define IWL8265_APMG_PS_CTRL_REG (IWL8265_APMG_BASE + 0x000Cu)
 #define IWL8265_APMG_PCIDEV_STT_REG (IWL8265_APMG_BASE + 0x0010u)
+#define IWL8265_APMG_RTC_INT_STT_REG (IWL8265_APMG_BASE + 0x001Cu)
 
 /* Clock request bits written to APMG_CLK_EN_REG / APMG_CLK_CTRL_REG. */
 #define IWL8265_APMG_CLK_VAL_DMA_CLK_RQT 0x00000200u
@@ -149,6 +153,10 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 #define IWL8265_APMG_PS_CTRL_MSK_PWR_SRC 0x03000000u
 #define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN 0x00000000u
 #define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX 0x02000000u
+
+/* APMG state bits: keep the link away from L1-active, clear the RF-kill latch. */
+#define IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS 0x00000800u
+#define IWL8265_APMG_RTC_INT_STT_RFKILL 0x10000000u
 
 /* --- HBUS: the door to the PRPH and the SRAM of the device ----------------- */
 
@@ -182,8 +190,13 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
  * callbacks are an argument of a header-only primitive.
  *
  * "ticks" are the milliseconds of port_x86_64_ticks(), so the budget and the
- * spent time have the same unit. `last` and `spent` are written on both
- * paths, so a caller can log the exact register, value and timeout.
+ * spent time have the same unit. `now_us` is the same clock in microseconds,
+ * where the port has one: W3 of the WiFi ladder is the number of microseconds
+ * a register took to answer, which a millisecond tick cannot name on a card
+ * that answers in twenty of them. It is zero - and the wait logs no
+ * microseconds - on a port or a mock without the finer clock.
+ * `last` and `spent` are written on both paths, so a caller can log the exact
+ * register, value and timeout.
  */
 typedef k_u32_t (*iwl8265_mmio_read_t)(k_u32_t offset, void *opaque);
 typedef void (*iwl8265_mmio_write_t)(k_u32_t offset, k_u32_t value, void *opaque);
@@ -194,6 +207,7 @@ struct iwl8265_wait_io {
     iwl8265_mmio_write_t write;
     iwl8265_ticks_t ticks;
     void *opaque;
+    iwl8265_ticks_t now_us;
 };
 
 static inline bool iwl8265_wait_bits(const struct iwl8265_wait_io *io, k_u32_t offset, k_u32_t mask,

@@ -983,6 +983,11 @@ X86_ISO_BOOTLOADER ?= auto
 # objects fits in 8 MiB, so the medium carries the smaller one and the disk
 # of the machine keeps its 16.
 X86_ISO_ROOT := $(X86_ISO_BUILD)/root.img
+# A file of the person's in the read-only root of the medium - the ucode of
+# the radio, which is not ours to keep in the tree and which the driver reads
+# through the VFS: `make x86-iso X86_ISO_EXTRA='--file
+# /etc/firmware/iwlwifi-8265-36.ucode=/path/to/iwlwifi-8265-36.ucode'`.
+X86_ISO_EXTRA ?=
 
 x86-iso: x86-disk build
 	# The root image must end below KERNEL_PHYS (16 MiB): a module that lies
@@ -992,7 +997,7 @@ x86-iso: x86-disk build
 	# module, and twelve megabytes leave the room for the programs of the
 	# release and the store of roots with three megabytes to spare.
 	python3 tools/x86_image.py --image $(X86_ISO_ROOT) --build $(X86_BUILD) \
-		--mkfs build-host/tools/microos_mkfs --size-mb 32
+		--mkfs build-host/tools/microos_mkfs --size-mb 32 $(X86_ISO_EXTRA)
 	python3 tools/x86_iso.py --loader $(X86_BUILD)/loader32.elf \
 		--kernel $(X86_BUILD)/microos64.bin --root $(X86_ISO_ROOT) \
 		--out $(X86_ISO_IMAGE) --stage $(X86_ISO_BUILD)/iso \

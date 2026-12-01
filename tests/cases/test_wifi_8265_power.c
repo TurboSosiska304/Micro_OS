@@ -72,7 +72,7 @@ static void test_power_order(void)
     ktest_begin("wifi: the bounded power sequence writes ownership before clocks");
     memset(&fake, 0, sizeof(fake));
     fake.ready = true;
-    io = (struct iwl8265_wait_io){power_read, power_write, power_ticks, &fake};
+    io = (struct iwl8265_wait_io){power_read, power_write, power_ticks, &fake, NULL};
 
     KT_CHECK_INT_EQ(wifi_8265_power_sequence(&io, &hw_config, &gp), KERR_NONE);
     KT_CHECK(hw_config & IWL8265_HW_IF_PERSIST_MODE);
@@ -117,7 +117,7 @@ static void test_power_timeout(void)
 
     ktest_begin("wifi: a card that never owns the semaphore stops at the bound");
     memset(&fake, 0, sizeof(fake));
-    io = (struct iwl8265_wait_io){power_read, power_write, power_ticks, &fake};
+    io = (struct iwl8265_wait_io){power_read, power_write, power_ticks, &fake, NULL};
 
     KT_CHECK_INT_EQ(wifi_8265_power_sequence(&io, &hw_config, &gp), KERR_IO);
     KT_CHECK_INT_EQ(fake.ticks, 56u);
