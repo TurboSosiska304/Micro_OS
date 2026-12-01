@@ -85,6 +85,7 @@ bool gpu_intel_test_slot_mapped(int slot_index);
 k_u64_t gpu_intel_test_slot_base(int slot_index);
 int gpu_intel_test_flip_active(void);
 const char *gpu_intel_test_present_detail(void);
+void gpu_intel_test_slots_describe(char *out, k_size_t out_size);
 bool gpu_intel_test_slot_unmap(int slot_index);
 void gpu_intel_test_slot_fake(int slot_index, k_u64_t base, k_u32_t gtt_start, k_u32_t pages);
 void gpu_intel_test_slot_fake_non_identity(int slot_index, k_u64_t base, k_u32_t gtt_start,

@@ -890,6 +890,49 @@ static bool gpu_intel_slot_unmap(int slot_index)
     return true;
 }
 
+static void gpu_intel_slots_describe(char *out, k_size_t out_size)
+{
+    int slot_index;
+    k_size_t used = 0u;
+    int written;
+
+    if (out == NULL || out_size == 0u) {
+        return;
+    }
+    written = snprintf(out, out_size, "%u slots:", (unsigned)GPU_INTEL_FLIP_SURFACES);
+    if (written < 0) {
+        out[0] = '\0';
+        return;
+    }
+    used = (k_size_t)written < out_size ? (k_size_t)written : out_size - 1u;
+
+    for (slot_index = 0; slot_index < (int)GPU_INTEL_FLIP_SURFACES; slot_index++) {
+        const struct gpu_intel_flip_slot *slot = &s_flip.slots[slot_index];
+
+        if (used + 1u >= out_size) {
+            break;
+        }
+        if (!slot->mapped) {
+            written = snprintf(out + used, out_size - used, " [%d free run=%u..%u]", slot_index,
+                               (unsigned)slot->run.start,
+                               slot->run.count != 0u ? (unsigned)(slot->run.start + slot->run.count - 1u)
+                                                     : (unsigned)slot->run.start);
+        } else {
+            written = snprintf(out + used, out_size - used,
+                               " [%d src=0x%llx gtt=%u..%u phys=0x%llx%s%s]", slot_index,
+                               (unsigned long long)slot->base, (unsigned)slot->run.start,
+                               (unsigned)(slot->run.start + slot->run.count - 1u),
+                               slot->physical != NULL ? (unsigned long long)slot->physical[0] : 0ull,
+                               slot->identity ? " identity" : "",
+                               s_flip.active == slot_index ? " active" : "");
+        }
+        if (written < 0) {
+            break;
+        }
+        used += (k_size_t)written < (out_size - used) ? (k_size_t)written : (out_size - used - 1u);
+    }
+    out[out_size - 1u] = '\0';
+}
 
 static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct k_fb_surface *src)
 {
@@ -966,13 +1009,19 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
         }
         if (victim >= 0) {
             if (victim == s_flip.active && !gpu_intel_present_restore(info)) {
+                char slots[192];
+
+                gpu_intel_slots_describe(slots, sizeof(slots));
                 (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                               "cannot evict active slot %d: plane restore failed", victim);
+                               "cannot evict active slot %d: plane restore failed; %s", victim, slots);
                 return KERR_NOTSUP;
             }
             if (!gpu_intel_slot_unmap(victim)) {
+                char slots[192];
+
+                gpu_intel_slots_describe(slots, sizeof(slots));
                 (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                               "cannot reuse slot %d: GGTT restore failed", victim);
+                               "cannot reuse slot %d: GGTT restore failed; %s", victim, slots);
                 return KERR_NOTSUP;
             }
             kinfo("gpu: ggtt: reused slot %d for a new source", victim);
@@ -980,8 +1029,11 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
         }
     }
     if (free_slot < 0) {
+        char slots[192];
+
+        gpu_intel_slots_describe(slots, sizeof(slots));
         (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                       "both GGTT slots are already mapped");
+                       "no GGTT slot for a new source; %s", slots);
         return KERR_NOTSUP;
     }
     if (((k_u64_t)(uintptr_t)src->base & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u) {
@@ -2399,6 +2451,11 @@ const char *gpu_intel_test_present_detail(void)
     return s_present_detail;
 }
 
+void gpu_intel_test_slots_describe(char *out, k_size_t out_size)
+{
+    gpu_intel_slots_describe(out, out_size);
+}
+
 bool gpu_intel_test_slot_unmap(int slot_index)
 {
     return gpu_intel_slot_unmap(slot_index);
@@ -2502,8 +2559,11 @@ int gpu_intel_test_map_source(k_u64_t base)
         }
         if (victim >= 0) {
             if (!gpu_intel_slot_unmap(victim)) {
+                char slots[192];
+
+                gpu_intel_slots_describe(slots, sizeof(slots));
                 (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                               "cannot reuse slot %d: GGTT restore failed", victim);
+                               "cannot reuse slot %d: GGTT restore failed; %s", victim, slots);
                 return KERR_NOTSUP;
             }
             free_slot = victim;
@@ -2511,8 +2571,11 @@ int gpu_intel_test_map_source(k_u64_t base)
     }
 
     if (free_slot < 0) {
+        char slots[192];
+
+        gpu_intel_slots_describe(slots, sizeof(slots));
         (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                       "both GGTT slots are already mapped");
+                       "no GGTT slot for a new source; %s", slots);
         return KERR_NOTSUP;
     }
 

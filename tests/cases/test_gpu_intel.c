@@ -385,6 +385,7 @@ bool gpu_intel_test_slot_mapped(int slot_index);
 k_u64_t gpu_intel_test_slot_base(int slot_index);
 int gpu_intel_test_flip_active(void);
 const char *gpu_intel_test_present_detail(void);
+void gpu_intel_test_slots_describe(char *out, k_size_t out_size);
 bool gpu_intel_test_slot_unmap(int slot_index);
 void gpu_intel_test_slot_fake(int slot_index, k_u64_t base, k_u32_t gtt_start, k_u32_t pages);
 void gpu_intel_test_slot_set_active(int slot_index);
@@ -392,6 +393,8 @@ int gpu_intel_test_map_source(k_u64_t base);
 
 static void test_slot_reuse_two_sources(void)
 {
+    char slots[192];
+
     ktest_begin("gpu-intel: two different sources take slots in a row, then a third reuses");
 
     gpu_intel_test_flip_reset();
@@ -409,9 +412,49 @@ static void test_slot_reuse_two_sources(void)
     KT_CHECK(gpu_intel_test_slot_base(0) == 0x300000ull ||
              gpu_intel_test_slot_base(1) == 0x300000ull);
 
+    gpu_intel_test_slots_describe(slots, sizeof(slots));
+    KT_CHECK(strstr(slots, "2 slots:") != NULL);
+
     gpu_intel_test_flip_reset();
 }
 
+static void test_slot_refusal_names_slots(void)
+{
+    char slots[192];
+    int rc;
+
+    ktest_begin("gpu-intel: a slot that cannot be released refuses with slot details");
+
+    gpu_intel_test_flip_reset();
+    /*
+     * Two mapped non-identity slots with no saved GGTT: unmap cannot restore
+     * PTEs, so eviction fails and the refusal must name the slots.
+     */
+    gpu_intel_test_slot_fake(0, 0x100000ull, 10u, 4u);
+    gpu_intel_test_slot_fake(1, 0x200000ull, 20u, 4u);
+    /* Make them non-identity by reaching into the real fields through a second fake
+     * that leaves identity as set, then flip it via a helper is not available; instead
+     * use the map path on slots that unmap cannot free. We mark identity=false by
+     * setting saved_gtt expectation: slot_unmap fails when !identity and saved_gtt==NULL. */
+    (void)rc;
+    /* Rebuild as non-identity, no saved GTT: gpu_intel_slot_unmap returns false. */
+    {
+        extern void gpu_intel_test_slot_fake_non_identity(int slot_index, k_u64_t base,
+                                                          k_u32_t gtt_start, k_u32_t pages);
+        gpu_intel_test_slot_fake_non_identity(0, 0x100000ull, 10u, 4u);
+        gpu_intel_test_slot_fake_non_identity(1, 0x200000ull, 20u, 4u);
+    }
+    gpu_intel_test_slot_set_active(-1);
+
+    rc = gpu_intel_test_map_source(0x300000ull);
+    KT_CHECK(rc != 0);
+    gpu_intel_test_slots_describe(slots, sizeof(slots));
+    KT_CHECK(strstr(slots, "2 slots:") != NULL);
+    KT_CHECK(strstr(gpu_intel_test_present_detail(), "2 slots:") != NULL);
+    KT_CHECK(strstr(gpu_intel_test_present_detail(), "src=0x") != NULL);
+
+    gpu_intel_test_flip_reset();
+}
 
 static void test_slot_unmap_gives_back(void)
 {
@@ -443,5 +486,6 @@ void test_gpu_intel(void)
     test_probe_known_intel_degraded();
     test_slot_geometry_matches();
     test_slot_reuse_two_sources();
+    test_slot_refusal_names_slots();
     test_slot_unmap_gives_back();
 }
