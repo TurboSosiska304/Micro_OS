@@ -243,3 +243,20 @@ int k_fb_flush(const struct k_fb_surface *surface, const struct k_fb_rect *rect)
 
     return 0;
 }
+
+int k_fb_readback(const struct k_fb_surface *dst)
+{
+    void *context;
+    const struct k_fb_ops *ops = k_fb_ops_device(&context);
+
+    if (dst == NULL || dst->base == NULL || dst->width == 0u || dst->height == 0u ||
+        dst->pitch < dst->width) {
+        return KERR_INVAL;
+    }
+
+    if (ops == NULL || ops->readback == NULL) {
+        return KERR_NOTSUP;
+    }
+
+    return ops->readback(context, dst);
+}

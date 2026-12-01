@@ -1186,9 +1186,68 @@ static int gpu_intel_present_release(void *context)
     return ok ? 0 : -1;
 }
 
+static int gpu_intel_readback(void *context, const struct k_fb_surface *dst)
+{
+    const struct gpu_intel_info *info = (const struct gpu_intel_info *)context;
+    const struct k_fb_surface *src_surface = NULL;
+    struct k_fb_surface screen;
+    const k_u8_t *src_base;
+    k_u8_t *dst_base;
+    k_u32_t row;
+    k_u8_t pixel_bytes;
+
+    if (info == NULL || dst == NULL || dst->base == NULL || dst->width == 0u || dst->height == 0u) {
+        return KERR_INVAL;
+    }
+    if (!gpu_intel_present_ready(info)) {
+        return KERR_NOTSUP;
+    }
+
+    if (s_flip.active >= 0 && s_flip.active < (int)GPU_INTEL_FLIP_SURFACES) {
+        const struct gpu_intel_flip_slot *slot = &s_flip.slots[s_flip.active];
+
+        if (!slot->mapped || slot->base == 0u) {
+            return KERR_NOTSUP;
+        }
+        screen.base = (k_u16_t *)(uintptr_t)slot->base;
+        screen.width = slot->width;
+        screen.height = slot->height;
+        screen.pitch = slot->pitch;
+        screen.format = dst->format;
+        src_surface = &screen;
+    } else {
+        if (!port_x86_64_fb_surface(&screen)) {
+            return KERR_NOTSUP;
+        }
+        screen.format = dst->format;
+        src_surface = &screen;
+    }
+
+    if (src_surface->width != dst->width || src_surface->height != dst->height) {
+        return KERR_INVAL;
+    }
+
+    pixel_bytes = fb_pixel_bytes(dst->format);
+    if ((k_u64_t)src_surface->pitch * (k_u64_t)pixel_bytes != (k_u64_t)info->framebuffer.pitch) {
+        /* Fall back to copying by width if pitch matches dst expectation. */
+    }
+
+    src_base = (const k_u8_t *)(const void *)src_surface->base;
+    dst_base = (k_u8_t *)(void *)dst->base;
+    for (row = 0u; row < dst->height; row++) {
+        const k_u8_t *srow =
+            src_base + (k_size_t)row * (k_size_t)src_surface->pitch * (k_size_t)pixel_bytes;
+        k_u8_t *drow = dst_base + (k_size_t)row * (k_size_t)dst->pitch * (k_size_t)pixel_bytes;
+        memcpy(drow, srow, (k_size_t)dst->width * (k_size_t)pixel_bytes);
+    }
+
+    return 0;
+}
+
 static const struct k_fb_ops s_gpu_intel_present_ops = {
     .present = gpu_intel_present,
     .present_release = gpu_intel_present_release,
+    .readback = gpu_intel_readback,
 };
 
 static struct {

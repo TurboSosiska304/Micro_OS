@@ -98,6 +98,7 @@ struct fb_present_surface {
 #define FBIO_TAKE 0x4D01u
 #define FBIO_GIVE 0x4D02u
 #define FBIO_PRESENT 0x4D03u
+#define FBIO_READBACK 0x4D04u
 
 /*
  * The header of a `write` of `/dev/fb0` and its payload, checked against the
