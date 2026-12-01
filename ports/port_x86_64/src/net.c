@@ -132,10 +132,15 @@
  * read before the client asks, so a machine of a network with a DHCP server
  * that should not be asked says `dhcp 0` there and nothing else changes.
  */
-static k_u32_t g_ip = NET_IP(10, 0, 2, 15);
-static k_u32_t g_mask = NET_IP(255, 255, 255, 0);
-static k_u32_t g_gateway = NET_IP(10, 0, 2, 2);
-static k_u32_t g_dns = NET_IP(10, 0, 2, 3);
+/*
+ * No address until the network gives one: a lease of DHCP, or an address a
+ * person wrote in /etc/network. The QEMU slirp 10.0.2.x numbers are not a
+ * fallback - on a real machine they are a lie.
+ */
+static k_u32_t g_ip = 0;
+static k_u32_t g_mask = 0;
+static k_u32_t g_gateway = 0;
+static k_u32_t g_dns = 0;
 static k_u8_t g_mac[6];
 
 /* `g_configured` says that a frame can leave: the MAC of the card is known.
@@ -712,19 +717,30 @@ static void net_dhcp_start(bool keep_address)
     g_address = NET_ADDRESS_FIXED;
 
     if (!keep_address) {
-        g_ip = NET_IP(10, 0, 2, 15);
-        g_mask = NET_IP(255, 255, 255, 0);
-        g_gateway = NET_IP(10, 0, 2, 2);
-        g_dns = NET_IP(10, 0, 2, 3);
+        g_ip = 0;
+        g_mask = 0;
+        g_gateway = 0;
+        g_dns = 0;
     }
 
-    net_log_config();
+    if (g_ip != 0u) {
+        net_log_config();
+    }
 
     if (result == DHCP_REFUSED) {
-        kwarn("dhcp: the server refused the address, the fixed one is in use");
+        if (g_ip != 0u) {
+            kwarn("dhcp: the server refused the address, the configured address is in use");
+        } else {
+            kwarn("dhcp: the server refused the address, no address");
+        }
     } else {
-        kwarn("dhcp: no answer from a server in %u ms, the fixed address is in use",
-              (unsigned)NET_DHCP_BUDGET_MS);
+        if (g_ip != 0u) {
+            kwarn("dhcp: no answer from a server in %u ms, the configured address is in use",
+                  (unsigned)NET_DHCP_BUDGET_MS);
+        } else {
+            kwarn("dhcp: no answer from a server in %u ms, no address",
+                  (unsigned)NET_DHCP_BUDGET_MS);
+        }
     }
 
     net_file_save();
@@ -929,8 +945,11 @@ static void net_config_apply(void)
         kinfo("dhcp: off, /etc/network names the address");
     } else if (!port_x86_64_nic_link()) {
         g_address = NET_ADDRESS_FIXED;
-        net_log_config();
-        kwarn("dhcp: the link is down, the fixed address is in use");
+        g_ip = 0;
+        g_mask = 0;
+        g_gateway = 0;
+        g_dns = 0;
+        kwarn("dhcp: the link is down, no address");
     } else {
         /* An address from the file is a fallback: the client asks, and a
          * server that does not answer leaves the machine where it was. */
@@ -2486,8 +2505,10 @@ static int cmd_netinfo(int argc, char **argv)
         }
     } else if (g_file_static) {
         kshell_printf("  dhcp: off, /etc/network names the address\n");
+    } else if (g_ip != 0u) {
+        kshell_printf("  dhcp: no server, the configured address is in use\n");
     } else {
-        kshell_printf("  dhcp: no server, the fixed address of 1.8\n");
+        kshell_printf("  dhcp: no address\n");
     }
 
     kshell_printf("  %u frame(s) in, %u out, %u dropped; %u ip in, %u out\n",

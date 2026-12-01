@@ -900,9 +900,9 @@ x86-all-build:
 
 x86-all: x86-all-build build
 	python3 tools/x86_image.py --image $(X86_ALL_IMAGE) \
-		--build $(X86_ALL_BUILD) --mkfs $(X86_MKFS)
+		--build $(X86_ALL_BUILD) --mkfs $(X86_MKFS) --session wm
 	python3 tools/x86_image.py --image $(X86_ALL_EXT2_IMAGE) --fs ext2 \
-		--build $(X86_ALL_BUILD) --mkfs $(X86_MKFS)
+		--build $(X86_ALL_BUILD) --mkfs $(X86_MKFS) --session wm
 	@printf '%s\n' \
 		'#!/bin/sh' \
 		'# Boot the complete Micro OS x86-64 machine: the kernel of `make x86-all`,' \

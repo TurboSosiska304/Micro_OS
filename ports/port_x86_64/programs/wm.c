@@ -188,8 +188,9 @@ static int g_panel_press = -1;   /* the window whose button of the panel is down
 static bool g_panel_press_close; /* the press was on the cross of the button */
 static int g_close_press = -1;   /* the window whose square of closing is down */
 
-/* The alt key, for Alt+F4. */
+/* The modifier keys, for the chords of the server. */
 static bool g_alt;
+static bool g_ctrl;
 
 static bool g_running = true;
 static unsigned g_windows_spawned;
@@ -1977,6 +1978,12 @@ static void event_handle(const struct input_event *event)
         return;
     }
 
+    if (event->code == K_INPUT_KEY_CTRL) {
+        g_ctrl = event->value == INPUT_VALUE_PRESS;
+        key_to_focus(event->code, event->value);
+        return;
+    }
+
     /* Alt+F4 is the key of the server: it closes the window that has the
      * focus and is not sent to it. */
     if (g_alt && event->code == K_INPUT_KEY_F4 && event->value == INPUT_VALUE_PRESS) {
@@ -1984,9 +1991,11 @@ static void event_handle(const struct input_event *event)
         return;
     }
 
-    /* Alt+T opens a terminal window, the door to the programs of /bin of a
-     * desktop that has no other (ADR 0054). */
-    if (g_alt && event->code == WM_KEY_TERMINAL && event->value == INPUT_VALUE_PRESS) {
+    /* Alt+T and Ctrl+Alt+F1 open a terminal window, the door to the
+     * programs of /bin of a desktop that has no other (ADR 0054). */
+    if (((g_alt && event->code == WM_KEY_TERMINAL) ||
+         (g_ctrl && g_alt && event->code == K_INPUT_KEY_F1)) &&
+        event->value == INPUT_VALUE_PRESS) {
         terminal_spawn();
         return;
     }

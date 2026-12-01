@@ -240,6 +240,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--stick", default=DEFAULT_STICK)
     parser.add_argument("--iso", default=None,
                         help="boot this ISO instead of the UEFI stick")
+    parser.add_argument("--build", default=os.path.join(ROOT, "build-x86"))
+    parser.add_argument("--mkfs", default=os.path.join(ROOT, "build-host", "tools", "microos_mkfs"))
     parser.add_argument("--ovmf-code", default=None)
     parser.add_argument("--ovmf-vars", default=None)
     parser.add_argument("--timeout", type=float, default=180.0)
@@ -250,13 +252,26 @@ def main(argv: list[str]) -> int:
     if iso is None and os.path.basename(sys.argv[0]) == "ramfs_iso_smoke.py":
         iso = DEFAULT_ISO
 
+    stick = args.stick
+    tmp_stick = None
     if iso is not None:
         if not os.path.isfile(iso):
             print(f"ramfs_stick_smoke: missing ISO image {iso}", file=sys.stderr)
             return 2
     else:
-        if not os.path.isfile(args.stick):
-            print(f"ramfs_stick_smoke: missing stick image {args.stick}", file=sys.stderr)
+        # The gate drives the shell prompt; build a session=sh stick when the
+        # source is the person's wm-default stick.
+        tmp_stick = tempfile.mkdtemp(prefix="ramfs-stick-", dir="/tmp/opencode")
+        stick = os.path.join(tmp_stick, "stick.img")
+        cmd = [sys.executable, os.path.join(ROOT, "tools", "uefi_stick.py"),
+               "--image", stick, "--build", args.build, "--mkfs", args.mkfs,
+               "--session", "sh"]
+        ports = os.path.join(ROOT, "build-ports", "programs")
+        if os.path.isdir(ports):
+            cmd += ["--ports", ports]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            print(r.stdout + r.stderr, file=sys.stderr)
             return 2
 
     code = None
@@ -276,7 +291,7 @@ def main(argv: list[str]) -> int:
     if shots:
         os.makedirs(shots, exist_ok=True)
 
-    machine = Machine(args.stick, code, variables, iso=iso)
+    machine = Machine(stick, code, variables, iso=iso)
     ok = True
     medium = "ISO" if iso is not None else "stick"
     try:
@@ -399,6 +414,8 @@ def main(argv: list[str]) -> int:
             sys.stderr.write(machine.read_serial()[-2000:])
             sys.stderr.write("\n")
         machine.close()
+        if tmp_stick:
+            shutil.rmtree(tmp_stick, ignore_errors=True)
 
     return 0 if ok else 1
 

@@ -1549,12 +1549,12 @@ def check_wire(output: str, answers: dict, body: str) -> list:
 
 
 def check_fallback(output: str, answers: dict) -> list:
-    """A network without a DHCP server: the fixed address of 1.8 and a line.
+    """A network without a DHCP server and no explicit address: no address.
 
     The card is there and the link is up, and the wire goes to a socket of
     this process that never answers (the `socket` transport of QEMU). The
-    client must give up in its budget, keep the address of the release and
-    say in one line that nobody answered.
+    client must give up in its budget and leave the machine with no address,
+    because the QEMU slirp 10.0.2.15 is not a fallback on a real machine.
     """
     checks = []
 
@@ -1566,14 +1566,14 @@ def check_fallback(output: str, answers: dict) -> list:
 
     expect(
         "no server: the client gives up in its budget and says so",
-        re.search(r"dhcp: no answer from a server in \d+ ms", output) is not None,
-        output[output.find("dhcp:"):][:120],
+        re.search(r"dhcp: no answer from a server in \d+ ms, no address", output) is not None,
+        output[output.find("dhcp:"):][:160],
     )
-    expect("no server: netinfo reports the fallback",
-           "dhcp: no server, the fixed address of 1.8" in info, info)
-    expect("no server: the address is the fixed address of 1.8", "ip 10.0.2.15/24" in info, info)
-    expect("no server: the gateway is the one of 1.8", "gateway 10.0.2.2" in info, info)
-    expect("no server: /etc/network keeps the address", "address 10.0.2.15" in network, network)
+    expect("no server: netinfo reports no address",
+           "dhcp: no address" in info, info)
+    expect("no server: the address is 0.0.0.0/0", "ip 0.0.0.0/0" in info, info)
+    expect("no server: the gateway is 0.0.0.0", "gateway 0.0.0.0" in info, info)
+    expect("no server: /etc/network records no address", "address 0.0.0.0" in network, network)
     expect("no server: the file says the address is fixed", "source fixed" in network, network)
     expect("no server: the client asks again at the next boot", "dhcp 1" in network, network)
     expect("no server: the machine still answers the shell",
