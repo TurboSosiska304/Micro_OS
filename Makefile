@@ -32,7 +32,7 @@ IDF_BUILD   ?= build
 IDF_PORT    ?=
 IDF_PORT_ARG = $(if $(IDF_PORT),-p $(IDF_PORT))
 
-.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity fork-smoke mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-run uefi-smoke uefi-stick uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-build x86-cut-smoke x86-disk x86-disk-smoke x86-fat-build x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-net-build x86-net-run x86-net-smoke x86-open-build x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-smoke x86-shell-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-usb-smoke x86-fb-smoke x86-vga-smoke x86-mouse-smoke x86-volume-smoke
+.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity fork-smoke mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-run uefi-smoke uefi-stick uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-build x86-cut-smoke x86-disk x86-disk-smoke x86-fat-build x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-net-build x86-net-run x86-net-smoke x86-open-build x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-smoke x86-shell-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-usb-smoke x86-fb-smoke x86-vga-smoke x86-mouse-smoke x86-volume-smoke
 help:
 	@echo "Micro OS — available targets:"
 	@echo "  make build      configure and build the host build"
@@ -67,6 +67,7 @@ help:
 	@echo "  make x86-shell-smoke  check lists, redirects, Ctrl+Z, fg, bg and Ctrl+C"
 	@echo "  make x86-foreign-smoke  build a program outside the tree with the SDK,"
 	@echo "                  install it as a file and run it by name (2.7 gate)"
+	@echo "  make x86-pkg-smoke  install a signed GPL package and run it (ADR 0025 gate)"
 	@echo "  make mmu-smoke  the policy of a page: the attacks of ADR 0052"
 	@echo "  make fork-smoke  the fork of a program of 64 MiB: a copy of the pages"
 	@echo "  make ports-smoke  the console set of sbase built by the SDK and run on"
@@ -490,6 +491,14 @@ x86-getty-smoke: x86-disk
 # proves the execute mode (0755 -> 0644 refusal -> 0755).
 x86-foreign-smoke: x86-build build
 	python3 tools/x86_foreign_smoke.py --build $(X86_BUILD) --mkfs $(X86_MKFS) \
+		--disk $(X86_DISK_BUS) --timeout 180
+
+# The gate of a GPL package (ADR 0025): a signed copyleft program from
+# microos-progs is installed with pkg, runs from /usr/bin, and is removed.
+# The neighbouring repository is the source of the package; the gate skips
+# honestly when it is not present. pkg lives in the net build.
+x86-pkg-smoke: x86-net-build build
+	python3 tools/x86_pkg_smoke.py --build $(X86_NET_BUILD) --mkfs $(X86_MKFS) \
 		--disk $(X86_DISK_BUS) --timeout 180
 
 # The policy of a page (ADR 0052, lane M1 of 2.0): a program that writes its

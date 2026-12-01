@@ -2224,6 +2224,68 @@ VENDORED_PREFIXES = ("third_party/", "tests/ports/sbase/", "tests/ports/kilo/")
 # --- the entry point ---------------------------------------------------------
 
 
+def check_pkg_index(root: str, report: Report) -> None:
+    """Every entry of the microos-progs index names its license and source.
+
+    A copyleft package (GPL/LGPL/AGPL) must also name the digest of the
+    archive of its source, so a person can get the exact source the binary
+    came from (ADR 0025). The repository lives next to the tree; when it is
+    not there, the check skips honestly with the number of entries checked.
+    """
+    candidates = []
+    probe = root
+    for _ in range(5):
+        probe = os.path.dirname(probe)
+        candidates.append(os.path.join(probe, "microos-progs"))
+    progs = next((p for p in candidates if os.path.isdir(p)), None)
+    group = "pkg"
+    name = "microos-progs index names license, source and copyleft source_sha256"
+    if progs is None:
+        report.skip(group, name, "microos-progs not found next to the tree; 0 package(s) checked")
+        return
+
+    index_path = os.path.join(progs, "index.json")
+    if not os.path.isfile(index_path):
+        report.add(group, name, False, f"missing {index_path}")
+        return
+
+    try:
+        with open(index_path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError) as err:
+        report.add(group, name, False, f"cannot read index.json: {err}")
+        return
+
+    packages = data.get("packages", [])
+    if not isinstance(packages, list):
+        report.add(group, name, False, "index.json: packages is not a list")
+        return
+
+    offenders = []
+    for pkg in packages:
+        if not isinstance(pkg, dict):
+            offenders.append("<non-object package>")
+            continue
+        pkg_name = pkg.get("name", "<unnamed>")
+        license_name = str(pkg.get("license", "")).strip()
+        source = str(pkg.get("source", "")).strip()
+        source_sha = str(pkg.get("source_sha256", "")).strip()
+
+        if not license_name:
+            offenders.append(f"{pkg_name}: missing license")
+        if not source:
+            offenders.append(f"{pkg_name}: missing source")
+
+        upper = license_name.upper()
+        if upper.startswith(("GPL", "LGPL", "AGPL")) and not source_sha:
+            offenders.append(f"{pkg_name}: copyleft license without source_sha256")
+
+    detail = "; ".join(offenders[:MAX_REPORTED])
+    if not detail:
+        detail = f"{len(packages)} package(s) checked"
+    report.add(group, name, not offenders, detail)
+
+
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(description="the integrity check of Micro OS")
     parser.add_argument(
@@ -2278,6 +2340,7 @@ def main(argv: list) -> int:
     if not args.skip_git:
         check_git(root, report)
     check_abi_doc(root, report)
+    check_pkg_index(root, report)
     check_sources(root, report, files)
     if not args.skip_format:
         check_format(root, report, files, "clang-format")
