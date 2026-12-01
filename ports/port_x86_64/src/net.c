@@ -45,7 +45,9 @@
 #include "kernel/log.h"
 #include "kernel/lock.h"
 #include "kernel/port.h"
+#include "kernel/power.h"
 #include "kernel/sched.h"
+#include "kernel/task.h"
 #include "kernel/vfs.h"
 #include "kshell/kshell.h"
 #include "net/dhcp.h"
@@ -318,6 +320,9 @@ static void net_poll(void);
 static bool net_send_ip_at(k_u32_t source, k_u32_t destination, const k_u8_t mac[6],
                            k_u8_t protocol, const k_u8_t *payload, k_size_t length);
 static bool net_parse_ip(const char *text, k_u32_t *address);
+static bool net_lock(void);
+static void net_unlock(void);
+static void net_lease_task_ensure(void);
 
 static k_size_t net_prefix(k_u32_t mask)
 {
@@ -699,6 +704,7 @@ static void net_dhcp_start(bool keep_address)
               (unsigned)(lease.server & 0xFFu), (unsigned)dhcp_t1(&lease),
               (unsigned)dhcp_t2(&lease));
         net_file_save();
+        net_lease_task_ensure();
 
         return;
     }
@@ -725,34 +731,73 @@ static void net_dhcp_start(bool keep_address)
 }
 
 /*
- * The renewal of a lease, at the first use of the network after T1. The
- * exchange is one REQUEST and one ACK and costs a part of a second, so it is
- * done by the caller of the stack and not by a task of its own; a renewal that
- * timed out keeps the address (the lease has until T2) and one that was
- * refused starts the whole exchange again.
+ * The renewal of a lease, done by the background task of the lease and, as a
+ * fallback, by the first use of the network after T1. The exchange is one
+ * REQUEST and one ACK: at T1 the client asks the server that gave the lease,
+ * at T2 it asks any server (a full DHCP), and after the lease itself is gone
+ * the address is lost and the exchange starts again. A renewal that timed out
+ * keeps the address while the lease still has time, so the next round tries
+ * again; a refusal means the address is not ours and a full DHCP follows now.
  */
+static bool g_lease_task_started;
+
 static void net_lease_check(void)
 {
     struct dhcp_lease lease;
     k_u32_t xid;
     enum dhcp_result result;
     k_u64_t now;
+    k_u64_t expires_at;
+
+    if (!net_lock()) {
+        return;
+    }
 
     if (g_address != NET_ADDRESS_LEASE || g_lease.lease_s == 0u || g_addressing) {
+        net_unlock();
         return;
     }
 
     now = k_port_uptime_ms();
 
     if (!dhcp_renew_due(&g_lease, now)) {
+        net_unlock();
         return;
     }
 
+    expires_at = g_lease.obtained_ms + (k_u64_t)g_lease.lease_s * 1000u;
     xid = dhcp_xid(g_mac, now, ++g_dhcp_transactions);
-
     g_addressing = true;
+    net_unlock();
+
+    if (now >= expires_at) {
+        kwarn("dhcp: the lease of %u.%u.%u.%u ended, asking for an address",
+              (unsigned)(g_lease.address >> 24), (unsigned)((g_lease.address >> 16) & 0xFFu),
+              (unsigned)((g_lease.address >> 8) & 0xFFu), (unsigned)(g_lease.address & 0xFFu));
+        net_dhcp_start(true);
+        g_addressing = false;
+        return;
+    }
 
     if (dhcp_rebind_due(&g_lease, now)) {
+        result =
+            dhcp_client_renew(&g_dhcp_transport, g_mac, &g_lease, xid, NET_DHCP_RENEW_MS, &lease);
+
+        if (result == DHCP_OK) {
+            kinfo("dhcp: renewed %u.%u.%u.%u for %u s", (unsigned)(g_lease.address >> 24),
+                  (unsigned)((g_lease.address >> 16) & 0xFFu),
+                  (unsigned)((g_lease.address >> 8) & 0xFFu), (unsigned)(g_lease.address & 0xFFu),
+                  (unsigned)g_lease.lease_s);
+            net_file_save();
+            g_addressing = false;
+            return;
+        }
+
+        /* Past T2 a renew that did not take is a rebind: the full exchange
+         * asks any server. The address stays in use until the lease is gone. */
+        kwarn("dhcp: the renewal at T2 did not take, asking any server for %u.%u.%u.%u",
+              (unsigned)(g_lease.address >> 24), (unsigned)((g_lease.address >> 16) & 0xFFu),
+              (unsigned)((g_lease.address >> 8) & 0xFFu), (unsigned)(g_lease.address & 0xFFu));
         net_dhcp_start(true);
         g_addressing = false;
         return;
@@ -770,8 +815,78 @@ static void net_lease_check(void)
     } else if (result == DHCP_REFUSED) {
         /* The server says the address is not ours: ask for another one now
          * instead of waiting for T2 with an address that is gone. */
+        kwarn("dhcp: the server refused the lease of %u.%u.%u.%u, asking for an address",
+              (unsigned)(g_lease.address >> 24), (unsigned)((g_lease.address >> 16) & 0xFFu),
+              (unsigned)((g_lease.address >> 8) & 0xFFu), (unsigned)(g_lease.address & 0xFFu));
         net_dhcp_start(true);
+    } else if (result == DHCP_TIMEOUT) {
+        kwarn("dhcp: no answer to the renewal of %u.%u.%u.%u, the address is kept until T2",
+              (unsigned)(g_lease.address >> 24), (unsigned)((g_lease.address >> 16) & 0xFFu),
+              (unsigned)((g_lease.address >> 8) & 0xFFu), (unsigned)(g_lease.address & 0xFFu));
     }
+}
+
+/*
+ * The task of the lease: it sleeps until T1, renews, and if the renewal did
+ * not take it keeps trying until T2 and then asks any server. It runs without
+ * traffic - a machine that sits quiet keeps its address - and it stops when
+ * the machine is going down. One task for the one interface of the port.
+ */
+static void net_lease_task(void *arg)
+{
+    K_UNUSED(arg);
+
+    for (;;) {
+        k_u64_t now;
+        k_u64_t wake_at;
+        k_u32_t t1;
+
+        if (k_power_ending()) {
+            return;
+        }
+
+        if (g_address != NET_ADDRESS_LEASE || g_lease.lease_s == 0u) {
+            k_sched_sleep_ms(1000);
+            continue;
+        }
+
+        now = k_port_uptime_ms();
+        t1 = dhcp_t1(&g_lease);
+        wake_at = g_lease.obtained_ms + (k_u64_t)t1 * 1000u;
+
+        if (now < wake_at) {
+            k_u64_t left = wake_at - now;
+            k_u32_t sleep_ms = left > 1000u ? 1000u : (k_u32_t)left;
+
+            if (k_power_ending()) {
+                return;
+            }
+
+            k_sched_sleep_ms(sleep_ms);
+            continue;
+        }
+
+        net_lease_check();
+
+        /* After an attempt, wait a moment before the next look: a renewal
+         * that timed out is tried again, and a lease that was just renewed
+         * will have a T1 in the future. */
+        k_sched_sleep_ms(1000);
+    }
+}
+
+static void net_lease_task_ensure(void)
+{
+    if (g_lease_task_started) {
+        return;
+    }
+
+    if (task_create("dhcp-lease", net_lease_task, NULL, TASK_PRIO_DEFAULT) == NULL) {
+        kwarn("dhcp: the task of the lease could not be started");
+        return;
+    }
+
+    g_lease_task_started = true;
 }
 
 static void net_config_apply(void)
@@ -824,6 +939,10 @@ static void net_config_apply(void)
 
     g_addressed = true;
     g_addressing = false;
+
+    if (g_address == NET_ADDRESS_LEASE) {
+        net_lease_task_ensure();
+    }
 }
 
 static bool net_ready(void)
