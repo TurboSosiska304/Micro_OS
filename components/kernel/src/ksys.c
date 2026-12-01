@@ -2229,8 +2229,7 @@ static k_ssize_t sys_signal(ksys_arg_t sig, ksys_arg_t handler, ksys_arg_t a2, k
 
     fn = (task_signal_fn)(uintptr_t)handler;
 
-    if (fn != K_SIG_DFL && fn != K_SIG_IGN &&
-        !user_range(handler, 1, false)) {
+    if (fn != K_SIG_DFL && fn != K_SIG_IGN && !user_range(handler, 1, false)) {
         return KERR_FAULT;
     }
 
