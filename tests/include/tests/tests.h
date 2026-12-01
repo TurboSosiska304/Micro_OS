@@ -118,5 +118,6 @@ void test_sqlite(void);
 void test_gfx3d(void);
 void test_gfx3d_raster(void);
 void test_gfx3d_texture(void);
+void test_idle(void);
 
 #endif /* MICRO_OS_TESTS_H */

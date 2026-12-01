@@ -55,4 +55,12 @@ k_u32_t k_port_cpu_critical_depth(k_u32_t cpu);
 k_u64_t k_port_cpu_saved_rip(k_u32_t cpu);
 k_u64_t k_port_debug_tsc(void);
 
+/*
+ * Milliseconds this core has spent idle: waiting for work in the idle loop
+ * (HLT on x86-64, the equivalent wait on other ports). The scheduler and the
+ * report of the system read it to tell a busy machine from a quiet one; a port
+ * that has no such counter returns 0, which is the weak default.
+ */
+k_u64_t k_port_cpu_idle_ms(k_u32_t cpu);
+
 #endif /* MICRO_OS_KERNEL_PORT_CPU_H */

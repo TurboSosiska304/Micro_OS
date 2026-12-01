@@ -272,6 +272,33 @@ static int cmd_mfetch(int argc, char **argv)
     print_row(row++, color, "CPU", value);
 
     {
+        k_u32_t cpus = k_cpu_count();
+        k_u64_t idle_total = 0u;
+        k_u32_t i;
+
+        for (i = 0; i < cpus; i++) {
+            idle_total += k_sysinfo_idle_ms(i);
+        }
+
+        if (cpus > 1u) {
+            int n = snprintf(value, sizeof(value), "%llu ms (", (unsigned long long)idle_total);
+
+            for (i = 0; i < cpus && n > 0 && (k_size_t)n < sizeof(value); i++) {
+                n += snprintf(value + n, sizeof(value) - (k_size_t)n, "%s%llu", i == 0u ? "" : " ",
+                              (unsigned long long)k_sysinfo_idle_ms(i));
+            }
+            if (n > 0 && (k_size_t)n + 2 < sizeof(value)) {
+                value[n++] = ')';
+                value[n] = '\0';
+            }
+        } else {
+            (void)snprintf(value, sizeof(value), "%llu ms", (unsigned long long)idle_total);
+        }
+
+        print_row(row++, color, "Idle", value);
+    }
+
+    {
         k_u64_t total = (k_u64_t)k_sysinfo_heap_total();
         k_u64_t used =
             (total > (k_u64_t)k_sysinfo_heap_free()) ? total - (k_u64_t)k_sysinfo_heap_free() : 0u;

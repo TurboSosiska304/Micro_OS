@@ -7,6 +7,7 @@
  *
  *   /proc/version     the version of the kernel
  *   /proc/uptime      the time since the boot
+ *   /proc/stat        the time each core has spent idle
  *   /proc/meminfo     the memory of the system
  *   /proc/tasks       the list of the tasks
  *   /proc/sessions    the sessions of the terminals (who)
@@ -26,6 +27,7 @@
 
 #include "kernel/blockdev.h"
 #include "kernel/config.h"
+#include "kernel/cpu.h"
 #include "kernel/kmm.h"
 #include "kernel/kmod.h"
 #include "kernel/log.h"
@@ -91,6 +93,22 @@ static int read_uptime(char *buf, k_size_t size, k_u32_t pid)
      * tasks: seconds, then ticks, and a plural that matches the number. */
     return snprintf(buf, size, "up %llu s, %u %s\n", (unsigned long long)(ms / 1000),
                     (unsigned)ticks, ticks == 1 ? "tick" : "ticks");
+}
+
+static int read_stat(char *buf, k_size_t size, k_u32_t pid)
+{
+    k_u32_t cpus = k_cpu_count();
+    k_u32_t i;
+    int n = 0;
+
+    K_UNUSED(pid);
+
+    for (i = 0; i < cpus && n >= 0 && (k_size_t)n < size; i++) {
+        n += snprintf(buf + n, size - (k_size_t)n, "cpu%u idle %llu ms\n", (unsigned)i,
+                      (unsigned long long)k_sysinfo_idle_ms(i));
+    }
+
+    return n;
 }
 
 static int read_meminfo(char *buf, k_size_t size, k_u32_t pid)
@@ -362,10 +380,11 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_root_files[] = {
-    {"version", read_version},   {"uptime", read_uptime},     {"meminfo", read_meminfo},
-    {"tasks", read_tasks},       {"modules", read_modules},   {"kmsg", read_kmsg},
-    {"blockdev", read_blockdev}, {"sessions", read_sessions}, {"mounts", read_mounts},
-    {"gpu", read_gpu},           {"wifi", read_wifi},         {"net", read_net},
+    {"version", read_version}, {"uptime", read_uptime},     {"stat", read_stat},
+    {"meminfo", read_meminfo}, {"tasks", read_tasks},       {"modules", read_modules},
+    {"kmsg", read_kmsg},       {"blockdev", read_blockdev}, {"sessions", read_sessions},
+    {"mounts", read_mounts},   {"gpu", read_gpu},           {"wifi", read_wifi},
+    {"net", read_net},
 };
 
 static const k_size_t s_root_file_count = K_ARRAY_SIZE(s_root_files);

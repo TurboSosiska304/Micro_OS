@@ -69,3 +69,8 @@ k_u64_t k_sysinfo_uptime_ms(void)
      */
     return k_port_uptime_us() / 1000u;
 }
+
+k_u64_t k_sysinfo_idle_ms(k_u32_t cpu)
+{
+    return k_port_cpu_idle_ms(cpu);
+}

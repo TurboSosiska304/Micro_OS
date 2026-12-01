@@ -75,6 +75,7 @@ static void run_tests(void *arg)
     test_sched_queue();
     test_smp();
     test_wait();
+    test_idle();
     test_kmod();
     test_kmm();
     test_exec();

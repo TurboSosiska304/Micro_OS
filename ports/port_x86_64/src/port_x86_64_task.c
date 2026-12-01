@@ -176,6 +176,7 @@ struct port_cpu {
     struct port_task boot; /* the context of this core before its first task */
     struct port_task *pending_free;
     k_u64_t pending_space; /* the page tables of the task being released */
+    k_u64_t idle_tsc;      /* TSC spent halted, waiting for work or a clock */
 };
 
 static struct port_cpu g_ports[KERNEL_CPUS_MAX];
@@ -562,16 +563,26 @@ static void wait_for_interrupt(void)
 {
     static bool masked_reported;
     k_u32_t cpu = k_cpu_id();
+    struct port_cpu *self = &g_ports[cpu < KERNEL_CPUS_MAX ? cpu : 0u];
     k_u64_t flags;
+    k_u64_t start;
 
     if (cpu < KERNEL_CPUS_MAX && g_timer_missing[cpu]) {
+        /*
+         * No local clock: a halt would never wake this core, so it spins and
+         * looks at its queue again. The pause is idle time all the same.
+         */
+        start = port_rdtsc();
         __asm__ volatile("pause");
+        self->idle_tsc += port_rdtsc() - start;
         return;
     }
 
     flags = port_x86_64_read_flags();
     if ((flags & PORT_X86_64_RFLAGS_IF) != 0u) {
+        start = port_rdtsc();
         port_hlt();
+        self->idle_tsc += port_rdtsc() - start;
         return;
     }
 
@@ -589,16 +600,17 @@ static void wait_for_interrupt(void)
         int len;
 
         masked_reported = true;
-        len = snprintf(buf, sizeof(buf), "[SLPDBG] cpu=%u pid=%u waits with masked interrupts\r\n",
-                       (unsigned)cpu,
-                       (this_cpu()->current != NULL && this_cpu()->current->task != NULL)
-                           ? this_cpu()->current->task->pid
-                           : 0u);
+        len = snprintf(
+            buf, sizeof(buf), "[SLPDBG] cpu=%u pid=%u waits with masked interrupts\r\n",
+            (unsigned)cpu,
+            (self->current != NULL && self->current->task != NULL) ? self->current->task->pid : 0u);
         slpdbg_write(buf, sizeof(buf), len);
     }
 
     port_restore_flags(flags | PORT_X86_64_RFLAGS_IF);
+    start = port_rdtsc();
     port_hlt();
+    self->idle_tsc += port_rdtsc() - start;
     (void)port_save_flags_and_cli();
 }
 
@@ -1717,4 +1729,22 @@ k_u64_t k_port_cpu_saved_rip(k_u32_t cpu)
 
     /* The switch frame returns at the seventh word (port_x86_64_switch.S). */
     return *(const k_u64_t *)(uintptr_t)(current->rsp + 6u * sizeof(k_u64_t));
+}
+
+k_u64_t k_port_cpu_idle_ms(k_u32_t cpu)
+{
+    const struct port_x86_64_info *info;
+    k_u64_t hz;
+
+    if (cpu >= KERNEL_CPUS_MAX) {
+        return 0u;
+    }
+
+    info = port_x86_64_info();
+    if (info == NULL || info->cpu_hz == 0u) {
+        return 0u;
+    }
+
+    hz = info->cpu_hz;
+    return g_ports[cpu].idle_tsc / (hz / 1000u);
 }

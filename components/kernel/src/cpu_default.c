@@ -47,3 +47,9 @@ K_WEAK k_u64_t k_port_debug_tsc(void)
 {
     return 0u;
 }
+
+K_WEAK k_u64_t k_port_cpu_idle_ms(k_u32_t cpu)
+{
+    K_UNUSED(cpu);
+    return 0u;
+}

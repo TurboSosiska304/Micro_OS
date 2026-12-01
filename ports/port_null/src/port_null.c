@@ -271,7 +271,7 @@ const char *k_port_arch(void)
 
 /* The contract this port was written for. */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 18u
+#define PORT_API_MINOR 19u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_null does not speak the contract of this kernel");
@@ -306,6 +306,12 @@ k_u32_t k_port_cpu_count(void)
 k_u32_t k_port_cpu_id(void)
 {
     return 0;
+}
+
+k_u64_t k_port_cpu_idle_ms(k_u32_t cpu)
+{
+    K_UNUSED(cpu);
+    return 0u;
 }
 
 /* --- the store and the sockets --- */
