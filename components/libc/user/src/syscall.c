@@ -469,6 +469,12 @@ int halt(void)
     return (int)__ulibc_result(__ulibc_syscall6(KSYS_POWER, KSYS_POWER_HALT, 0, 0, 0, 0, 0));
 }
 
+int microos_service(const char *name, const char *arg)
+{
+    return (int)__ulibc_result(
+        __ulibc_syscall6(KSYS_SERVICE, (long)(uintptr_t)name, (long)(uintptr_t)arg, 0, 0, 0, 0));
+}
+
 int execve(const char *path, char *const argv[], char *const envp[])
 {
     const char *resolved = resolve_path(path);

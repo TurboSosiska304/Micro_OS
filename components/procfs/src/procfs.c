@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "kernel/blockdev.h"
+#include "kernel/board.h"
 #include "kernel/config.h"
 #include "kernel/cpu.h"
 #include "kernel/kmm.h"
@@ -107,6 +108,29 @@ static int read_stat(char *buf, k_size_t size, k_u32_t pid)
         n += snprintf(buf + n, size - (k_size_t)n, "cpu%u idle %llu ms\n", (unsigned)i,
                       (unsigned long long)k_sysinfo_idle_ms(i));
     }
+
+    return n;
+}
+
+static int read_cpuinfo(char *buf, k_size_t size, k_u32_t pid)
+{
+    const struct kernel_board *board = k_board_get();
+    const char *machine;
+    int n = 0;
+
+    K_UNUSED(pid);
+
+    if (board != NULL && board->desc != NULL) {
+        machine = board->desc;
+    } else {
+        machine = k_sysinfo_platform_name();
+    }
+
+    n += snprintf(buf + n, size - (k_size_t)n, "arch: %s\n", kernel_arch());
+    n += snprintf(buf + n, size - (k_size_t)n, "platform: %s\n", k_sysinfo_platform_name());
+    n += snprintf(buf + n, size - (k_size_t)n, "machine: %s\n", machine != NULL ? machine : "");
+    n += snprintf(buf + n, size - (k_size_t)n, "cores: %u\n", (unsigned)k_cpu_count());
+    n += snprintf(buf + n, size - (k_size_t)n, "online: %u\n", (unsigned)k_sched_cpu_count());
 
     return n;
 }
@@ -380,11 +404,11 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_root_files[] = {
-    {"version", read_version}, {"uptime", read_uptime},     {"stat", read_stat},
-    {"meminfo", read_meminfo}, {"tasks", read_tasks},       {"modules", read_modules},
-    {"kmsg", read_kmsg},       {"blockdev", read_blockdev}, {"sessions", read_sessions},
-    {"mounts", read_mounts},   {"gpu", read_gpu},           {"wifi", read_wifi},
-    {"net", read_net},
+    {"version", read_version},   {"uptime", read_uptime},   {"stat", read_stat},
+    {"cpuinfo", read_cpuinfo},   {"meminfo", read_meminfo}, {"tasks", read_tasks},
+    {"modules", read_modules},   {"kmsg", read_kmsg},       {"blockdev", read_blockdev},
+    {"sessions", read_sessions}, {"mounts", read_mounts},   {"gpu", read_gpu},
+    {"wifi", read_wifi},         {"net", read_net},
 };
 
 static const k_size_t s_root_file_count = K_ARRAY_SIZE(s_root_files);

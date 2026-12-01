@@ -1874,6 +1874,90 @@ static k_ssize_t sys_power(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg
 }
 
 /*
+ * The services a program may ask the kernel to bring up. The implementations
+ * live in the components that own them (net, telnet): the kernel only names
+ * the door, and a build that has no such component links no symbol and gets
+ * ENOSYS from the call instead of a command that is not there.
+ */
+extern int k_service_httpd(const char *arg) __attribute__((weak));
+extern int k_service_telnet(const char *arg) __attribute__((weak));
+extern int k_service_ntp(const char *arg) __attribute__((weak));
+
+static int copy_user_string(char *out, k_size_t out_size, ksys_arg_t ptr)
+{
+    k_size_t i;
+
+    if (out == NULL || out_size == 0) {
+        return KERR_INVAL;
+    }
+
+    if (ptr == 0) {
+        out[0] = '\0';
+        return 0;
+    }
+
+    for (i = 0; i < out_size; i++) {
+        char c;
+        int rc = copy_from_user(&c, ptr + i, 1);
+
+        if (rc != 0) {
+            return rc;
+        }
+
+        out[i] = c;
+        if (c == '\0') {
+            return 0;
+        }
+    }
+
+    out[out_size - 1] = '\0';
+    return KERR_NAMETOOLONG;
+}
+
+static k_ssize_t sys_service(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
+                             ksys_arg_t a4, ksys_arg_t a5)
+{
+    char name[32];
+    char arg[128];
+    int rc;
+
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    rc = copy_user_string(name, sizeof(name), a0);
+    if (rc != 0) {
+        return rc;
+    }
+    rc = copy_user_string(arg, sizeof(arg), a1);
+    if (rc != 0) {
+        return rc;
+    }
+
+    if (strcmp(name, "httpd") == 0) {
+        if (k_service_httpd == NULL) {
+            return KERR_NOSYS;
+        }
+        return k_service_httpd(arg);
+    }
+    if (strcmp(name, "telnet") == 0) {
+        if (k_service_telnet == NULL) {
+            return KERR_NOSYS;
+        }
+        return k_service_telnet(arg);
+    }
+    if (strcmp(name, "ntp") == 0) {
+        if (k_service_ntp == NULL) {
+            return KERR_NOSYS;
+        }
+        return k_service_ntp(arg);
+    }
+
+    return KERR_INVAL;
+}
+
+/*
  * The program of the child of a fork. The child starts here, marks itself
  * and then runs the program of the parent. The mark is set before the
  * program starts, so that the child can never take the way of the parent.
@@ -3285,6 +3369,7 @@ void ksys_init(void)
     ksys_register(KSYS_FSYNC, "fsync", sys_fsync);
     ksys_register(KSYS_SETSID, "setsid", sys_setsid);
     ksys_register(KSYS_POWER, "power", sys_power);
+    ksys_register(KSYS_SERVICE, "service", sys_service);
 }
 
 /* --- the wrappers --- */
@@ -3435,6 +3520,12 @@ int ksys_reboot(void)
 int ksys_power(k_u32_t action, k_u32_t flags)
 {
     return (int)ksys_call(KSYS_POWER, (ksys_arg_t)action, (ksys_arg_t)flags, 0, 0, 0, 0);
+}
+
+int ksys_service(const char *name, const char *arg)
+{
+    return (int)ksys_call(KSYS_SERVICE, (ksys_arg_t)(uintptr_t)name, (ksys_arg_t)(uintptr_t)arg, 0,
+                          0, 0, 0);
 }
 
 int ksys_fork(void)
