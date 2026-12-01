@@ -1703,6 +1703,7 @@ add_executable(microos64
     src/gpu_amd.c
     src/ps2.c
     src/acpi.c
+    src/acpi_fadt.c
     src/xhci.c
     src/bt_hci.c
     src/usb_bt.c

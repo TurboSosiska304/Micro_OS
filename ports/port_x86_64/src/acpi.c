@@ -40,25 +40,18 @@
 
 #include "kernel/log.h"
 #include "port_x86_64_acpi.h"
+#include "port_x86_64_acpi_fadt.h"
 
-/* The FADT of the specification (ACPI 6.x, table 5.10), the fields read. */
-#define FADT_PM1A_CNT_BLK 0x40u /* the control block of PM1a, 4 bytes, an I/O port */
-#define FADT_PM1B_CNT_BLK 0x44u /* the same of PM1b, 0 when the machine has none */
-#define FADT_RESET_REG 0x74u    /* a GAS of 12 bytes */
-#define FADT_RESET_VALUE 0x80u  /* the byte the reset register takes */
-#define FADT_X_PM1A_CNT_BLK 0xABu
-#define FADT_X_PM1B_CNT_BLK 0xB7u
-#define FADT_LENGTH_PM1 0x48u
+/* The FADT of the specification (ACPI 6.x, table 5.9); the control blocks
+ * of PM1a/PM1b and the sleep bits are in port_x86_64_acpi_fadt.h. */
+#define FADT_RESET_REG 0x74u   /* a GAS of 12 bytes */
+#define FADT_RESET_VALUE 0x80u /* the byte the reset register takes */
 #define FADT_LENGTH_RESET 0x81u
 
 /* The GAS of a reset register: an address space (0 memory, 1 I/O), a width,
  * an offset and an access size, then the address. */
 #define GAS_SPACE_MEMORY 0u
-#define GAS_SPACE_IO 1u
-
-/* The sleep type of S5 and the sleep enable bit of the PM1 control. */
-#define PM1_SLP_TYP_S5 (5u << 10)
-#define PM1_SLP_EN (1u << 13)
+#define GAS_SPACE_IO PORT_X86_64_ACPI_GAS_SPACE_IO
 
 /* The reset control port of the chipset and its two writes. */
 #define RESET_CONTROL_PORT 0xCF9u
@@ -94,14 +87,6 @@ static const k_u8_t *g_fadt;
 static k_u32_t g_fadt_length;
 static bool g_fadt_read;
 
-static k_u32_t read32(const k_u8_t *table, k_u32_t offset)
-{
-    k_u32_t value;
-
-    memcpy(&value, table + offset, sizeof(value));
-    return value;
-}
-
 static k_u64_t read64(const k_u8_t *table, k_u32_t offset)
 {
     k_u64_t value;
@@ -134,39 +119,6 @@ static const k_u8_t *fadt(void)
     return g_fadt;
 }
 
-/*
- * The control block of a PM1: the 64-bit GAS of a firmware of ACPI 2.0 and
- * later, the 32-bit port of the older one. Zero when the machine has none
- * or names an address space this port cannot write.
- */
-static k_u16_t pm1_control_block(k_u32_t old_offset, k_u32_t gas_offset)
-{
-    k_u32_t port;
-
-    if (g_fadt_length >= gas_offset + 12u) {
-        k_u8_t space = g_fadt[gas_offset];
-        k_u64_t address = read64(g_fadt, gas_offset + 4u);
-
-        if (address != 0u) {
-            if (space == GAS_SPACE_IO && address <= 0xFFFFu) {
-                return (k_u16_t)address;
-            }
-
-            kwarn("acpi: the control block at 0x%x is not an I/O port of this machine",
-                  (unsigned)address);
-            return 0;
-        }
-    }
-
-    if (g_fadt_length < old_offset + 4u) {
-        return 0;
-    }
-
-    port = read32(g_fadt, old_offset);
-
-    return (port != 0u && port <= 0xFFFFu) ? (k_u16_t)port : 0;
-}
-
 static void acpi_delay(void)
 {
     k_u32_t i;
@@ -178,39 +130,70 @@ static void acpi_delay(void)
 
 int port_x86_64_acpi_off(void)
 {
-    k_u16_t pm1a;
+    k_u16_t pm1a = 0u;
     k_u16_t pm1b;
+    k_u16_t s5;
 
     if (fadt() == NULL) {
         return -1;
     }
 
-    if (g_fadt_length < FADT_LENGTH_PM1) {
-        kwarn("acpi: the FADT is too short for the control block of PM1a");
-        return -1;
+    {
+        k_u64_t pm1a_address = 0u;
+        int pm1a_status =
+            port_x86_64_acpi_fadt_pm1_cnt_port(g_fadt, g_fadt_length, false, &pm1a, &pm1a_address);
+
+        if (pm1a_status == PORT_X86_64_ACPI_PM1_NOT_IO) {
+            kwarn("acpi: the control block at 0x%x is not an I/O port of this machine",
+                  (unsigned)pm1a_address);
+            return -1;
+        }
+
+        if (pm1a_status == PORT_X86_64_ACPI_PM1_BAD_PORT) {
+            kwarn("acpi: the control block at 0x%x is not a port of this machine",
+                  (unsigned)pm1a_address);
+            return -1;
+        }
+
+        /*
+         * The block of PM1a of a PC is a port of the ACPI I/O space (0x400
+         * and up, an even address of a word). A table that names something
+         * else - a firmware of a machine this port does not know, or a walk
+         * of a table that was never read - is not a reason to write 16 bits
+         * into the port of an interrupt controller: the machine stays on
+         * and the person is told.
+         */
+        if (pm1a_status != PORT_X86_64_ACPI_PM1_OK || pm1a < 0x400u || pm1a > 0xFFFCu ||
+            (pm1a & 1u) != 0u) {
+            kwarn("acpi: the control block of PM1a is not a port of this machine (0x%x)",
+                  (unsigned)pm1a);
+            return -1;
+        }
     }
 
-    pm1a = pm1_control_block(FADT_PM1A_CNT_BLK, FADT_X_PM1A_CNT_BLK);
+    pm1b = 0u;
 
-    /*
-     * The block of PM1a of a PC is a port of the ACPI I/O space (0x400 and
-     * up, an even address of a word). A table that names something else - a
-     * firmware of a machine this port does not know, or a walk of a table
-     * that was never read - is not a reason to write 16 bits into the port of
-     * an interrupt controller: the machine stays on and the person is told.
-     */
-    if (pm1a < 0x400u || pm1a > 0xFFFCu || (pm1a & 1u) != 0u) {
-        kwarn("acpi: the control block of PM1a is not a port of this machine (0x%x)",
-              (unsigned)pm1a);
-        return -1;
-    }
+    {
+        k_u16_t pm1b_port = 0u;
+        k_u64_t pm1b_address = 0u;
+        int pm1b_status = port_x86_64_acpi_fadt_pm1_cnt_port(g_fadt, g_fadt_length, true,
+                                                             &pm1b_port, &pm1b_address);
 
-    pm1b = pm1_control_block(FADT_PM1B_CNT_BLK, FADT_X_PM1B_CNT_BLK);
+        if (pm1b_status == PORT_X86_64_ACPI_PM1_OK) {
+            pm1b = pm1b_port;
+        }
 
-    if (pm1b != 0u && (pm1b < 0x400u || pm1b > 0xFFFCu || (pm1b & 1u) != 0u)) {
-        kwarn("acpi: the control block of PM1b is not a port of this machine (0x%x)",
-              (unsigned)pm1b);
-        pm1b = 0u;
+        if (pm1b_status == PORT_X86_64_ACPI_PM1_NOT_IO ||
+            pm1b_status == PORT_X86_64_ACPI_PM1_BAD_PORT) {
+            kwarn("acpi: the control block at 0x%x is not an I/O port of this machine",
+                  (unsigned)pm1b_address);
+        }
+
+        if (pm1b != 0u && (pm1b < 0x400u || pm1b > 0xFFFCu || (pm1b & 1u) != 0u)) {
+            kwarn("acpi: the control block of PM1b is not a port of this machine (0x%x)",
+                  (unsigned)pm1b);
+            pm1b = 0u;
+        }
     }
 
     kinfo("acpi: S5 on the port 0x%x", (unsigned)pm1a);
@@ -218,12 +201,25 @@ int port_x86_64_acpi_off(void)
         kinfo("acpi: PM1b is 0x%x", (unsigned)pm1b);
     }
 
-    /* The two blocks are written one after the other; a machine that obeys
-     * the first does not reach the second. */
-    port_outw(pm1a, (k_u16_t)(PM1_SLP_TYP_S5 | PM1_SLP_EN));
+    /*
+     * The sleep request: SLP_TYP, the sleep type, in bits 10-12 set to
+     * S5 (5), SLP_EN, the sleep enable, in bit 13. The word is checked
+     * before it is written: a request that does not name S5 and does not
+     * enable the sleep is not written at all. The two blocks are written
+     * one after the other; a machine that obeys the first does not reach
+     * the second.
+     */
+    s5 = port_x86_64_acpi_pm1_s5_value(0u);
+
+    if (!port_x86_64_acpi_pm1_s5_ok(s5)) {
+        kwarn("acpi: the S5 word 0x%x does not name SLP_TYP=5 with SLP_EN", (unsigned)s5);
+        return -1;
+    }
+
+    port_outw(pm1a, s5);
 
     if (pm1b != 0u) {
-        port_outw(pm1b, (k_u16_t)(PM1_SLP_TYP_S5 | PM1_SLP_EN));
+        port_outw(pm1b, s5);
     }
 
     /* The machine of a firmware that lied about S5 is still here. */

@@ -58,6 +58,7 @@ if(NOT ESP_PLATFORM)
         cases/test_input_hid.c
         cases/test_ps2.c
         cases/test_ps2_mouse.c
+        cases/test_acpi_fadt.c
         cases/test_xhci_portsc.c
         cases/test_bt_hci.c
         cases/test_gpu_amd.c
@@ -656,6 +657,12 @@ if(NOT ESP_PLATFORM)
     # host test build still compiles it so test_ps2_mouse keeps its symbols.
     target_sources(microos_kernel PRIVATE
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/input_ps2_mouse.c"
+    )
+
+    # The FADT parser is pure (no hardware) and lives in the x86-64 port;
+    # the host test compiles it directly so test_acpi_fadt keeps its symbol.
+    target_sources(microos_tests PRIVATE
+        "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/acpi_fadt.c"
     )
 
     set(MICRO_OS_TEST_LIBS
