@@ -17,6 +17,7 @@
 
 #include <limits.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "gfx3d/clip.h"
 
@@ -108,16 +109,30 @@ static inline void dda_step(gfx3d_dda *d, gfx3d_wide_t area)
 void gfx3d_target_clear(gfx3d_target *target, gfx3d_pixel_t pixel)
 {
     uint32_t y;
-    uint32_t x;
 
     if (target == NULL || target->pixels == NULL) {
         return;
     }
 
+    if (pixel == 0) {
+        for (y = 0; y < target->height; y++) {
+            gfx3d_pixel_t *row = target->pixels + (size_t)y * target->stride_pixels;
+            memset(row, 0, (size_t)target->width * sizeof(*row));
+        }
+        return;
+    }
+
     for (y = 0; y < target->height; y++) {
         gfx3d_pixel_t *row = target->pixels + (size_t)y * target->stride_pixels;
+        uint32_t x = 0;
 
-        for (x = 0; x < target->width; x++) {
+        for (; x + 4u <= target->width; x += 4u) {
+            row[x] = pixel;
+            row[x + 1u] = pixel;
+            row[x + 2u] = pixel;
+            row[x + 3u] = pixel;
+        }
+        for (; x < target->width; x++) {
             row[x] = pixel;
         }
     }
@@ -126,7 +141,6 @@ void gfx3d_target_clear(gfx3d_target *target, gfx3d_pixel_t pixel)
 void gfx3d_target_clear_depth(gfx3d_target *target)
 {
     uint32_t y;
-    uint32_t x;
 
     if (target == NULL || target->depth == NULL) {
         return;
@@ -134,8 +148,15 @@ void gfx3d_target_clear_depth(gfx3d_target *target)
 
     for (y = 0; y < target->height; y++) {
         int32_t *row = target->depth + (size_t)y * target->stride_pixels;
+        uint32_t x = 0;
 
-        for (x = 0; x < target->width; x++) {
+        for (; x + 4u <= target->width; x += 4u) {
+            row[x] = INT32_MAX;
+            row[x + 1u] = INT32_MAX;
+            row[x + 2u] = INT32_MAX;
+            row[x + 3u] = INT32_MAX;
+        }
+        for (; x < target->width; x++) {
             row[x] = INT32_MAX;
         }
     }
