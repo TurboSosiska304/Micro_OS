@@ -569,6 +569,9 @@ add_libc_program(pwd)
 add_libc_program(dmesg)
 add_libc_program(gpu)
 add_libc_program(wifi)
+add_libc_program(mfetch SOURCES "${LIBC_USER_DIR}/src/time.c")
+add_libc_program(time SOURCES "${LIBC_USER_DIR}/src/time.c")
+add_libc_program(service)
 add_libc_program(chmod SOURCES "${LIBC_USER_DIR}/src/stat.c"
                              "${LIBC_USER_DIR}/src/file.c"
                              "${LIBC_USER_DIR}/src/malloc.c")

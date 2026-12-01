@@ -102,6 +102,9 @@ PROGRAMS = [
     "dmesg",
     "gpu",
     "wifi",
+    "mfetch",
+    "time",
+    "service",
     "nx",
     # The attacks of the policy of a page (ADR 0052): the suite of `make
     # mmu-smoke` types one line per program and reads what the map did.
@@ -1255,9 +1258,9 @@ def build_image(
     # first by name: the others wait on net_config_apply() when they touch
     # the wire, and a line of the log says what happened.
     entries.append(tree_text("/etc/init.d/network", "netinfo\n"))
-    entries.append(tree_text("/etc/init.d/httpd", "httpd 8080\n"))
-    entries.append(tree_text("/etc/init.d/telnet", "telnet on\n"))
-    entries.append(tree_text("/etc/init.d/ntp", "ntp\n"))
+    entries.append(tree_text("/etc/init.d/httpd", "service httpd 8080\n"))
+    entries.append(tree_text("/etc/init.d/telnet", "service telnet on\n"))
+    entries.append(tree_text("/etc/init.d/ntp", "service ntp\n"))
 
     # The accounts of the machine: the two files of ADR 0033, and the home
     # directory of the second user, so that `su - guest` has a directory to
