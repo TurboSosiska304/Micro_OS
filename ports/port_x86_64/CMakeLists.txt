@@ -595,6 +595,13 @@ add_libc_program(big)
 add_libc_program(fbtest SOURCES "${LIBC_USER_DIR}/src/usleep.c"
                                "${LIBC_USER_DIR}/src/unistd_ext.c"
                                "${LIBC_USER_DIR}/src/stat.c")
+add_libc_program(photo SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tjpgd/tjpgd.c"
+                               "${LIBC_USER_DIR}/src/usleep.c"
+                               "${LIBC_USER_DIR}/src/unistd_ext.c"
+                               "${LIBC_USER_DIR}/src/stat.c"
+                               "${LIBC_USER_DIR}/src/malloc.c"
+                               "${LIBC_USER_DIR}/src/file.c"
+                  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tjpgd")
 
 # The keyboard as events (ADR 0040): the smoke test of the USB types a key and
 # reads the code and the edge of it out of /dev/input0, which is the promise

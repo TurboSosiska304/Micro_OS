@@ -65,6 +65,7 @@ PROGRAMS = [
     "mmap",
     "big",
     "fbtest",
+    "photo",
     # The lane of 1.8 of the library: the directory of the task (call 48),
     # the heap that grows with brk, and the memory limit a program charges it
     # to. The three are programs of the library and not of the port.
@@ -362,6 +363,7 @@ SBASE_LICENSE = os.path.join(ROOT, "third_party", "sbase", "LICENSE")
 BC_LICENSE = os.path.join(ROOT, "third_party", "bc", "LICENSE")
 ZSTD_LICENSE = os.path.join(ROOT, "third_party", "zstd", "LICENSE")
 FILE_LICENSE = os.path.join(ROOT, "third_party", "file", "LICENSE")
+TJPGD_LICENSE = os.path.join(ROOT, "third_party", "tjpgd", "LICENSE")
 
 # The Intel 8265 WiFi firmware is redistributable data (Intel licence,
 # not GPL and not our code). It travels in /etc/firmware with its licence
@@ -1145,7 +1147,8 @@ def build_image(
         entries.append(tree_program(f"/bin/{second}", path))
 
     for license_file in (ZLIB_LICENSE, LUA_LICENSE, SBASE_LICENSE, BC_LICENSE, ZSTD_LICENSE,
-                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, IWL8265_FW_LICENSE):
+                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, IWL8265_FW_LICENSE,
+                         TJPGD_LICENSE):
         if not os.path.isfile(license_file):
             print(f"missing {license_file}", file=sys.stderr)
             return 2
@@ -1177,6 +1180,7 @@ def build_image(
     greeting = write_greeting(build_dir, epoch)
     entries.append(tree_file("/etc/greeting.gz", greeting))
     entries.append(tree_file("/etc/licenses/zlib", ZLIB_LICENSE))
+    entries.append(tree_file("/etc/licenses/tjpgd", TJPGD_LICENSE))
 
     # The script of Lua and the license of its library. The script is a file
     # of the volume and not a line of a test: the program reads it through
