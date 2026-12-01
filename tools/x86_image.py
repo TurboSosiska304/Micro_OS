@@ -65,6 +65,9 @@ PROGRAMS = [
     "mmap",
     "big",
     "fbtest",
+    # The G5 lane of the GPU plan (docs/plan-gpu.md): the 3D scene of gfx3d,
+    # rendered and presented through /dev/fb0.
+    "demo3d",
     # The lane of 1.8 of the library: the directory of the task (call 48),
     # the heap that grows with brk, and the memory limit a program charges it
     # to. The three are programs of the library and not of the port.
