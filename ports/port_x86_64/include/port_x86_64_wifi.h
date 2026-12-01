@@ -211,31 +211,45 @@ k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset)
 
 /*
  * A ring of the last 512 accesses the driver made: the register, the word
- * written, the word read back and the microsecond the access happened. On
- * metal a bring-up that stops has to answer from the console alone which
- * words went where and in what order the prerequisites ran, and a bounded
- * wait polls a register thousands of times - so a wait records nothing while
- * it spins and its own log line carries the final value instead.
+ * written, the word read back and the microsecond the access happened. The
+ * trace keeps the raw HBUS door words as well as the PRPH offset behind them,
+ * and the PCIDEV_STT value that was last read before each access: on metal a
+ * stopped bring-up has to say from one log whether the card was awake, what
+ * word was presented to the door and what it answered. A bounded wait polls a
+ * register thousands of times - so a wait records nothing while it spins and
+ * its own log line carries the final value instead.
  */
 #define WIFI_8265_TRACE_MAX 512u
 
 enum wifi_8265_trace_kind {
     WIFI_8265_TRACE_CSR_READ = 0,
     WIFI_8265_TRACE_CSR_WRITE,
+    WIFI_8265_TRACE_HBUS_WRITE, /* the WADDR or WDAT word of the door */
+    WIFI_8265_TRACE_HBUS_READ,  /* the RDAT word of the door */
     WIFI_8265_TRACE_PRPH_READ,
     WIFI_8265_TRACE_PRPH_WRITE,
+    WIFI_8265_TRACE_PAUSE, /* wrote: wanted us, read_back: measured us */
 };
 
 struct wifi_8265_trace_rec {
-    k_u32_t offset;    /* the CSR offset, or the PRPH offset behind the door */
-    k_u32_t wrote;     /* the word written; zero for a read */
-    k_u32_t read_back; /* the word read; zero for a write */
+    k_u32_t offset;    /* the CSR/PRPH offset, or the door register 0x444..0x450 */
+    k_u32_t wrote;     /* the word written; for a pause the wanted delay in us */
+    k_u32_t read_back; /* the word read; for a pause the measured delay in us */
+    k_u32_t hbus_addr; /* raw word put in WADDR/RADDR: (addr & 0xfffff) | (3 << 24) */
+    k_u32_t stt;       /* PCIDEV_STT last read before this access */
     k_u32_t us;        /* the microsecond clock at the access; 0 without one */
     k_u8_t kind;       /* one of enum wifi_8265_trace_kind */
 };
 
 /* Empty the ring; the bring-up does this at its start. */
 void wifi_8265_trace_reset(void);
+
+/* The value of PCIDEV_STT read before the APMG words. Every later PRPH record
+ * carries it, so the log says whether the card had left D0U at that moment. */
+void wifi_8265_trace_stt(k_u32_t value);
+
+/* A settle between a PRPH write and its readback; both numbers go in the ring. */
+void wifi_8265_trace_pause(k_u32_t wanted_us, k_u32_t measured_us);
 
 /* Records held now (at most WIFI_8265_TRACE_MAX), and every record since the
  * reset - the second number is larger once the ring has wrapped. */
@@ -246,8 +260,9 @@ k_u32_t wifi_8265_trace_total(void);
  * range or the ring is empty. */
 bool wifi_8265_trace_at(k_u32_t index, struct wifi_8265_trace_rec *out);
 
-/* One record as a line: "#0007 prph-w 0x003010 <- 0x00000800 @12 us". Always
- * NUL-terminated when size is not zero; empty string for a bad index. */
+/* One record as a line, for example
+ * "#0007 prph-w 0x00300c <- 0x0c000010 waddr 0x0300300c stt 0x00000000 @12 us".
+ * Always NUL-terminated when size is not zero; empty string for a bad index. */
 const char *wifi_8265_trace_line(k_u32_t index, char *buf, k_size_t size);
 
 /* The newest records that fit into buf, oldest first, for /proc/wifi_trace.

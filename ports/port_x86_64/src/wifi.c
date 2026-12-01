@@ -352,7 +352,7 @@ static int wifi_print_trace(int argc, char **argv)
 {
     k_u32_t count = wifi_8265_trace_count();
     k_u32_t want = count;
-    char line[96];
+    char line[128];
     k_u32_t i;
 
     if (argc == 3) {

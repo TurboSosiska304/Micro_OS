@@ -1007,14 +1007,15 @@ static void test_virtual_apmg_write_dropped(void)
     v_reset(&v);
     v.apmg_writes_dropped = 0xFFFFFFFFu;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "3/6 APMG door: PRPH 0x003010 wrote 0x00000800, read "
+    KT_CHECK_STR_EQ(brought.reason, "4/6 APMG door: PRPH 0x003010 wrote 0x00000800, read "
                                     "0x00000000, expected bit 0x00000800");
     /* The MAC was awake and the door answered: this is a dead window behind
      * a live bus, a different fault from a card in D0U. */
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
-    /* MAC_ACCESS_REQ is never set when the writes did not land. */
+    /* MAC access is granted before the first door word and released on this
+     * failure, so the card is not left awake behind our back. */
     KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
 }
 
