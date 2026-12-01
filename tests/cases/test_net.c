@@ -1,9 +1,15 @@
 #include "ktest.h"
 #include "tests/tests.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
+#include "kernel/clock.h"
 #include "kernel/net.h"
 #include "kernel/sched.h"
 #include "kernel/sysinfo.h"
@@ -638,6 +644,121 @@ static void test_ntp(void)
     packet[0] = 0x23;
     put_be32(packet + 40, 4003216496u);
     KT_CHECK(ntp_parse_response(packet, &seconds) != 0);
+}
+
+struct ntp_fake {
+    int fd;
+    int port;
+    k_u32_t answer_seconds;
+    int stop;
+};
+
+static void *ntp_fake_thread(void *arg)
+{
+    struct ntp_fake *fake = (struct ntp_fake *)arg;
+    k_u8_t request[NTP_PACKET_SIZE];
+    k_u8_t response[NTP_PACKET_SIZE];
+    struct sockaddr_in peer;
+    socklen_t peer_len = sizeof(peer);
+    ssize_t n;
+
+    n = recvfrom(fake->fd, request, sizeof(request), 0, (struct sockaddr *)&peer, &peer_len);
+    if (n < 0) {
+        return NULL;
+    }
+
+    memset(response, 0, sizeof(response));
+    response[0] = 0x24; /* server, version 4 */
+    response[1] = 1;    /* stratum 1 */
+    put_be32(response + 40, fake->answer_seconds);
+    (void)sendto(fake->fd, response, sizeof(response), 0, (struct sockaddr *)&peer, peer_len);
+
+    return NULL;
+}
+
+static int ntp_fake_start(struct ntp_fake *fake, k_u32_t answer_seconds)
+{
+    struct sockaddr_in addr;
+    socklen_t len = sizeof(addr);
+
+    memset(fake, 0, sizeof(*fake));
+    fake->answer_seconds = answer_seconds;
+    fake->fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fake->fd < 0) {
+        return -1;
+    }
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(fake->fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fake->fd);
+        fake->fd = -1;
+        return -1;
+    }
+    if (getsockname(fake->fd, (struct sockaddr *)&addr, &len) != 0) {
+        close(fake->fd);
+        fake->fd = -1;
+        return -1;
+    }
+
+    fake->port = (int)ntohs(addr.sin_port);
+
+    return 0;
+}
+
+static void ntp_fake_stop(struct ntp_fake *fake)
+{
+    if (fake->fd >= 0) {
+        close(fake->fd);
+        fake->fd = -1;
+    }
+}
+
+static k_u64_t g_ntp_fake_clock;
+
+static int ntp_fake_clock_set(k_u64_t unix_seconds)
+{
+    g_ntp_fake_clock = unix_seconds;
+    return 0;
+}
+
+static void test_ntp_sync(void)
+{
+    struct ntp_fake fake;
+    pthread_t thread;
+    k_u64_t seconds = 0;
+    int rc;
+
+    ktest_begin("ntp: a fake server sets the clock; timeout leaves it unchanged");
+
+    /* A real answer: the client gets the time and the clock takes it. */
+    KT_CHECK_INT_EQ(ntp_fake_start(&fake, 4003216496u), 0);
+    KT_CHECK_INT_EQ(pthread_create(&thread, NULL, ntp_fake_thread, &fake), 0);
+
+    k_clock_register(ntp_fake_clock_set);
+    g_ntp_fake_clock = 111;
+
+    rc = net_ntp_sync_set("127.0.0.1", (k_u16_t)fake.port, &seconds);
+    KT_CHECK_INT_EQ(rc, 0);
+    KT_CHECK_INT_EQ((long long)seconds, 1794227696LL);
+    KT_CHECK_INT_EQ((long long)g_ntp_fake_clock, 1794227696LL);
+
+    pthread_join(thread, NULL);
+    ntp_fake_stop(&fake);
+
+    /* Timeout: no answer, the clock is not changed, the error is returned. */
+    KT_CHECK_INT_EQ(ntp_fake_start(&fake, 0), 0);
+    g_ntp_fake_clock = 222;
+    seconds = 0;
+
+    rc = net_ntp_sync_set("127.0.0.1", (k_u16_t)fake.port, &seconds);
+    KT_CHECK(rc != 0);
+    KT_CHECK_INT_EQ((long long)g_ntp_fake_clock, 222LL);
+
+    ntp_fake_stop(&fake);
+    k_clock_register(NULL);
 }
 
 /*
@@ -1467,6 +1588,7 @@ void test_net(void)
     test_get();
     test_stream();
     test_ntp();
+    test_ntp_sync();
     test_dns();
     test_loopback();
 

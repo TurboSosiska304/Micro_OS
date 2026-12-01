@@ -93,6 +93,7 @@ void test_kshell_jobs(void);
 void test_initd(void);
 void test_config(void);
 void test_settings(void);
+void test_timezone(void);
 void test_net(void);
 void test_dhcp(void);
 void test_httpd(void);

@@ -77,4 +77,18 @@ int net_ntp_sync(const char *server, k_u64_t *unix_seconds);
  */
 int net_ntp_sync_port(const char *server, k_u16_t port, k_u64_t *unix_seconds);
 
+/*
+ * Ask an NTP server for the time and set the wall clock. On success the
+ * seconds are stored in `unix_seconds` when it is not NULL. On failure the
+ * clock is not changed and a negative code is returned.
+ */
+int net_ntp_sync_set(const char *server, k_u16_t port, k_u64_t *unix_seconds);
+
+/*
+ * Set the clock from the default NTP server at boot. A missing network, a
+ * timeout or a bad answer is not a fault of the boot: the machine continues
+ * and one line names what happened.
+ */
+void net_ntp_boot_sync(void);
+
 #endif /* MICRO_OS_NET_NET_H */

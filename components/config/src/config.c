@@ -10,6 +10,8 @@
 
 #include <string.h>
 
+#include "kernel/clock.h"
+#include "kernel/errno.h"
 #include "kernel/log.h"
 #include "kernel/kv.h"
 #include "kernel/vfs.h"
@@ -342,4 +344,46 @@ int config_sync(const char *dir)
     }
 
     return restored + saved;
+}
+
+int config_tz_load(const char *dir)
+{
+    char path[VFS_PATH_MAX];
+    char value[CONFIG_VALUE_MAX];
+    int offset = 0;
+    int rc;
+
+    if (dir == NULL) {
+        return -1;
+    }
+
+    if (join_path(dir, "timezone", path, sizeof(path)) != 0) {
+        return -1;
+    }
+
+    rc = read_value(path, value, sizeof(value));
+    if (rc == KERR_NOENT) {
+        k_clock_tz_set(0);
+        return 1;
+    }
+    if (rc != 0) {
+        kwarn("config: cannot read %s (rc=%d)", path, rc);
+        k_clock_tz_set(0);
+        return rc;
+    }
+
+    if (value[0] == '\0') {
+        k_clock_tz_set(0);
+        return 1;
+    }
+
+    if (k_clock_tz_parse(value, &offset) != 0) {
+        kwarn("config: %s is not a time zone, UTC is kept", value);
+        k_clock_tz_set(0);
+        return 1;
+    }
+
+    k_clock_tz_set(offset);
+
+    return 0;
 }

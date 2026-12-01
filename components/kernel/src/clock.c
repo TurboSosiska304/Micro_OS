@@ -28,6 +28,14 @@ static k_u64_t s_base_unix;
 static k_u64_t s_base_uptime_ms;
 static bool s_base_valid;
 
+/*
+ * The offset of the local time from UTC, in minutes. The clock itself keeps
+ * UTC; the offset is how a person reads it. It is behind its own lock because
+ * a command may set it while another prints a date.
+ */
+static k_mutex_t s_tz_lock = K_MUTEX_INITIALIZER;
+static int s_tz_offset_minutes;
+
 void k_clock_register(k_clock_set_fn set)
 {
     g_set = set;
@@ -124,4 +132,180 @@ k_u64_t k_clock_now_unix(void)
 bool k_clock_present(void)
 {
     return g_set != NULL;
+}
+
+int k_clock_tz_get(void)
+{
+    int offset;
+
+    if (k_mutex_lock(&s_tz_lock) != 0) {
+        return 0;
+    }
+
+    offset = s_tz_offset_minutes;
+
+    (void)k_mutex_unlock(&s_tz_lock);
+
+    return offset;
+}
+
+void k_clock_tz_set(int offset_minutes)
+{
+    if (offset_minutes < -14 * 60 || offset_minutes > 14 * 60) {
+        return;
+    }
+
+    if (k_mutex_lock(&s_tz_lock) != 0) {
+        return;
+    }
+
+    s_tz_offset_minutes = offset_minutes;
+
+    (void)k_mutex_unlock(&s_tz_lock);
+}
+
+static int tz_digit(char c)
+{
+    if (c < '0' || c > '9') {
+        return -1;
+    }
+
+    return c - '0';
+}
+
+static int tz_is_space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+/*
+ * Parse "HH", "H", "H:MM", "HH:MM" or "HHMM" after the sign. The result is
+ * a magnitude in minutes; the caller applies the sign. Trailing whitespace
+ * is ignored so a value read from /etc/timezone is accepted as it is stored.
+ */
+static int tz_parse_magnitude(const char *text, int *minutes_out)
+{
+    int h0;
+    int h1;
+    int hours;
+    int minutes = 0;
+    const char *p = text;
+
+    h0 = tz_digit(p[0]);
+    if (h0 < 0) {
+        return -1;
+    }
+
+    if (tz_digit(p[1]) >= 0) {
+        h1 = tz_digit(p[1]);
+        hours = h0 * 10 + h1;
+        p += 2;
+    } else {
+        hours = h0;
+        p += 1;
+    }
+
+    if (*p == ':') {
+        int m0 = tz_digit(p[1]);
+        int m1 = tz_digit(p[2]);
+
+        if (m0 < 0 || m1 < 0) {
+            return -1;
+        }
+
+        minutes = m0 * 10 + m1;
+        p += 3;
+    } else if (tz_digit(*p) >= 0) {
+        int m0 = tz_digit(p[0]);
+        int m1 = tz_digit(p[1]);
+
+        if (m0 < 0 || m1 < 0) {
+            return -1;
+        }
+
+        minutes = m0 * 10 + m1;
+        p += 2;
+    }
+
+    while (tz_is_space(*p)) {
+        p++;
+    }
+    if (*p != '\0') {
+        return -1;
+    }
+
+    if (hours > 14 || minutes > 59) {
+        return -1;
+    }
+    if (hours == 14 && minutes != 0) {
+        return -1;
+    }
+
+    *minutes_out = hours * 60 + minutes;
+
+    return 0;
+}
+
+int k_clock_tz_parse(const char *text, int *offset_minutes)
+{
+    const char *p;
+    int sign = 1;
+    int magnitude = 0;
+
+    if (offset_minutes != NULL) {
+        *offset_minutes = 0;
+    }
+
+    if (text == NULL) {
+        return -1;
+    }
+
+    while (*text == ' ' || *text == '\t') {
+        text++;
+    }
+
+    p = text;
+    if ((p[0] == 'U' || p[0] == 'u') && (p[1] == 'T' || p[1] == 't') &&
+        (p[2] == 'C' || p[2] == 'c')) {
+        p += 3;
+    } else if ((p[0] == 'G' || p[0] == 'g') && (p[1] == 'M' || p[1] == 'm') &&
+               (p[2] == 'T' || p[2] == 't')) {
+        p += 3;
+    }
+
+    while (tz_is_space(*p)) {
+        p++;
+    }
+
+    if (*p == '\0') {
+        /* "UTC", "GMT" - the offset is zero. A bare empty string is not. */
+        if (p != text) {
+            if (offset_minutes != NULL) {
+                *offset_minutes = 0;
+            }
+            return 0;
+        }
+        return -1;
+    }
+
+    if (*p == '+') {
+        sign = 1;
+        p++;
+    } else if (*p == '-') {
+        sign = -1;
+        p++;
+    } else {
+        /* No sign: refuse. "Europe/Moscow" and other names are not offsets. */
+        return -1;
+    }
+
+    if (tz_parse_magnitude(p, &magnitude) != 0) {
+        return -1;
+    }
+
+    if (offset_minutes != NULL) {
+        *offset_minutes = sign * magnitude;
+    }
+
+    return 0;
 }

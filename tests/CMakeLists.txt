@@ -80,6 +80,7 @@ if(NOT ESP_PLATFORM)
         cases/test_initd.c
         cases/test_config.c
         cases/test_settings.c
+        cases/test_timezone.c
         cases/test_task.c
         cases/test_guard.c
         cases/test_mm.c

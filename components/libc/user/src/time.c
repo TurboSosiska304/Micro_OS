@@ -8,11 +8,12 @@
  * `date set` corrects afterwards. CLOCK_MONOTONIC is the millisecond count of
  * the boot, which is what `uptime` answers. A machine whose clock was never
  * set still answers: the seconds since its boot, which is a number and not a
- * date (docs/debts.md keeps the zone, not the clock).
+ * date.
  *
- * The calendar is the one of UTC (the C locale has no zone): the two functions
- * `localtime` and `gmtime` answer the same structure, and the cost of a real
- * time zone is a debt of `docs/debts.md`.
+ * The calendar is UTC for `gmtime`; `localtime` applies the offset named in
+ * `/etc/timezone` (`UTC+3`, `UTC-5`, ...), or UTC when the file is missing or
+ * not an offset. There is no daylight saving and no tzdata: the offset is a
+ * number, which is what a small machine can keep.
  *
  * The conversion of a day count to a date is the one of Howard Hinnant's
  * `civil_from_days`: the days are counted from 1970-01-01, the era of 400
@@ -25,6 +26,8 @@
 #include "ulibc_internal.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -59,6 +62,154 @@ static long days_from_civil(int year, int month, int day)
         year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
 
     return era * 146097 + (long)day_of_era - DAYS_TO_ERA;
+}
+
+/*
+ * The offset of the local time, in minutes. `localtime` sets it and reads the
+ * file /etc/timezone; `gmtime` sets it to zero. `strftime` uses it for %z and
+ * %Z so the text of a local moment names its offset.
+ */
+static int g_tz_offset_minutes;
+
+static int tz_digit(char c)
+{
+    if (c < '0' || c > '9') {
+        return -1;
+    }
+
+    return c - '0';
+}
+
+static int tz_is_space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+static int tz_parse_magnitude(const char *text, int *minutes_out)
+{
+    int h0 = tz_digit(text[0]);
+    int hours;
+    int minutes = 0;
+    const char *p = text;
+
+    if (h0 < 0) {
+        return -1;
+    }
+    if (tz_digit(p[1]) >= 0) {
+        hours = h0 * 10 + tz_digit(p[1]);
+        p += 2;
+    } else {
+        hours = h0;
+        p += 1;
+    }
+    if (*p == ':') {
+        int m0 = tz_digit(p[1]);
+        int m1 = tz_digit(p[2]);
+        if (m0 < 0 || m1 < 0) {
+            return -1;
+        }
+        minutes = m0 * 10 + m1;
+        p += 3;
+    } else if (tz_digit(*p) >= 0) {
+        int m0 = tz_digit(p[0]);
+        int m1 = tz_digit(p[1]);
+        if (m0 < 0 || m1 < 0) {
+            return -1;
+        }
+        minutes = m0 * 10 + m1;
+        p += 2;
+    }
+    while (tz_is_space(*p)) {
+        p++;
+    }
+    if (*p != '\0' || hours > 14 || minutes > 59 || (hours == 14 && minutes != 0)) {
+        return -1;
+    }
+    *minutes_out = hours * 60 + minutes;
+    return 0;
+}
+
+static int tz_parse_offset(const char *text, int *offset_minutes)
+{
+    const char *p = text;
+    int sign = 1;
+    int magnitude = 0;
+
+    if (offset_minutes != NULL) {
+        *offset_minutes = 0;
+    }
+    if (text == NULL) {
+        return -1;
+    }
+    while (tz_is_space(*p)) {
+        p++;
+    }
+    if ((p[0] == 'U' || p[0] == 'u') && (p[1] == 'T' || p[1] == 't') &&
+        (p[2] == 'C' || p[2] == 'c')) {
+        p += 3;
+    } else if ((p[0] == 'G' || p[0] == 'g') && (p[1] == 'M' || p[1] == 'm') &&
+               (p[2] == 'T' || p[2] == 't')) {
+        p += 3;
+    }
+    while (tz_is_space(*p)) {
+        p++;
+    }
+    if (*p == '\0') {
+        return p != text ? 0 : -1;
+    }
+    if (*p == '+') {
+        sign = 1;
+        p++;
+    } else if (*p == '-') {
+        sign = -1;
+        p++;
+    } else {
+        return -1;
+    }
+    if (tz_parse_magnitude(p, &magnitude) != 0) {
+        return -1;
+    }
+    if (offset_minutes != NULL) {
+        *offset_minutes = sign * magnitude;
+    }
+    return 0;
+}
+
+static int tz_read_offset(void)
+{
+    char buf[32];
+    long fd;
+    size_t used = 0;
+    int offset = 0;
+
+    fd = __ulibc_result(
+        __ulibc_syscall6(KSYS_OPEN, (long)(uintptr_t)"/etc/timezone", O_RDONLY, 0, 0, 0, 0));
+    if (fd < 0) {
+        return 0;
+    }
+
+    for (;;) {
+        long n;
+
+        if (used + 1 >= sizeof(buf)) {
+            break;
+        }
+        n = __ulibc_result(__ulibc_syscall6(KSYS_READ, fd, (long)(uintptr_t)(buf + used),
+                                            (long)(sizeof(buf) - 1 - used), 0, 0, 0));
+        if (n <= 0) {
+            break;
+        }
+        used += (size_t)n;
+    }
+
+    (void)__ulibc_syscall6(KSYS_CLOSE, fd, 0, 0, 0, 0, 0);
+    buf[used] = '\0';
+
+    if (tz_parse_offset(buf, &offset) != 0) {
+        return 0;
+    }
+
+    return offset;
 }
 
 static struct tm g_broken_s;
@@ -193,12 +344,23 @@ struct tm *gmtime(const time_t *seconds)
         return NULL;
     }
 
+    g_tz_offset_minutes = 0;
+
     return break_down(*seconds, &g_broken_s);
 }
 
 struct tm *localtime(const time_t *seconds)
 {
-    return gmtime(seconds);
+    time_t local;
+
+    if (seconds == NULL) {
+        return NULL;
+    }
+
+    g_tz_offset_minutes = tz_read_offset();
+    local = *seconds + (time_t)g_tz_offset_minutes * 60;
+
+    return break_down(local, &g_broken_s);
 }
 
 time_t mktime(struct tm *broken)
@@ -411,11 +573,32 @@ static void format_one(struct outline *out, char specifier, const struct tm *bro
         out_number(out, wday, 1);
         break;
     case 'Z':
-        out_word(out, "UTC");
+        if (g_tz_offset_minutes == 0) {
+            out_word(out, "UTC");
+        } else {
+            int off = g_tz_offset_minutes;
+            char name[16];
+            int abs_off = off < 0 ? -off : off;
+            int sign = off < 0 ? '-' : '+';
+
+            if (abs_off % 60 == 0) {
+                (void)snprintf(name, sizeof(name), "UTC%c%d", sign, abs_off / 60);
+            } else {
+                (void)snprintf(name, sizeof(name), "UTC%c%02d:%02d", sign, abs_off / 60,
+                               abs_off % 60);
+            }
+            out_word(out, name);
+        }
         break;
-    case 'z':
-        out_word(out, "+0000");
-        break;
+    case 'z': {
+        int off = g_tz_offset_minutes;
+        char zz[8];
+        int abs_off = off < 0 ? -off : off;
+        char sign = off < 0 ? '-' : '+';
+
+        (void)snprintf(zz, sizeof(zz), "%c%02d%02d", sign, abs_off / 60, abs_off % 60);
+        out_word(out, zz);
+    } break;
     case '%':
         out_byte(out, '%');
         break;
