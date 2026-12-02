@@ -778,8 +778,10 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
         if (src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN &&
             src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
             wifi_8265_bringup_reasonf(out,
-                "4/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, source 0x%08x (not VMAIN/VAUX)",
-                (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote, (unsigned)back, (unsigned)src);
+                                      "4/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, source "
+                                      "0x%08x (not VMAIN/VAUX)",
+                                      (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote,
+                                      (unsigned)back, (unsigned)src);
             return false;
         }
         if (src == IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
