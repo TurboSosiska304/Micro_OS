@@ -135,3 +135,19 @@ bool port_x86_64_acpi_pm1_s5_ok(k_u16_t value)
     return (value & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) == PORT_X86_64_ACPI_PM1_SLP_TYP_S5 &&
            (value & PORT_X86_64_ACPI_PM1_SLP_EN) != 0u;
 }
+
+k_u16_t port_x86_64_acpi_pm1_s3_value(k_u16_t current)
+{
+    k_u16_t value = (k_u16_t)(current & (k_u16_t) ~(PORT_X86_64_ACPI_PM1_SLP_TYP_MASK |
+                                                    PORT_X86_64_ACPI_PM1_SLP_EN));
+
+    value = (k_u16_t)(value | PORT_X86_64_ACPI_PM1_SLP_TYP_S3 | PORT_X86_64_ACPI_PM1_SLP_EN);
+
+    return value;
+}
+
+bool port_x86_64_acpi_pm1_s3_ok(k_u16_t value)
+{
+    return (value & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) == PORT_X86_64_ACPI_PM1_SLP_TYP_S3 &&
+           (value & PORT_X86_64_ACPI_PM1_SLP_EN) != 0u;
+}

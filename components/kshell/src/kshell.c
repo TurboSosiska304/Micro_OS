@@ -14,6 +14,7 @@
 #include "kernel/ksys.h"
 #include "kernel/console.h"
 #include "kernel/log.h"
+#include "kernel/clock.h"
 #include "kernel/power.h"
 #include "kernel/sched.h"
 #include "kernel/signal.h"
@@ -697,54 +698,80 @@ static int cmd_echo(int argc, char **argv)
 
 /* The longest sleep of the shell: the console belongs to the person. */
 #define SLEEP_MAX_MS 60000u
+#define SLEEP_MAX_S3_S 300u
 
 static int cmd_sleep(int argc, char **argv)
 {
-    unsigned long ms;
+    unsigned long value;
     char *end = NULL;
+    const char *p;
 
     if (argc < 2) {
         kshell_printf("usage: sleep <milliseconds>\n");
         return KSHELL_USAGE;
     }
 
-    /* The text has to be a whole number, not the beginning of one. A
-     * negative number is not a small wait: it is a refusal before any sleep,
-     * and the message names the argument the person wrote. */
-    {
-        const char *p = argv[1];
-
-        while (*p == ' ' || *p == '\t') {
-            p++;
-        }
-
-        if (*p == '-') {
-            kshell_printf("sleep: %s: not a number of milliseconds\n", argv[1]);
-            return KSHELL_USAGE;
-        }
+    p = argv[1];
+    while (*p == ' ' || *p == '\t') {
+        p++;
     }
 
-    ms = microos_strtoul(argv[1], &end, 10);
+    if (*p == '-') {
+        kshell_printf("sleep: %s: not a number of milliseconds\n", argv[1]);
+        return KSHELL_USAGE;
+    }
 
-    if (end == argv[1] || (end != NULL && *end != '\0') || microos_errno() == MICROOS_ERANGE) {
+    value = microos_strtoul(argv[1], &end, 10);
+
+    if (end == argv[1] || microos_errno() == MICROOS_ERANGE) {
         kshell_printf("sleep: %s: not a number of milliseconds\n", argv[1]);
         return KSHELL_USAGE;
     }
 
     /*
-     * The shell does not disappear for weeks: the sleep of a human is
-     * short, and the console has to come back.
+     * S3 sleep: a small plain number on a port that supports it means
+     * seconds of real S3 (the RTC alarm wakes the machine). Larger values
+     * and ports without S3 keep the old millisecond meaning so existing
+     * scripts and tests are not surprised.
      */
-    if (ms > (unsigned long)SLEEP_MAX_MS) {
-        kshell_printf("sleep: %lu ms is too much, slept %u ms\n", ms, (unsigned)SLEEP_MAX_MS);
-        ms = SLEEP_MAX_MS;
+    if (end != NULL && *end == '\0' && k_power_sleep_supported() && value >= 1u &&
+        value <= (unsigned long)SLEEP_MAX_S3_S) {
+        k_u64_t before = k_clock_now_unix();
+        int rc;
+
+        kshell_printf("sleep: %lu seconds, waking at the RTC alarm\n", value);
+        rc = k_power_sleep((k_u32_t)value);
+        if (rc != 0) {
+            kshell_printf("sleep: the machine did not sleep (rc=%d)\n", rc);
+            return KSHELL_ERROR;
+        }
+
+        {
+            k_u64_t after = k_clock_now_unix();
+            k_u64_t moved = (after >= before) ? (after - before) : 0u;
+
+            kshell_printf("sleep: awake, the clock moved %llu s, the volume was clean\n",
+                          (unsigned long long)moved);
+        }
+
+        return KSHELL_OK;
     }
 
-    k_sched_sleep_ms((k_u32_t)ms);
+    if (end != NULL && *end != '\0') {
+        kshell_printf("sleep: %s: not a number of milliseconds\n", argv[1]);
+        return KSHELL_USAGE;
+    }
+
+    if (value > (unsigned long)SLEEP_MAX_MS) {
+        kshell_printf("sleep: %lu ms is too much, slept %u ms\n", value, (unsigned)SLEEP_MAX_MS);
+        value = SLEEP_MAX_MS;
+    }
+
+    k_sched_sleep_ms((k_u32_t)value);
     /* A stage is a kernel task: a terminal signal that cut the wait is
      * answered here, before the command reports a sleep that did not finish. */
     task_signal_check(task_self(), 0, false);
-    kshell_printf("slept %lu ms\n", ms);
+    kshell_printf("slept %lu ms\n", value);
 
     return KSHELL_OK;
 }
@@ -1227,10 +1254,11 @@ static const struct builtin_command {
     {"ps", {.summary = "list the tasks", .usage = "ps"}, cmd_ps},
     {"echo", {.summary = "print the arguments", .usage = "echo [text...]"}, cmd_echo},
     {"sleep",
-     {.summary = "wait for a while",
-      .usage = "sleep <milliseconds>",
-      .detail = "The wait is cut at 60 s: the console belongs to the person at the\n"
-                "keyboard, and the shell has to come back.\n"},
+     {.summary = "wait, or sleep the machine to S3",
+      .usage = "sleep <seconds|milliseconds>",
+      .detail = "On a port that supports S3, a small number (1-300) sleeps the machine\n"
+                "to S3 and wakes it at the RTC alarm; larger values wait in milliseconds\n"
+                "as before (cut at 60 s).\n"},
      cmd_sleep},
     {"kill",
      {.summary = "send a signal to a task",

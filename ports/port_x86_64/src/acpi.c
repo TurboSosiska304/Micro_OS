@@ -280,3 +280,138 @@ const char *port_x86_64_acpi_name(void)
 {
     return fadt() != NULL ? "acpi" : "none";
 }
+
+#define FADT_FIRMWARE_CTRL 36u
+#define FADT_X_FIRMWARE_CTRL 132u
+#define FACS_SIGNATURE 0x53434146u /* "FACS" */
+#define FACS_WAKE_VECTOR 12u
+#define FACS_X_WAKE_VECTOR 24u
+#define FACS_LENGTH_MIN 64u
+
+k_u32_t port_x86_64_acpi_facs_addr(void)
+{
+    k_u32_t addr32 = 0u;
+    k_u64_t addr64 = 0u;
+    const k_u8_t *p;
+    k_u32_t sig;
+
+    if (fadt() == NULL) {
+        return 0u;
+    }
+
+    if (g_fadt_length >= FADT_X_FIRMWARE_CTRL + 8u) {
+        addr64 = read64(g_fadt, FADT_X_FIRMWARE_CTRL);
+    }
+    if (g_fadt_length >= FADT_FIRMWARE_CTRL + 4u) {
+        memcpy(&addr32, g_fadt + FADT_FIRMWARE_CTRL, sizeof(addr32));
+    }
+
+    if (addr64 != 0u && addr64 < 0x100000000ull) {
+        addr32 = (k_u32_t)addr64;
+    }
+    if (addr32 == 0u) {
+        return 0u;
+    }
+
+    p = (const k_u8_t *)(uintptr_t)addr32;
+    memcpy(&sig, p, sizeof(sig));
+    if (sig != FACS_SIGNATURE) {
+        return 0u;
+    }
+    return addr32;
+}
+
+int port_x86_64_acpi_set_waking_vector(k_u32_t vector32, k_u64_t vector64)
+{
+    k_u32_t facs = port_x86_64_acpi_facs_addr();
+    volatile k_u8_t *p;
+    k_u32_t len = 0;
+
+    if (facs == 0u) {
+        return -1;
+    }
+
+    p = (volatile k_u8_t *)(uintptr_t)facs;
+    memcpy(&len, (const void *)(p + 4u), sizeof(len));
+    if (len < FACS_LENGTH_MIN) {
+        return -1;
+    }
+
+    memcpy((void *)(p + FACS_WAKE_VECTOR), &vector32, sizeof(vector32));
+    if (len >= FACS_X_WAKE_VECTOR + 8u) {
+        memcpy((void *)(p + FACS_X_WAKE_VECTOR), &vector64, sizeof(vector64));
+    }
+
+    return 0;
+}
+
+static k_u16_t pm1_evt_en_port(bool pm1b)
+{
+    k_u32_t evt_off =
+        pm1b ? PORT_X86_64_ACPI_FADT_PM1B_EVT_BLK : PORT_X86_64_ACPI_FADT_PM1A_EVT_BLK;
+    k_u32_t evt;
+    k_u8_t len;
+
+    if (fadt() == NULL) {
+        return 0u;
+    }
+    if (g_fadt_length < evt_off + 4u || g_fadt_length < PORT_X86_64_ACPI_FADT_PM1_EVT_LEN + 1u) {
+        return 0u;
+    }
+
+    evt = (k_u32_t)read64(g_fadt, evt_off) & 0xFFFFFFFFu;
+    len = g_fadt[PORT_X86_64_ACPI_FADT_PM1_EVT_LEN];
+    if (evt == 0u || len < 4u) {
+        return 0u;
+    }
+
+    /* PM1_EN is the second half of the event block. */
+    {
+        k_u32_t en = evt + (k_u32_t)(len / 2u);
+        if (en < 0x400u || en > 0xFFFEu || (en & 1u) != 0u) {
+            return 0u;
+        }
+        return (k_u16_t)en;
+    }
+}
+
+static k_u16_t pm1_cnt_port(bool pm1b)
+{
+    k_u16_t port = 0u;
+    k_u64_t addr = 0u;
+    int st = port_x86_64_acpi_fadt_pm1_cnt_port(g_fadt, g_fadt_length, pm1b, &port, &addr);
+
+    if (st != PORT_X86_64_ACPI_PM1_OK) {
+        return 0u;
+    }
+    if (port < 0x400u || port > 0xFFFCu || (port & 1u) != 0u) {
+        return 0u;
+    }
+    return port;
+}
+
+k_u16_t port_x86_64_acpi_pm1a_cnt(void)
+{
+    if (fadt() == NULL) {
+        return 0u;
+    }
+    return pm1_cnt_port(false);
+}
+
+k_u16_t port_x86_64_acpi_pm1b_cnt(void)
+{
+    if (fadt() == NULL) {
+        return 0u;
+    }
+    return pm1_cnt_port(true);
+}
+
+k_u16_t port_x86_64_acpi_pm1a_en(void)
+{
+    return pm1_evt_en_port(false);
+}
+
+k_u16_t port_x86_64_acpi_pm1b_en(void)
+{
+    return pm1_evt_en_port(true);
+}

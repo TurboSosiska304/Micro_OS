@@ -257,6 +257,28 @@ void k_port_power(enum k_power_action action)
     K_UNUSED(action);
 }
 
+bool k_port_sleep_supported(void)
+{
+    return false;
+}
+
+int k_port_suspend_save(k_u32_t seconds)
+{
+    K_UNUSED(seconds);
+    return -1;
+}
+
+int k_port_suspend_enter(k_u32_t seconds)
+{
+    K_UNUSED(seconds);
+    return -1;
+}
+
+int k_port_suspend_restore(void)
+{
+    return -1;
+}
+
 /* --- identity --- */
 
 const char *k_port_name(void)
@@ -271,7 +293,7 @@ const char *k_port_arch(void)
 
 /* The contract this port was written for. */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 19u
+#define PORT_API_MINOR 20u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_null does not speak the contract of this kernel");

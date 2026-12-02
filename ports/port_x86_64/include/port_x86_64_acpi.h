@@ -56,4 +56,14 @@ int port_x86_64_acpi_reset(void);
  */
 const char *port_x86_64_acpi_name(void);
 
+/* PM1 control/event ports for S3. 0 means absent. */
+k_u16_t port_x86_64_acpi_pm1a_cnt(void);
+k_u16_t port_x86_64_acpi_pm1b_cnt(void);
+k_u16_t port_x86_64_acpi_pm1a_en(void);
+k_u16_t port_x86_64_acpi_pm1b_en(void);
+
+/* FACS waking vector for S3 resume. Returns 0 on failure. */
+k_u32_t port_x86_64_acpi_facs_addr(void);
+int port_x86_64_acpi_set_waking_vector(k_u32_t vector32, k_u64_t vector64);
+
 #endif /* MICRO_OS_PORT_X86_64_ACPI_H */

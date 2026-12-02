@@ -254,6 +254,28 @@ void k_port_power(enum k_power_action action)
     }
 }
 
+bool k_port_sleep_supported(void)
+{
+    return false;
+}
+
+int k_port_suspend_save(k_u32_t seconds)
+{
+    K_UNUSED(seconds);
+    return -1;
+}
+
+int k_port_suspend_enter(k_u32_t seconds)
+{
+    K_UNUSED(seconds);
+    return -1;
+}
+
+int k_port_suspend_restore(void)
+{
+    return -1;
+}
+
 const char *k_port_name(void)
 {
     return "esp32";
@@ -270,7 +292,7 @@ const char *k_port_arch(void)
  * wrong meaning, the way vermagic does for a module of Linux.
  */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 19u
+#define PORT_API_MINOR 20u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_esp32 does not speak the contract of this kernel");

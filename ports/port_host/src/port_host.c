@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "kernel/clock.h"
 #include "kernel/errno.h"
 #include "kernel/cpu.h"
 #include "kernel/kmm.h"
@@ -298,6 +299,73 @@ void k_port_power(enum k_power_action action)
      */
 }
 
+/* --- fake S3 for host-gate tests --- */
+
+static bool g_host_sleep_fake;
+static k_u32_t g_host_sleep_seconds;
+static k_u64_t g_host_sleep_clock;
+static bool g_host_sleep_saved;
+static bool g_host_sleep_restore_called;
+
+void port_host_sleep_set_fake(bool on)
+{
+    g_host_sleep_fake = on;
+    g_host_sleep_saved = false;
+    g_host_sleep_restore_called = false;
+    g_host_sleep_seconds = 0;
+    g_host_sleep_clock = 0;
+}
+
+bool port_host_sleep_restore_called(void)
+{
+    return g_host_sleep_restore_called;
+}
+
+bool k_port_sleep_supported(void)
+{
+    return g_host_sleep_fake;
+}
+
+int k_port_suspend_save(k_u32_t seconds)
+{
+    if (!g_host_sleep_fake) {
+        return -1;
+    }
+
+    g_host_sleep_seconds = seconds;
+    g_host_sleep_clock = k_clock_now_unix();
+    g_host_sleep_saved = true;
+    g_host_sleep_restore_called = false;
+    return 0;
+}
+
+int k_port_suspend_enter(k_u32_t seconds)
+{
+    K_UNUSED(seconds);
+
+    if (!g_host_sleep_fake || !g_host_sleep_saved) {
+        return -1;
+    }
+
+    /* The fake S3: no hardware sleeps, the wake is instant. */
+    return 0;
+}
+
+int k_port_suspend_restore(void)
+{
+    k_u64_t wake;
+
+    if (!g_host_sleep_fake || !g_host_sleep_saved) {
+        return -1;
+    }
+
+    wake = g_host_sleep_clock + (k_u64_t)g_host_sleep_seconds;
+    (void)k_clock_set_unix(wake);
+    g_host_sleep_restore_called = true;
+    g_host_sleep_saved = false;
+    return 0;
+}
+
 const char *k_port_name(void)
 {
     return "host";
@@ -399,7 +467,7 @@ k_u64_t k_port_cpu_idle_ms(k_u32_t cpu)
  * for a module of Linux.
  */
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 19u
+#define PORT_API_MINOR 20u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_host does not speak the contract of this kernel");

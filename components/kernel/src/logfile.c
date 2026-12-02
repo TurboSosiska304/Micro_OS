@@ -43,6 +43,7 @@ static k_size_t g_dropped;
 static bool g_active;
 static bool g_ram;
 static bool g_flushing;
+static bool g_suspended;
 static k_u64_t g_last_flush_ms;
 
 static int pending_buffers_alloc(void)
@@ -509,6 +510,10 @@ static int flush_pending(void)
         return KERR_BUSY;
     }
     if (g_pending == NULL || g_batch == NULL) {
+        if (g_pending_size == 0 && g_dropped == 0) {
+            k_port_exit_critical();
+            return 0;
+        }
         k_port_exit_critical();
         return KERR_NOMEM;
     }
@@ -619,6 +624,57 @@ int k_logfile_stop_for_poweroff(void)
     pending_clear();
     k_port_exit_critical();
     return 0;
+}
+
+int k_logfile_suspend(void)
+{
+    k_u32_t waited = 0;
+    bool was_active;
+    int rc;
+
+    k_port_enter_critical();
+    was_active = g_active;
+    g_active = false;
+
+    while (g_flushing && waited < K_LOGFILE_POWER_WAIT_MS) {
+        k_port_exit_critical();
+        k_sched_sleep_ms(1);
+        waited++;
+        k_port_enter_critical();
+    }
+
+    if (g_flushing) {
+        g_active = was_active;
+        k_port_exit_critical();
+        return KERR_BUSY;
+    }
+
+    k_port_exit_critical();
+
+    rc = flush_pending();
+    if (rc != 0) {
+        k_port_enter_critical();
+        g_active = was_active;
+        k_port_exit_critical();
+        return rc;
+    }
+
+    k_port_enter_critical();
+    pending_clear();
+    g_suspended = was_active;
+    k_port_exit_critical();
+    return 0;
+}
+
+void k_logfile_resume(void)
+{
+    k_port_enter_critical();
+    if (g_suspended) {
+        g_suspended = false;
+        g_active = true;
+        g_last_flush_ms = k_sched_uptime_ms();
+    }
+    k_port_exit_critical();
 }
 
 void k_logfile_tick(void)
