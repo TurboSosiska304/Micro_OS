@@ -459,10 +459,16 @@ static void telnet_task(void *arg)
             }
 
             conn->socket = socket;
-            if (task_create("telnetc", telnet_conn_task, conn, TASK_PRIO_DEFAULT) == NULL) {
-                kmm_free(conn);
-                telnet_client_count_dec();
-                telnet_refuse(socket);
+            {
+                struct task *t = task_create("telnetc", telnet_conn_task, conn, TASK_PRIO_DEFAULT);
+
+                if (t == NULL) {
+                    kmm_free(conn);
+                    telnet_client_count_dec();
+                    telnet_refuse(socket);
+                } else {
+                    task_reparent_to_init(t);
+                }
             }
         }
 
@@ -473,10 +479,14 @@ static void telnet_task(void *arg)
 
 static int telnet_init(void)
 {
-    if (task_create("telnet", telnet_task, NULL, TASK_PRIO_DEFAULT) == NULL) {
+    struct task *t = task_create("telnet", telnet_task, NULL, TASK_PRIO_DEFAULT);
+
+    if (t == NULL) {
         return -1;
     }
 
+    /* The door of telnet is a service of the kernel: init is its parent. */
+    task_reparent_to_init(t);
     s_started = true;
 
     return 0;

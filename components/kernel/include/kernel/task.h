@@ -240,6 +240,13 @@ struct task *task_fork_shared(struct task *parent, const char *name, task_entry_
                               void *arg);
 
 /*
+ * Make init (pid 1) the parent of t. A service that the kernel starts has no
+ * process that waits for it; hanging it from init keeps the table of the
+ * tasks a single tree, and `ps` shows who owns it.
+ */
+void task_reparent_to_init(struct task *t);
+
+/*
  * The shape of a fork on a machine with an address space per task. The record
  * of the child is made here (a pid, the parent, the working directory) and
  * the port is asked to copy the context of the caller into it: the memory,

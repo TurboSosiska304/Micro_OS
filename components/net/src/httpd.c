@@ -1693,6 +1693,9 @@ static void httpd_accept_task(void *arg)
                 continue;
             }
 
+            /* A session is a service of the kernel: its parent in the tree is
+             * init, not the task that happened to open the door. */
+            task_reparent_to_init(task);
             s_session_pids[s_session_count++] = task->pid;
         }
     }
@@ -1777,6 +1780,9 @@ int httpd_start(const struct httpd_config *config)
         s_server = NULL;
         return HTTPD_ETASK;
     }
+
+    /* The door of the server is a child of init in the tree of the tasks. */
+    task_reparent_to_init(task);
 
     kinfo("httpd: %s on port %u, at most %u session(s)%s", s_root, (unsigned)s_port,
           (unsigned)s_max_connections, s_tls ? ", TLS" : "");

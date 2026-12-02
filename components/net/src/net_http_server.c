@@ -457,12 +457,18 @@ int net_http_server_start(k_u16_t port)
     server_set_enabled(true);
     server_set_serving(true);
 
-    if (task_create("httpd", http_server_task, server, TASK_PRIO_DEFAULT) == NULL) {
-        server_set_enabled(false);
-        server_set_serving(false);
-        k_server_close(server);
-        kwarn("http: no task for the page of the state");
-        return -1;
+    {
+        struct task *task = task_create("httpd", http_server_task, server, TASK_PRIO_DEFAULT);
+
+        if (task == NULL) {
+            server_set_enabled(false);
+            server_set_serving(false);
+            k_server_close(server);
+            kwarn("http: no task for the page of the state");
+            return -1;
+        }
+
+        task_reparent_to_init(task);
     }
 
     klog(K_LOG_LEVEL_INFO, "http: the page of the state on port %u", (unsigned)port);
