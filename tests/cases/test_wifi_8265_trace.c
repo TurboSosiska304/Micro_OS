@@ -202,6 +202,28 @@ static void test_line_and_proc_format(void)
     KT_CHECK(strcmp(port_x86_64_wifi_trace_format(NULL, sizeof(big)), "") == 0);
 }
 
+static void test_apmg_expect_in_trace(void)
+{
+    struct trace_door door;
+    struct iwl8265_wait_io io = {door_read, door_write, door_ticks, &door, NULL};
+    struct wifi_8265_trace_rec rec;
+    char line[192];
+
+    ktest_begin("wifi: the APMG trace names the mask and the expected field");
+
+    memset(&door, 0, sizeof(door));
+    wifi_8265_trace_reset();
+    wifi_8265_trace_expect(IWL8265_APMG_PS_CTRL_MSK_PWR_SRC,
+                           IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
+    (void)wifi_8265_prph_read_io(&io, IWL8265_APMG_PS_CTRL_REG);
+    KT_CHECK(wifi_8265_trace_at(2u, &rec));
+    KT_CHECK_INT_EQ(rec.kind, WIFI_8265_TRACE_PRPH_READ);
+    KT_CHECK_INT_EQ(rec.mask, IWL8265_APMG_PS_CTRL_MSK_PWR_SRC);
+    KT_CHECK_INT_EQ(rec.expect, IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
+    (void)wifi_8265_trace_line(2u, line, sizeof(line));
+    KT_CHECK(strstr(line, "mask 0x03000000 expect 0x00000000") != NULL);
+}
+
 static void test_bringup_resets_and_names_step(void)
 {
     struct trace_door door;
@@ -233,5 +255,6 @@ void test_wifi_8265_trace(void)
     test_ring_wrap();
     test_write_readback_order();
     test_line_and_proc_format();
+    test_apmg_expect_in_trace();
     test_bringup_resets_and_names_step();
 }

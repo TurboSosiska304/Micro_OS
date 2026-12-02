@@ -73,6 +73,8 @@
 #define V_APMG_CLK_DMA_RQT 0x00000200u
 #define V_APMG_PS_MSK_PWR_SRC 0x03000000u
 #define V_APMG_PS_VAL_PWR_SRC_VMAIN 0x00000000u
+#define V_APMG_PS_VAL_PWR_SRC_VAUX 0x01000000u
+#define V_APMG_PS_VAL_PWR_SRC_FORCE 0x08000000u
 
 /* The port's CLOCK_READY_MS budget, in microseconds: 50 ms. */
 #define V_CLOCK_BUDGET_US (50u * 1000u)
@@ -187,6 +189,10 @@ static void v_reset(struct virtual_8265 *v)
     v->csr[V_CSR_EEPROM_REG / 4u] = 0x00000003u;
     v->csr[V_CSR_EEPROM_GP / 4u] = 0x00000007u;
     v->csr[V_CSR_OTP_GP_REG / 4u] = IWL8265_OTP_GP_DEVICE_SELECT;
+    /* Metal showed the source field as 0x03000000 (reserved) until the driver
+     * wrote a valid VMAIN/VAUX into bits 24-25. Keep that default so an
+     * off-by-two write (bits 26-27) does not look like VMAIN. */
+    v->apmg_ps = V_APMG_PS_MSK_PWR_SRC;
     /* A card out of a reset is in D0U: no clock, no door, no identity. */
     v->door_needs_init = true;
 }
@@ -403,7 +409,27 @@ static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         if (v_apmg_drop_write(v)) {
             break;
         }
-        v->apmg_ps = value;
+        {
+            /* The real register holds the power source in bits 24-25 and FORCE in
+             * bit 27. A write that puts the source in bits 26-27 (the old
+             * off-by-two bug) leaves the field at its reserved default, so the
+             * bring-up readback fails just as it did on metal. */
+            k_u32_t src = value & V_APMG_PS_MSK_PWR_SRC;
+            bool old_off_by_two = (value & 0x04000000u) != 0u;
+            bool valid_src =
+                src == V_APMG_PS_VAL_PWR_SRC_VMAIN || src == V_APMG_PS_VAL_PWR_SRC_VAUX;
+
+            if (valid_src && !old_off_by_two) {
+                v->apmg_ps = (v->apmg_ps & ~(V_APMG_PS_MSK_PWR_SRC | V_APMG_PS_VAL_PWR_SRC_FORCE)) |
+                             (value & (V_APMG_PS_MSK_PWR_SRC | V_APMG_PS_VAL_PWR_SRC_FORCE));
+            } else if (!old_off_by_two) {
+                /* Invalid source encoding (e.g. 0x03000000 preserved from a bad
+                 * read-modify-write): keep the reserved default. */
+                v->apmg_ps = (v->apmg_ps & ~V_APMG_PS_VAL_PWR_SRC_FORCE) |
+                             (value & V_APMG_PS_VAL_PWR_SRC_FORCE);
+            }
+            /* old_off_by_two: bits 24-25 stay at the reserved default. */
+        }
         v->prph_release = value;
         break;
     case V_APMG_CLK_CTRL_REG:
@@ -913,7 +939,8 @@ static void test_virtual_door_ignores_d0u(void)
     ktest_begin("wifi: the virtual 8265 refuses the PRPH door while the MAC is in D0U");
 
     v_reset(&v);
-    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VMAIN | 0x1234u);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG,
+                    V_APMG_PS_VAL_PWR_SRC_VMAIN | V_APMG_PS_VAL_PWR_SRC_FORCE);
     back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
     KT_CHECK_INT_EQ(back, 0u);
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 1u);
@@ -922,9 +949,10 @@ static void test_virtual_door_ignores_d0u(void)
     /* INIT_DONE opens the door; the same write now lands and reads back. */
     v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
     v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG, 0x1234u);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG,
+                    V_APMG_PS_VAL_PWR_SRC_VAUX | V_APMG_PS_VAL_PWR_SRC_FORCE);
     back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
-    KT_CHECK_INT_EQ(back, 0x1234u);
+    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VAUX);
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 1u);
 }
 
@@ -974,6 +1002,44 @@ static void test_virtual_apmg_config(void)
     KT_CHECK_INT_EQ(brought.apmg_clk_en, v.apmg_clk_en);
 }
 
+static void test_virtual_apmg_source_bits(void)
+{
+    static struct virtual_8265 v;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
+    k_u32_t back;
+
+    ktest_begin("wifi: the APMG power source lives in bits 24-25, not 26-27");
+
+    /* Correct encoding: VMAIN in bits 24-25, FORCE in bit 27. */
+    v_reset(&v);
+    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
+    v.init_done = true;
+    test_prph_write(&io, V_APMG_PS_CTRL_REG,
+                    V_APMG_PS_VAL_PWR_SRC_VMAIN | V_APMG_PS_VAL_PWR_SRC_FORCE);
+    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
+    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VMAIN);
+
+    /* Correct encoding: VAUX in bits 24-25, FORCE in bit 27. */
+    v_reset(&v);
+    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
+    v.init_done = true;
+    test_prph_write(&io, V_APMG_PS_CTRL_REG,
+                    V_APMG_PS_VAL_PWR_SRC_VAUX | V_APMG_PS_VAL_PWR_SRC_FORCE);
+    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
+    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VAUX);
+
+    /* Old off-by-two encoding (bits 26-27): the hardware source field stays at
+     * its reserved default 0x03000000, so the bring-up must fail on readback. */
+    v_reset(&v);
+    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
+    v.init_done = true;
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, 0x0c000010u);
+    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
+    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_MSK_PWR_SRC);
+    KT_CHECK((back & V_APMG_PS_MSK_PWR_SRC) != V_APMG_PS_VAL_PWR_SRC_VMAIN);
+    KT_CHECK((back & V_APMG_PS_MSK_PWR_SRC) != V_APMG_PS_VAL_PWR_SRC_VAUX);
+}
+
 static void test_virtual_mac_stays_in_d0u(void)
 {
     static struct virtual_8265 v;
@@ -993,7 +1059,7 @@ static void test_virtual_mac_stays_in_d0u(void)
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* Nothing was written through a door that never opened. */
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
-    KT_CHECK_INT_EQ(v.apmg_ps, 0u);
+    KT_CHECK_INT_EQ(v.apmg_ps, V_APMG_PS_MSK_PWR_SRC);
 }
 
 static void test_virtual_apmg_write_dropped(void)
@@ -1110,6 +1176,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_door_ignores_d0u();
     test_virtual_bringup_ok();
     test_virtual_apmg_config();
+    test_virtual_apmg_source_bits();
     test_virtual_mac_stays_in_d0u();
     test_virtual_apmg_write_dropped();
     test_virtual_apmg_write_retry();
