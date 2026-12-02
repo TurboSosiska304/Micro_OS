@@ -320,3 +320,8 @@ K_NORETURN void k_halt(void)
 
     KERNEL_PANIC("the port returned from halt");
 }
+
+int k_power_acpi_dump(void)
+{
+    return k_port_acpi_dump();
+}

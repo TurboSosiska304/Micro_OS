@@ -434,9 +434,8 @@ static void dump_gas(const char *name, k_u32_t offset)
     bit_offset = g_fadt[offset + 2u];
     access = g_fadt[offset + 3u];
     address = read64(g_fadt, offset + 4u);
-    kinfo("acpi: %s: space=%u width=%u bit=%u access=%u addr=0x%x",
-          name, (unsigned)space, (unsigned)bit_width, (unsigned)bit_offset,
-          (unsigned)access, (unsigned)address);
+    kinfo("acpi: %s: space=%u width=%u bit=%u access=%u addr=0x%x", name, (unsigned)space,
+          (unsigned)bit_width, (unsigned)bit_offset, (unsigned)access, (unsigned)address);
 }
 
 int port_x86_64_acpi_dump(void)
@@ -477,8 +476,8 @@ int port_x86_64_acpi_dump(void)
     }
 
     kinfo("acpi: PM1a_EVT_BLK=0x%x PM1b_EVT_BLK=0x%x", (unsigned)pm1a_evt, (unsigned)pm1b_evt);
-    kinfo("acpi: PM1a_CNT_BLK=0x%x (FADT 0x40) PM1b_CNT_BLK=0x%x (FADT 0x44)",
-          (unsigned)pm1a_cnt, (unsigned)pm1b_cnt);
+    kinfo("acpi: PM1a_CNT_BLK=0x%x (FADT 0x40) PM1b_CNT_BLK=0x%x (FADT 0x44)", (unsigned)pm1a_cnt,
+          (unsigned)pm1b_cnt);
     kinfo("acpi: SCI_INT=%u", (unsigned)(sci_int & 0xFFFFu));
 
     dump_gas("X_PM1a_CNT_BLK", PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK);
@@ -487,8 +486,9 @@ int port_x86_64_acpi_dump(void)
     {
         k_u8_t gas_space = 0u;
         k_u64_t gas_addr = 0u;
-        bool has_gas = g_fadt[PORT_X86_64_ACPI_FADT_REVISION] >= PORT_X86_64_ACPI_FADT_X_REVISION &&
-                       g_fadt_length >= PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK + PORT_X86_64_ACPI_GAS_LEN;
+        bool has_gas =
+            g_fadt[PORT_X86_64_ACPI_FADT_REVISION] >= PORT_X86_64_ACPI_FADT_X_REVISION &&
+            g_fadt_length >= PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK + PORT_X86_64_ACPI_GAS_LEN;
         if (has_gas) {
             gas_space = g_fadt[PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK];
             gas_addr = read64(g_fadt, PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK + 4u);

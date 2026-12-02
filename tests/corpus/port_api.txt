@@ -125,6 +125,8 @@ k_port_net_udp_exchange kernel/port/net.h
 k_port_halt kernel/port/power.h
 k_port_power kernel/port/power.h
 k_port_power_supported kernel/port/power.h
+k_port_power_quiesce kernel/port/power.h
+k_port_acpi_dump kernel/port/power.h
 k_port_reset kernel/port/power.h
 k_port_sleep_supported kernel/port/power.h weak
 k_port_suspend_enter kernel/port/power.h weak

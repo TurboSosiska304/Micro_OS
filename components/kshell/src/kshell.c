@@ -1080,7 +1080,7 @@ static int cmd_acpi(int argc, char **argv)
         return KSHELL_USAGE;
     }
 
-    if (k_port_acpi_dump() != 0) {
+    if (k_power_acpi_dump() != 0) {
         kshell_printf("acpi: not available on this machine\n");
         return KSHELL_NOT_FOUND;
     }

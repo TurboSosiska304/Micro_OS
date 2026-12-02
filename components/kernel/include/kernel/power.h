@@ -84,6 +84,13 @@ bool k_power_sleep_supported(void);
  */
 int k_power_sleep(k_u32_t seconds);
 
+/*
+ * The ACPI facts of the machine, through the contract of the port: a portable
+ * component asks the kernel, and the kernel asks the port. It prints the FADT
+ * blocks and the port the machine would be switched off with, and says why.
+ */
+int k_power_acpi_dump(void);
+
 /* Restart the board. Does not return. */
 K_NORETURN void k_reboot(void);
 
