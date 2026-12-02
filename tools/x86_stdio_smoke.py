@@ -224,6 +224,17 @@ def main(argv: list[str]) -> int:
         out = m.run("cat < /tmp/a", timeout=20.0)
         expect("cat < /tmp/a prints hi", "hi" in strip_noise(out), out)
 
+        # 2b) no-space forms: >file and <file
+        cmd = "echo ns>/tmp/ns"
+        out = m.run(cmd, timeout=20.0)
+        console = console_without_cmd(out, cmd)
+        expect("echo ns>/tmp/ns: console clean", "ns" not in console, out)
+        ns_content = file_content(m, "/tmp/ns")
+        report_file("/tmp/ns", ns_content)
+        expect("echo ns>/tmp/ns: file has ns", ns_content.strip() == "ns", ns_content)
+        out = m.run("cat </tmp/ns", timeout=20.0)
+        expect("cat </tmp/ns prints ns", "ns" in strip_noise(out), out)
+
         # 3) stdio --to/--err (sh has no 2>) -> out has only 1, err only 2, console clean
         cmd = "stdio --to /tmp/out --err /tmp/err"
         out = m.run(cmd, timeout=20.0)
@@ -254,6 +265,32 @@ def main(argv: list[str]) -> int:
         dup_content = file_content(m, "/tmp/dup.out")
         report_file("/tmp/dup.out", dup_content)
         expect("stdio --dup: file has DUP marker", "DUP:stdio1" in dup_content, dup_content)
+
+        # 6) semicolon: two commands on one line, in order
+        out = m.run("echo one ; echo two", timeout=20.0)
+        clean = strip_noise(out)
+        lines = [l.strip() for l in clean.splitlines()]
+        try:
+            i_one = lines.index("one")
+        except ValueError:
+            i_one = -1
+        try:
+            i_two = lines.index("two", i_one + 1 if i_one >= 0 else 0)
+        except ValueError:
+            i_two = -1
+        expect(
+            "echo one ; echo two prints two lines in order",
+            i_one >= 0 and i_two > i_one,
+            out,
+        )
+
+        # 7) semicolon after a redirecting command (metal case)
+        out = m.run("stdio --to /tmp/o --err /tmp/e ; cat /tmp/e", timeout=20.0)
+        expect(
+            "stdio --to /tmp/o --err /tmp/e ; cat /tmp/e prints ERR:stdio2",
+            "ERR:stdio2" in strip_noise(out),
+            out,
+        )
 
     finally:
         m.close()
