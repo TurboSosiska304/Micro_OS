@@ -195,7 +195,7 @@ def run_case(build: str, live: str, target: str, fs: str, marker: bytes, timeout
         ("dry", f"install --disk nvme0 --size {SIZE_TEXT} --fs {fs}"),
         ("install",
          f'install --disk nvme0 --size {SIZE_TEXT} --fs {fs} '
-         f'--confirm "INSTALL nvme0 {SIZE_TEXT}"'),
+         f'--confirm "INSTALL nvme0 {SIZE_TEXT}" --nvram=no'),
         ("blockdev", "cat /proc/blockdev"),
         ("mount", f"mount nvme0p2 /mnt/target {fs}"),
         ("ls", "ls /mnt/target"),

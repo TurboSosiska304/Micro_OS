@@ -123,6 +123,8 @@ int halt(void);
 void sync(void);
 /* Start or stop a service of the machine (httpd, telnet, ntp). */
 int microos_service(const char *name, const char *arg);
+/* Run the disk installer of the machine. Returns 0 or a negative error. */
+int microos_install(const char *args);
 
 /*
  * The calls of the POSIX shape that a portable source expects: a file removed

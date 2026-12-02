@@ -1895,6 +1895,13 @@ static k_ssize_t sys_power(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg
 extern int k_service_httpd(const char *arg) __attribute__((weak));
 extern int k_service_telnet(const char *arg) __attribute__((weak));
 extern int k_service_ntp(const char *arg) __attribute__((weak));
+/*
+ * The disk installer of the x86-64 port. The engine lives in the port, where
+ * the block devices and the write gates are; the kernel exposes it as a
+ * syscall so a ring 3 program can ask for the privileged work. A build without
+ * the port has no symbol and the call answers ENOSYS.
+ */
+extern int k_install_run(const char *args) __attribute__((weak));
 
 static int copy_user_string(char *out, k_size_t out_size, ksys_arg_t ptr)
 {
@@ -1968,6 +1975,30 @@ static k_ssize_t sys_service(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_a
     }
 
     return KERR_INVAL;
+}
+
+static k_ssize_t sys_install(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
+                             ksys_arg_t a4, ksys_arg_t a5)
+{
+    char args[256];
+    int rc;
+
+    K_UNUSED(a1);
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    if (k_install_run == NULL) {
+        return KERR_NOSYS;
+    }
+
+    rc = copy_user_string(args, sizeof(args), a0);
+    if (rc != 0) {
+        return rc;
+    }
+
+    return k_install_run(args);
 }
 
 /*
@@ -3384,6 +3415,7 @@ void ksys_init(void)
     ksys_register(KSYS_POWER, "power", sys_power);
     ksys_register(KSYS_SERVICE, "service", sys_service);
     ksys_register(KSYS_SYNC, "sync", sys_sync);
+    ksys_register(KSYS_INSTALL, "install", sys_install);
 }
 
 /* --- the wrappers --- */
@@ -3545,6 +3577,11 @@ int ksys_service(const char *name, const char *arg)
 {
     return (int)ksys_call(KSYS_SERVICE, (ksys_arg_t)(uintptr_t)name, (ksys_arg_t)(uintptr_t)arg, 0,
                           0, 0, 0);
+}
+
+int ksys_install(const char *args)
+{
+    return (int)ksys_call(KSYS_INSTALL, (ksys_arg_t)(uintptr_t)args, 0, 0, 0, 0, 0);
 }
 
 int ksys_fork(void)

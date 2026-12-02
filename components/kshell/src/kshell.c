@@ -162,8 +162,11 @@ static void shell_write_fd(int fd, const char *data, k_size_t len)
              * A kernel whose table of the calls was never registered (the
              * runner of the tests) has no descriptor to write to: the
              * console is still there, and the shell keeps its old voice.
+             * The same fallback covers a kernel buffer written from inside a
+             * syscall: ksys_write checks the pointer as user memory, so a
+             * kernel string is refused with EFAULT.
              */
-            if (microos_errno() == -KERR_NOSYS) {
+            if (microos_errno() == -KERR_NOSYS || microos_errno() == -KERR_FAULT) {
                 k_console_write(data, len);
             }
             return; /* a closed pipe or a redirected file that said no */

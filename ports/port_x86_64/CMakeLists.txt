@@ -589,6 +589,9 @@ add_libc_program(shutdown)
 add_libc_program(mount)
 add_libc_program(umount)
 add_libc_program(df)
+add_libc_program(installer SOURCES "${LIBC_USER_DIR}/src/file.c"
+                                  "${LIBC_USER_DIR}/src/stdlib.c"
+                                  "${LIBC_USER_DIR}/src/malloc.c")
 add_libc_program(chmod SOURCES "${LIBC_USER_DIR}/src/stat.c"
                              "${LIBC_USER_DIR}/src/file.c"
                              "${LIBC_USER_DIR}/src/malloc.c")

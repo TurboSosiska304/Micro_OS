@@ -81,7 +81,8 @@
 #define KSYS_POWER 56         /* power(action, flags) - clean halt/off/reboot */
 #define KSYS_SERVICE 57       /* service(name, arg) - start or stop a service of the machine */
 #define KSYS_SYNC 58          /* sync() - bring all volumes to the medium */
-#define KSYS_COUNT 59         /* the number of the system calls */
+#define KSYS_INSTALL 59       /* install(args) - run the disk installer of the machine */
+#define KSYS_COUNT 60         /* the number of the system calls */
 
 /*
  * The action of KSYS_POWER. The numbers are the ABI of the call and are not
@@ -421,6 +422,14 @@ int ksys_power(k_u32_t action, k_u32_t flags);
  * bring a service up, the same work the builtin of the shell did.
  */
 int ksys_service(const char *name, const char *arg);
+/*
+ * Run the disk installer of the machine. `args` is the argument string, the
+ * same words a person would type after `install` in the shell: the kernel
+ * parses it and runs the engine. The call is the way a program of ring 3 asks
+ * for a privileged install, because the engine needs the block devices and the
+ * partition table the kernel owns. Returns 0 on success, or a negative KERR_*.
+ */
+int ksys_install(const char *args);
 int ksys_fork(void);
 int ksys_getppid(void);
 k_i32_t ksys_getpgid(k_u32_t pid);
