@@ -36,6 +36,8 @@ struct photo_out {
     uint32_t height;
     uint32_t pitch;
     k_u8_t format;
+    size_t bytes;
+    int oob;
 };
 
 static inline k_u32_t rgb565_to_xrgb8888(k_u16_t p)
@@ -82,30 +84,44 @@ static int photo_out(JDEC *jd, void *bitmap, JRECT *rect)
 
     for (y = 0; y < bh; y++) {
         uint32_t dy = (uint32_t)rect->top + y;
-        uint32_t dx = (uint32_t)rect->left;
+        uint32_t dx0 = (uint32_t)rect->left;
         uint32_t copy_w = bw;
         uint32_t x;
 
         if (dy >= out->height) {
             break;
         }
-        if (dx >= out->width) {
+        if (dx0 >= out->width) {
             continue;
         }
-        if (dx + copy_w > out->width) {
-            copy_w = out->width - dx;
+        if (dx0 + copy_w > out->width) {
+            copy_w = out->width - dx0;
         }
-        if (out->format == FB_FORMAT_XRGB8888) {
-            k_u32_t *dst =
-                (k_u32_t *)((k_u8_t *)out->pixels + (size_t)dy * (size_t)out->pitch * 4u) + dx;
-            const uint16_t *srow = src + (size_t)y * bw;
-            for (x = 0; x < copy_w; x++) {
-                dst[x] = rgb565_to_xrgb8888(srow[x]);
+        for (x = 0; x < copy_w; x++) {
+            uint32_t dx = dx0 + x;
+            size_t off;
+            size_t bpp = fb_pixel_bytes(out->format);
+
+            off = ((size_t)dy * (size_t)out->pitch + (size_t)dx) * bpp;
+            if (off + bpp > out->bytes) {
+                char line[96];
+                int n =
+                    snprintf(line, sizeof(line), "photo: present index out of range y=%u x=%u\n",
+                             (unsigned)dy, (unsigned)dx);
+                if (n > 0) {
+                    (void)write(1, line, (size_t)n);
+                }
+                out->oob = 1;
+                return 0;
             }
-        } else {
-            uint16_t *dst =
-                (uint16_t *)((k_u8_t *)out->pixels + (size_t)dy * (size_t)out->pitch * 2u) + dx;
-            memcpy(dst, src + (size_t)y * bw, (size_t)copy_w * sizeof(uint16_t));
+
+            if (out->format == FB_FORMAT_XRGB8888) {
+                ((k_u32_t *)out->pixels)[(size_t)dy * (size_t)out->pitch + (size_t)dx] =
+                    rgb565_to_xrgb8888(src[(size_t)y * bw + x]);
+            } else {
+                ((uint16_t *)out->pixels)[(size_t)dy * (size_t)out->pitch + (size_t)dx] =
+                    src[(size_t)y * bw + x];
+            }
         }
     }
 
@@ -132,7 +148,11 @@ static uint8_t *read_file(const char *path, size_t *size_out)
         return NULL;
     }
     while (got < (size_t)st.st_size) {
-        ssize_t n = read(fd, buf + got, (size_t)st.st_size - got);
+        size_t want = (size_t)st.st_size - got;
+        if (want > 4096u) {
+            want = 4096u;
+        }
+        ssize_t n = read(fd, buf + got, want);
         if (n <= 0) {
             break;
         }
@@ -263,9 +283,18 @@ int main(int argc, char *const argv[], char *const envp[])
     ctx.out.height = info.height;
     ctx.out.pitch = info.pitch;
     ctx.out.format = info.format;
+    ctx.out.bytes = bytes;
+    ctx.out.oob = 0;
 
     t0 = prog_uptime();
     jr = jd_decomp(&jd, photo_out, scale);
+
+    if (ctx.out.oob != 0) {
+        (void)munmap(ctx.out.pixels, bytes);
+        (void)close(fd);
+        free(jpeg);
+        return 1;
+    }
 
     if (jr != JDR_OK) {
         n = snprintf(line, sizeof(line), "photo: jpeg decode failed %d\n", (int)jr);
@@ -310,6 +339,7 @@ int main(int argc, char *const argv[], char *const envp[])
     if (n > 0) {
         (void)write(1, line, (size_t)n);
     }
+    (void)write(1, "photo: frame presented\n", 23);
 
     wait_key();
 
