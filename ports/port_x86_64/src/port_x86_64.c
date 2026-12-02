@@ -3204,6 +3204,7 @@ int k_port_suspend_restore(void)
         (void)port_x86_64_ioapic_route(IRQ_MOUSE, IRQ_BASE + IRQ_MOUSE, 0u);
     }
 
+    cmos_clock_seed();
     return 0;
 }
 
