@@ -81,6 +81,43 @@ static int sh_readline(char *buf, int cap)
     return len;
 }
 
+/* Consume one redirection. op is '>' or '<', p points after the operator.
+ * Sets *in_path / *out_path and returns the position after the target. */
+static char *sh_consume_redir(char op, char *p, char **in_path, char **out_path)
+{
+    char *target;
+    char quote = 0;
+
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    target = p;
+    if (*p == '"' || *p == '\'') {
+        quote = *p++;
+        target = p;
+        while (*p != '\0' && *p != quote) {
+            p++;
+        }
+        if (*p == quote) {
+            *p++ = '\0';
+        }
+    } else {
+        while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '>' && *p != '<') {
+            p++;
+        }
+        if (*p != '\0' && *p != '>' && *p != '<') {
+            *p++ = '\0';
+        }
+        /* if *p is '>' or '<', leave it for the outer loop */
+    }
+    if (op == '<') {
+        *in_path = target;
+    } else {
+        *out_path = target;
+    }
+    return p;
+}
+
 /* Parse a line into argv words in-place. Supports single and double quotes
  * with no backslash escaping. Returns argc. Sets *in_path / *out_path to
  * redirection targets (or NULL) and removes them from argv. */
@@ -106,34 +143,7 @@ static int sh_parse(char *line, char **argv, int max_args, char **in_path, char 
         /* Redirection tokens: >file, > file, <file, < file. */
         if (*p == '>' || *p == '<') {
             char op = *p++;
-            char *target;
-
-            while (*p == ' ' || *p == '\t') {
-                p++;
-            }
-            target = p;
-            if (*p == '"' || *p == '\'') {
-                quote = *p++;
-                target = p;
-                while (*p != '\0' && *p != quote) {
-                    p++;
-                }
-                if (*p == quote) {
-                    *p++ = '\0';
-                }
-            } else {
-                while (*p != '\0' && *p != ' ' && *p != '\t') {
-                    p++;
-                }
-                if (*p != '\0') {
-                    *p++ = '\0';
-                }
-            }
-            if (op == '<') {
-                *in_path = target;
-            } else {
-                *out_path = target;
-            }
+            p = sh_consume_redir(op, p, in_path, out_path);
             continue;
         }
 
@@ -166,14 +176,21 @@ static int sh_parse(char *line, char **argv, int max_args, char **in_path, char 
                     *dst = '\0';
                 }
                 continue;
-            } else if (*p == ' ' || *p == '\t') {
+            } else if (*p == ' ' || *p == '\t' || *p == '>' || *p == '<') {
                 break;
             } else {
                 p++;
             }
         }
 
-        if (*p != '\0') {
+        if (*p == '>' || *p == '<') {
+            char op = *p;
+            *p = '\0';
+            argv[argc++] = start;
+            p = sh_consume_redir(op, p + 1, in_path, out_path);
+            continue;
+        }
+        if (*p == ' ' || *p == '\t') {
             *p++ = '\0';
         }
         argv[argc++] = start;
@@ -241,7 +258,7 @@ static int sh_builtin_export(int argc, char **argv)
 static void sh_builtin_help(void)
 {
     puts("builtins: cd [dir], exit [n], export NAME=VALUE, help");
-    puts("redirects: < file, > file");
+    puts("redirects: < file, > file (space optional)");
     puts("no pipes, no &&, no ; in this strip");
 }
 
