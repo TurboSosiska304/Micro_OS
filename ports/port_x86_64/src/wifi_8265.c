@@ -769,15 +769,23 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
     }
     back = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
     out->apmg_ps = back;
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG_PS readback 0x%08x (source bits 0x%08x)",
-         (unsigned)back, (unsigned)(back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC));
-    if ((back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN) {
-        wifi_8265_bringup_reasonf(
-            out, "4/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, source 0x%08x want 0x%08x",
-            (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote, (unsigned)back,
-            (unsigned)(back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC),
-            (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
-        return false;
+    {
+        k_u32_t src = back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC;
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG_PS readback 0x%08x (source bits 0x%08x)",
+             (unsigned)back, (unsigned)src);
+        /* Accept VMAIN or VAUX: some laptops (and PME/D3cold states) report VAUX
+         * even in early bring-up; forcing VMAIN-only was too strict on 8265. */
+        if (src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN &&
+            src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
+            wifi_8265_bringup_reasonf(out,
+                "4/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, source 0x%08x (not VMAIN/VAUX)",
+                (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote, (unsigned)back, (unsigned)src);
+            return false;
+        }
+        if (src == IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
+            klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG_PS source is VAUX (0x%08x); continuing",
+                 (unsigned)src);
+        }
     }
 
     wifi_8265_prph_write_io(io, IWL8265_APMG_CLK_EN_REG, IWL8265_APMG_CLK_VAL_DMA_CLK_RQT);
