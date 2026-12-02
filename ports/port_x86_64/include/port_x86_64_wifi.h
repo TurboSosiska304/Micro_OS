@@ -238,6 +238,8 @@ struct wifi_8265_trace_rec {
     k_u32_t hbus_addr; /* raw word put in WADDR/RADDR: (addr & 0xfffff) | (3 << 24) */
     k_u32_t stt;       /* PCIDEV_STT last read before this access */
     k_u32_t us;        /* the microsecond clock at the access; 0 without one */
+    k_u32_t mask;      /* APMG step: the field mask the readback is checked with */
+    k_u32_t expect;    /* APMG step: the value that field is expected to hold */
     k_u8_t kind;       /* one of enum wifi_8265_trace_kind */
 };
 
@@ -247,6 +249,11 @@ void wifi_8265_trace_reset(void);
 /* The value of PCIDEV_STT read before the APMG words. Every later PRPH record
  * carries it, so the log says whether the card had left D0U at that moment. */
 void wifi_8265_trace_stt(k_u32_t value);
+
+/* The mask and the expected value of the next APMG readback record. The
+ * trace line prints them so a metal run can be read without guessing what
+ * the driver meant to see. Cleared after the next record. */
+void wifi_8265_trace_expect(k_u32_t mask, k_u32_t expect);
 
 /* A settle between a PRPH write and its readback; both numbers go in the ring. */
 void wifi_8265_trace_pause(k_u32_t wanted_us, k_u32_t measured_us);
