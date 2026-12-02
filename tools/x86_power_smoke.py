@@ -302,13 +302,12 @@ def run(args) -> list:
         expect("a firmware without ACPI does not stop the clean end",
                "shutdown: the clean end of the machine" in transcript, tail)
         expect("the shutdown names the missing table", "no FADT" in transcript, tail)
-        expect("the shutdown says which button to press",
-               "this machine has no software switch-off; press the power button" in transcript,
-               tail)
+        expect("the shutdown says the machine stays on",
+               "the machine stays on" in transcript, tail)
         expect("the machine does not fault on the way down", "exception" not in transcript, tail)
-        expect("the machine stops where it is instead of polling",
-               "the machine stops here" not in transcript, tail)
-        expect("the machine is still there, halted",
+        expect("the machine keeps its console alive",
+               "microos>" in transcript.split("shutdown\n", 1)[-1], tail)
+        expect("the machine is still there, alive",
                empty.process is not None and empty.process.poll() is None, tail)
     finally:
         empty.close()

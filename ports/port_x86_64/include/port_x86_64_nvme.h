@@ -43,4 +43,11 @@ void port_x86_64_nvme_init(void);
  */
 const char *port_x86_64_nvme_root(void);
 
+/*
+ * Disable the controller before the machine leaves: after the last sync no
+ * new command may start, and the firmware expects a controller that is not
+ * in the middle of a DMA when the S5 is written.
+ */
+void port_x86_64_nvme_quiesce(void);
+
 #endif /* MICRO_OS_PORT_X86_64_NVME_H */

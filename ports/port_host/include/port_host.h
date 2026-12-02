@@ -64,6 +64,7 @@ bool port_host_screen_enabled(void);
 
 /* Enable the fake S3 sleep for host-gate tests. */
 void port_host_sleep_set_fake(bool on);
+void port_host_power_set_fake(bool on, int fail_rc);
 
 /* Did the last fake S3 restore run? */
 bool port_host_sleep_restore_called(void);

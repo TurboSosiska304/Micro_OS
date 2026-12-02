@@ -123,17 +123,35 @@ void test_acpi_fadt(void)
         KT_CHECK_INT_EQ(port, PM1_PORT);
     }
 
-    /* --- negative: a non-zero GAS with address space = memory ---------- */
+    /* --- invalid GAS: memory space falls back to 32-bit; 0x0 => refusal --- */
+    make_rev3(table, FADT_REV3_LEN, 0u /* no 32-bit fallback */, 0u /* GAS_SPACE_MEMORY */,
+              0xFED00000u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_ABSENT);
+    KT_CHECK_INT_EQ(port, 0u);
+
+    /* A memory-space GAS with a valid 32-bit field falls back to 0x40. */
     make_rev3(table, FADT_REV3_LEN, PM1_PORT, 0u /* GAS_SPACE_MEMORY */, 0xFED00000u);
     status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
-    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_NOT_IO);
-    KT_CHECK_INT_EQ(address, 0xFED00000u);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_OK);
+    KT_CHECK_INT_EQ(port, PM1_PORT);
+
+    /* An I/O GAS with address 0 is invalid: fall back to 0x40. */
+    make_rev3(table, FADT_REV3_LEN, PM1_PORT, PORT_X86_64_ACPI_GAS_SPACE_IO, 0u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_OK);
+    KT_CHECK_INT_EQ(port, PM1_PORT);
+
+    /* An I/O GAS with address 0 and no 32-bit field is a refusal. */
+    make_rev3(table, FADT_REV3_LEN, 0u, PORT_X86_64_ACPI_GAS_SPACE_IO, 0u);
+    status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_ABSENT);
     KT_CHECK_INT_EQ(port, 0u);
 
     /* --- an I/O block at an address that is not a 16-bit port ---------- */
-    make_rev3(table, FADT_REV3_LEN, PM1_PORT, PORT_X86_64_ACPI_GAS_SPACE_IO, 0x10000u);
+    make_rev3(table, FADT_REV3_LEN, 0u, PORT_X86_64_ACPI_GAS_SPACE_IO, 0x10000u);
     status = port_x86_64_acpi_fadt_pm1_cnt_port(table, FADT_REV3_LEN, false, &port, &address);
-    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_BAD_PORT);
+    KT_CHECK_INT_EQ(status, PORT_X86_64_ACPI_PM1_ABSENT);
 
     /* --- S5: SLP_TYP=5 in bits 10-12, SLP_EN in bit 13 ----------------- */
     s5 = port_x86_64_acpi_pm1_s5_value(0u);

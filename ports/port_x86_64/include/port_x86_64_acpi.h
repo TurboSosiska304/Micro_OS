@@ -56,6 +56,13 @@ int port_x86_64_acpi_reset(void);
  */
 const char *port_x86_64_acpi_name(void);
 
+/*
+ * Print the FADT fields the shutdown trusts: the PM1 control/event blocks,
+ * the extended GAS fields and the port the S5 write would take. Returns 0
+ * when a FADT was read, -1 when there is none.
+ */
+int port_x86_64_acpi_dump(void);
+
 /* PM1 control/event ports for S3. 0 means absent. */
 k_u16_t port_x86_64_acpi_pm1a_cnt(void);
 k_u16_t port_x86_64_acpi_pm1b_cnt(void);

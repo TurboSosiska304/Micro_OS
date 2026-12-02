@@ -93,6 +93,7 @@
 #define AHCI_VS 0x10u  /* the version of the specification */
 
 #define AHCI_GHC_AE 0x80000000u
+#define AHCI_GHC_IE 0x00000002u
 #define AHCI_CAP_S64A 0x80000000u
 
 /* The window of one port, and the registers inside it. */
@@ -557,6 +558,29 @@ static bool ahci_port_start(void)
     }
 
     return true;
+}
+
+void port_x86_64_ahci_quiesce(void)
+{
+    k_u32_t cmd;
+
+    if (g_hba == NULL || g_port >= AHCI_PORTS) {
+        return;
+    }
+
+    /* No new interrupt and no new command: the disk has been flushed and
+     * unmounted, and the controller must be quiet before the machine leaves. */
+    reg_write(AHCI_GHC, reg_read(AHCI_GHC) & ~AHCI_GHC_IE);
+
+    cmd = port_read(g_port, AHCI_P_CMD);
+    cmd &= ~(k_u32_t)AHCI_P_CMD_ST;
+    port_write(g_port, AHCI_P_CMD, cmd);
+    (void)ahci_wait(g_port, AHCI_P_CMD, AHCI_P_CMD_CR, false);
+
+    cmd = port_read(g_port, AHCI_P_CMD);
+    cmd &= ~(k_u32_t)AHCI_P_CMD_FRE;
+    port_write(g_port, AHCI_P_CMD, cmd);
+    (void)ahci_wait(g_port, AHCI_P_CMD, AHCI_P_CMD_FR, false);
 }
 
 /* Ask the drive who it is: the identify data of 256 words, with the count of

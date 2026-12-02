@@ -21,6 +21,7 @@
 
 #include "kernel/clock.h"
 #include "kernel/console.h"
+#include "kernel/errno.h"
 #include "kernel/log.h"
 #include "kernel/mm.h"
 #include "kernel/cpu.h"
@@ -2458,46 +2459,80 @@ void k_port_reset(void)
  * The soft off of a PC is the S5 of ACPI and every mechanism below it is a
  * fallback for a firmware that did not describe one. The two writes of the
  * emulators are the S5 of a PIIX4 (QEMU, the port 0x604) and of a Bochs
- * machine (0xB004); a machine with neither ignores them, and the sentence
- * that follows is the honest answer - the processor stops and a person has
- * to press the button. A halt that keeps the data is better than a reset
- * that pretends the machine went off.
+ * machine (0xB004); a machine with neither ignores them, and a machine that
+ * still cannot go off stays alive - a halt with interrupts off would also
+ * kill the power button.
  */
 #define QEMU_PM1A_CNT_PORT 0x604u
 #define BOCHS_PM1A_CNT_PORT 0xB004u
 #define ACPI_S5_REQUEST 0x2000u
+
+static void power_spin_delay(void)
+{
+    k_u32_t i;
+
+    for (i = 0; i < 4000000u; i++) {
+        (void)port_inb(0x80u);
+    }
+}
+
+void k_port_power_quiesce(void)
+{
+    /* Disks stop taking commands before the S5 write: no DMA after unmount. */
+    port_x86_64_ahci_quiesce();
+    port_x86_64_nvme_quiesce();
+}
+
+int k_port_acpi_dump(void)
+{
+    return port_x86_64_acpi_dump();
+}
 
 bool k_port_power_supported(enum k_power_action action)
 {
     return action == K_POWER_HALT || action == K_POWER_OFF || action == K_POWER_REBOOT;
 }
 
-void k_port_power(enum k_power_action action)
+int k_port_power(enum k_power_action action)
 {
+    int acpi_rc;
+
     switch (action) {
     case K_POWER_HALT:
         kinfo("x86-64: the processor stops, the power stays on");
         k_port_halt();
-        break;
+        return KERR_IO;
 
     case K_POWER_OFF:
         kinfo("x86-64: the power goes off (ACPI S5, %s)", port_x86_64_acpi_name());
 
-        if (port_x86_64_acpi_off() == 0) {
+        acpi_rc = port_x86_64_acpi_off();
+        if (acpi_rc == 0) {
+            power_spin_delay();
             kwarn("x86-64: the S5 request did not take, the ports of the emulators are tried");
+            port_outw(QEMU_PM1A_CNT_PORT, ACPI_S5_REQUEST);
+            port_outw(BOCHS_PM1A_CNT_PORT, ACPI_S5_REQUEST);
+            power_spin_delay();
+        } else if (port_x86_64_acpi_name()[0] == 'n') {
+            /* No FADT at all: the emulator ports are the only honest try. */
+            port_outw(QEMU_PM1A_CNT_PORT, ACPI_S5_REQUEST);
+            port_outw(BOCHS_PM1A_CNT_PORT, ACPI_S5_REQUEST);
+            power_spin_delay();
+        } else {
+            kerror("x86-64: ACPI S5 is not available here, the machine stays on");
+            port_sti();
+            return KERR_NOTSUP;
         }
 
-        port_outw(QEMU_PM1A_CNT_PORT, ACPI_S5_REQUEST);
-        port_outw(BOCHS_PM1A_CNT_PORT, ACPI_S5_REQUEST);
-
         /*
-         * A machine that is still here has no software way off: the
-         * sentence says which key and the processor stops where it is, so
-         * that nothing is written after the flush (ADR 0041).
+         * A machine that is still here has no software way off. The
+         * interrupts stay on and the processor keeps running: a cli+hlt
+         * would also kill the power button on a machine whose ACPI SCI is
+         * the only way the button is heard.
          */
-        kerror("x86-64: this machine has no software switch-off; press the power button");
-        k_port_halt();
-        break;
+        kerror("x86-64: this machine has no software switch-off; the machine stays on");
+        port_sti();
+        return KERR_NOTSUP;
 
     case K_POWER_REBOOT:
         kinfo("x86-64: the machine restarts");
@@ -2531,6 +2566,8 @@ void k_port_power(enum k_power_action action)
         }
         break;
     }
+
+    return KERR_NOTSUP;
 }
 
 /* --- the identity --- */

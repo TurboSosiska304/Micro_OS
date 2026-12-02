@@ -40,18 +40,36 @@ void k_port_reset(void);
  * Whether this port can take the machine down in the way the action names.
  * A process of the host is not a board: it answers false, and the kernel
  * refuses the request with a honest error instead of leaving the process on
- * the floor. A port that answers true must not return from k_port_power().
+ * the floor.
  */
 bool k_port_power_supported(enum k_power_action action);
 
 /*
- * The last step of the clean end (kernel/power.h): do what the action
- * names. Does not return on success - a port that comes back from it is a
- * broken port and the kernel stops with a panic. The platform says in its
- * log which mechanism it used and why: ACPI S5, the power latch of the
- * board, the exit code of the process.
+ * Quiet the devices and give the display back before the machine leaves.
+ * The disks stop taking new commands and finish the one in flight, the
+ * network card drops its receive, and the plane the kernel programmed is
+ * restored so the firmware finds the screen the way it left it on the next
+ * boot. A port that has nothing to quiet does nothing. It is called from
+ * the clean shutdown after the last sync and before k_port_power().
  */
-void k_port_power(enum k_power_action action);
+void k_port_power_quiesce(void);
+
+/*
+ * The last step of the clean end (kernel/power.h): do what the action
+ * names. On success it does not return - the machine is gone. On failure
+ * it returns a negative errno, the machine stays alive and the caller
+ * brings the system back to a living state: a refusal to power off must
+ * not leave the machine in a halt with no interrupts (the button would be
+ * dead). The platform says in its log which mechanism it used and why.
+ */
+int k_port_power(enum k_power_action action);
+
+/*
+ * Print the ACPI FADT the port has read: the control blocks, the extended
+ * GAS fields and the port the shutdown chose. A port with no ACPI returns
+ * -1; the caller reports "not available".
+ */
+int k_port_acpi_dump(void);
 
 /*
  * The S3 sleep of the machine (ADR 0050, the power of the kernel): the
