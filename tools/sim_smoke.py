@@ -176,7 +176,7 @@ def check(output: str, commands: list) -> list:
     ps_text = answer("ps")
     expect(
         "ps prints the table of the tasks",
-        re.search(r"pid\s+prio\s+state\s+name", ps_text) is not None,
+        re.search(r"pid\s+ppid\s+prio\s+state\s+name", ps_text, re.IGNORECASE) is not None,
     )
     expect("ps lists the heartbeat task", "heartbeat" in ps_text)
     expect("ps lists the shell task", "shell" in ps_text)

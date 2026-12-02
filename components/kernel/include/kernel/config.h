@@ -20,9 +20,11 @@
 /* A pre-release carries a suffix ("-rc1", "-pre") until the release drops it:
  * the tag is vX.Y.Z or vX.Y.Z-suffix, and the integrity check of a release
  * compares the three numbers with the tag. 2.0.0 has dropped it. */
-/* 2.8 is a candidate: the network comes up with the machine and every service
- * of it runs without a command after the prompt. */
-#define KERNEL_VERSION_SUFFIX "-rc1"
+/* 2.8 is released: the network comes up with the machine, every service of it
+ * runs without a command after the prompt, the desk starts at the boot and the
+ * shell of the person has the commands of a machine. The candidate was
+ * v2.8.0-rc1; the metal run of 1-2 December found what the emulator hid. */
+#define KERNEL_VERSION_SUFFIX ""
 
 /* Size of the in-kernel log ring buffer (number of retained messages). */
 #ifndef KERNEL_LOG_LINES
