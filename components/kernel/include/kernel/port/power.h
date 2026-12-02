@@ -13,6 +13,8 @@
 
 #include <stdbool.h>
 
+#include "kernel/types.h"
+
 /*
  * What the machine is asked to become. The three are not one call with a
  * flag, because a port may have one of them and not another: a board with
@@ -50,5 +52,23 @@ bool k_port_power_supported(enum k_power_action action);
  * board, the exit code of the process.
  */
 void k_port_power(enum k_power_action action);
+
+/*
+ * The S3 sleep of the machine (ADR 0050, the power of the kernel): the
+ * processor stops, the RAM keeps its charge and the RTC alarm brings it
+ * back. A port that cannot sleep answers false and -1; a port that can
+ * saves the state the hardware loses, programs the wake, enters S3 and
+ * restores what it saved when the processor runs again.
+ *
+ * The three calls are the contract the kernel sequences: save before the
+ * quiesce is finished, enter to program the alarm and write the sleep
+ * request, restore to bring the devices and the clock back. A weak
+ * default answers "not supported", so a port written before S3 still
+ * links.
+ */
+bool k_port_sleep_supported(void);
+int k_port_suspend_save(k_u32_t seconds);
+int k_port_suspend_enter(k_u32_t seconds);
+int k_port_suspend_restore(void);
 
 #endif /* MICRO_OS_KERNEL_PORT_POWER_H */

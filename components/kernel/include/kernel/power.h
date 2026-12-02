@@ -73,6 +73,17 @@ int k_power_shutdown(enum k_power_action action, bool force);
  */
 int k_power_sync(void);
 
+/* True when this port can sleep to S3. */
+bool k_power_sleep_supported(void);
+
+/*
+ * Sleep the machine to S3 for `seconds`, waking at the RTC alarm. The
+ * tasks keep running (no SIGTERM). On success returns 0 after wake; on
+ * refusal returns a negative kernel error. A port without sleep support
+ * reports KERR_NOTSUP.
+ */
+int k_power_sleep(k_u32_t seconds);
+
 /* Restart the board. Does not return. */
 K_NORETURN void k_reboot(void);
 

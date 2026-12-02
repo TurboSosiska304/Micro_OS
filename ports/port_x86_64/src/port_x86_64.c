@@ -25,6 +25,7 @@
 #include "kernel/mm.h"
 #include "kernel/cpu.h"
 #include "kernel/port.h"
+#include "kernel/port/power.h"
 #include "kernel/port/cpu.h"
 #include "kernel/port_task.h"
 #include "kernel/sched.h"
@@ -2545,7 +2546,7 @@ const char *k_port_arch(void)
 }
 
 #define PORT_API_MAJOR 1u
-#define PORT_API_MINOR 19u
+#define PORT_API_MINOR 20u
 
 _Static_assert(PORT_API_MAJOR == KERNEL_PORT_API_VERSION_MAJOR,
                "port_x86_64 does not speak the contract of this kernel");
@@ -3219,3 +3220,10 @@ void port_x86_64_panic(const char *text)
     k_port_write(text, len);
     k_port_halt();
 }
+
+
+/* S1: S3 stubs; real implementation in later commit. */
+bool k_port_sleep_supported(void) { return false; }
+int k_port_suspend_save(k_u32_t seconds) { (void)seconds; return -1; }
+int k_port_suspend_enter(k_u32_t seconds) { (void)seconds; return -1; }
+int k_port_suspend_restore(void) { return -1; }

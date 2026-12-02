@@ -66,6 +66,13 @@ int k_logfile_flush(void);
  */
 int k_logfile_stop_for_poweroff(void);
 
+/* Pause the log for S3: drain and stop accepting bytes, but keep the
+ * buffers and images so resume can re-enable without a fresh start. */
+int k_logfile_suspend(void);
+
+/* Re-enable the log after S3 if it was paused by suspend. */
+void k_logfile_resume(void);
+
 /* Called by the existing init loop; flush at most once a second. */
 void k_logfile_tick(void);
 

@@ -222,6 +222,75 @@ int k_power_shutdown(enum k_power_action action, bool force)
     KERNEL_PANIC("the port returned from the power of the machine");
 }
 
+bool k_power_sleep_supported(void)
+{
+    return k_port_sleep_supported();
+}
+
+int k_power_sleep(k_u32_t seconds)
+{
+    int rc;
+
+    if (!k_port_sleep_supported()) {
+        kwarn("power: this port cannot sleep to S3");
+        return KERR_NOTSUP;
+    }
+
+    if (seconds == 0u) {
+        kwarn("power: sleep: the alarm needs at least one second");
+        return KERR_INVAL;
+    }
+
+    kinfo("power: the machine sleeps to S3 for %u s", (unsigned)seconds);
+
+    /*
+     * The quiesce of S3: the volumes reach the medium and the log stops
+     * writing, but the tasks stay - RAM keeps its charge and they will run
+     * again when the processor wakes. A disk that refuses the flush keeps
+     * the machine awake: sleeping on a dirty volume is a silent loss.
+     */
+    rc = k_power_sync();
+    if (rc != 0) {
+        kerror("power: a disk did not answer the flush, the machine stays on");
+        return rc;
+    }
+
+    /* Save platform state before hardware is quiesced. */
+    rc = k_port_suspend_save(seconds);
+    if (rc != 0) {
+        kerror("power: the platform could not save its state for S3 (rc=%d)", rc);
+        return rc;
+    }
+
+    /* Flush and pause the log file - it must not write during S3. */
+    rc = k_logfile_suspend();
+    if (rc != 0) {
+        kerror("power: the log did not stop, the machine stays on (rc=%d)", rc);
+        return rc;
+    }
+
+    kinfo("power: entering S3, the RTC alarm is set for %u s", (unsigned)seconds);
+
+    rc = k_port_suspend_enter(seconds);
+    if (rc != 0) {
+        kerror("power: the platform did not enter S3 (rc=%d)", rc);
+        (void)k_port_suspend_restore();
+        k_logfile_resume();
+        return rc;
+    }
+
+    rc = k_port_suspend_restore();
+    if (rc != 0) {
+        kerror("power: the platform did not restore after S3 (rc=%d)", rc);
+        k_logfile_resume();
+        return rc;
+    }
+
+    k_logfile_resume();
+    kinfo("power: awake from S3");
+    return 0;
+}
+
 K_NORETURN void k_reboot(void)
 {
     k_port_reset();

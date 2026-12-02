@@ -62,4 +62,10 @@ void port_host_stubs_init(void);
 /* Is the file screen of the simulator requested ($MICROOS_SCREEN)? */
 bool port_host_screen_enabled(void);
 
+/* Enable the fake S3 sleep for host-gate tests. */
+void port_host_sleep_set_fake(bool on);
+
+/* Did the last fake S3 restore run? */
+bool port_host_sleep_restore_called(void);
+
 #endif /* MICRO_OS_PORT_HOST_H */
