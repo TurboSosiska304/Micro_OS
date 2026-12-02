@@ -1027,6 +1027,135 @@ static struct ui_rect cursor_rect(int x, int y)
 }
 
 /*
+ * The pointer is drawn over the scene and not as a part of it: the pixels
+ * under it are saved before the arrow is painted and restored before the next
+ * paint of the same backbuffer. Present flips between two surfaces, so each
+ * surface keeps its own backing - otherwise the cursor of the other surface
+ * stays in the buffer and a motion leaves a tail.
+ */
+#define CURSOR_BACK_W (WM_ARROW_WIDTH + 2)
+#define CURSOR_BACK_H (WM_ARROW_ROWS + 2)
+#define CURSOR_BACK_PIXELS (CURSOR_BACK_W * CURSOR_BACK_H)
+
+struct cursor_back {
+    k_u16_t *buf;
+    int x;
+    int y;
+    int w;
+    int h;
+    bool valid;
+    unsigned char pixels[CURSOR_BACK_PIXELS * 4];
+};
+
+static struct cursor_back g_cursor_back[2];
+static bool g_cursor_dirty;
+
+static struct cursor_back *cursor_back_slot(void)
+{
+    k_u16_t *buf = g_screen.backbuffer;
+    int index;
+
+    if (buf == NULL) {
+        return NULL;
+    }
+
+    for (index = 0; index < 2; index++) {
+        if (g_cursor_back[index].buf == buf) {
+            return &g_cursor_back[index];
+        }
+    }
+
+    for (index = 0; index < 2; index++) {
+        if (!g_cursor_back[index].valid) {
+            g_cursor_back[index].buf = buf;
+            return &g_cursor_back[index];
+        }
+    }
+
+    g_cursor_back[0].buf = buf;
+    g_cursor_back[0].valid = false;
+    return &g_cursor_back[0];
+}
+
+static bool cursor_clip(struct ui_rect *rect)
+{
+    if (rect->x < 0) {
+        rect->w += rect->x;
+        rect->x = 0;
+    }
+    if (rect->y < 0) {
+        rect->h += rect->y;
+        rect->y = 0;
+    }
+    if (rect->x + rect->w > g_width) {
+        rect->w = g_width - rect->x;
+    }
+    if (rect->y + rect->h > g_height) {
+        rect->h = g_height - rect->y;
+    }
+
+    return rect->w > 0 && rect->h > 0;
+}
+
+static void cursor_restore(void)
+{
+    struct cursor_back *back = cursor_back_slot();
+    k_u8_t pixel_bytes;
+    int pitch;
+    int row;
+
+    if (back == NULL || !back->valid) {
+        return;
+    }
+
+    pixel_bytes = fb_pixel_bytes(g_screen.info.format);
+    pitch = (int)g_screen.info.pitch;
+
+    for (row = 0; row < back->h; row++) {
+        unsigned char *dst =
+            (unsigned char *)(void *)g_screen.backbuffer +
+            ((k_size_t)(back->y + row) * (k_size_t)pitch + (k_size_t)back->x) * (size_t)pixel_bytes;
+        const unsigned char *src = back->pixels + (size_t)row * (size_t)back->w * pixel_bytes;
+
+        memcpy(dst, src, (size_t)back->w * pixel_bytes);
+    }
+
+    back->valid = false;
+}
+
+static void cursor_save(void)
+{
+    struct cursor_back *back = cursor_back_slot();
+    struct ui_rect rect = cursor_rect(g_pointer_x, g_pointer_y);
+    k_u8_t pixel_bytes;
+    int pitch;
+    int row;
+
+    if (back == NULL || !cursor_clip(&rect)) {
+        return;
+    }
+
+    pixel_bytes = fb_pixel_bytes(g_screen.info.format);
+    pitch = (int)g_screen.info.pitch;
+    back->x = rect.x;
+    back->y = rect.y;
+    back->w = rect.w;
+    back->h = rect.h;
+    back->buf = g_screen.backbuffer;
+
+    for (row = 0; row < rect.h; row++) {
+        unsigned char *dst = back->pixels + (size_t)row * (size_t)rect.w * pixel_bytes;
+        const unsigned char *src =
+            (const unsigned char *)(const void *)g_screen.backbuffer +
+            ((k_size_t)(rect.y + row) * (k_size_t)pitch + (k_size_t)rect.x) * (size_t)pixel_bytes;
+
+        memcpy(dst, src, (size_t)rect.w * pixel_bytes);
+    }
+
+    back->valid = true;
+}
+
+/*
  * The pointer: a white arrow with a black outline of one pixel, so it is seen
  * on the dark desk and on a white window alike. The outline is drawn first and
  * one pixel wider than the row of the ink, and it is the whole of the shape -
@@ -1054,7 +1183,10 @@ static void cursor_paint(void)
 
 /* The rectangles of the turn of the loop, and the pointer over them. A
  * frame is shown no more often than WM_FRAME_MS unless `force` is true, so a
- * burst of mouse events coalesces into one present instead of one per event. */
+ * burst of mouse events coalesces into one present instead of one per event.
+ * The pointer is restored from its backing, the damage is painted, then the
+ * pointer is saved and drawn again - so a motion repaints the pointer and not
+ * the desk under it. */
 static void flush_pending(bool force)
 {
     unsigned long started;
@@ -1064,9 +1196,12 @@ static void flush_pending(bool force)
     unsigned long long present_elapsed;
     unsigned long long draw_started;
     unsigned long long draw_elapsed;
+    struct ui_rect restored;
+    struct ui_rect cursor;
+    bool restored_valid = false;
     int index;
 
-    if (g_damage_count == 0) {
+    if (g_damage_count == 0 && !g_cursor_dirty) {
         return;
     }
 
@@ -1089,6 +1224,23 @@ static void flush_pending(bool force)
         g_frame_stat_count++;
     }
 
+    /*
+     * Restore the pointer before the scene paints, so the damage of a window
+     * or of the panel is drawn over the desk and not over the arrow.
+     */
+    {
+        struct cursor_back *back = cursor_back_slot();
+
+        if (back != NULL && back->valid) {
+            restored.x = back->x;
+            restored.y = back->y;
+            restored.w = back->w;
+            restored.h = back->h;
+            restored_valid = true;
+        }
+        cursor_restore();
+    }
+
     for (index = 0; index < g_damage_count; index++) {
         struct ui_rect *rect = &g_damage[index];
 
@@ -1109,44 +1261,24 @@ static void flush_pending(bool force)
         }
     }
 
-    /*
-     * The pointer is the last thing of the picture and the thing any damage
-     * may have painted over: every turn that painted anything draws it again.
-     * The bookkeeping of "did the damage touch the pointer" was one comparison
-     * short of a lost cursor, and the pointer is the one thing a person needs
-     * to see to know where a click will land.
-     */
+    cursor_save();
     cursor_paint();
     draw_elapsed = tsc_to_ns(tsc_now() - draw_started);
 
     /* Present once, after the cursor is in the RAM surface. A device flip
      * shows the whole surface; a software present copies the damage union. */
     {
-        struct ui_rect present[WM_DAMAGE_MAX + 1];
-        struct ui_rect cursor = {
-            g_pointer_x - 1,
-            g_pointer_y - 1,
-            WM_ARROW_WIDTH + 2,
-            WM_ARROW_ROWS + 2,
-        };
+        struct ui_rect present[WM_DAMAGE_MAX + 2];
         int present_count = g_damage_count;
 
         memcpy(present, g_damage, (size_t)present_count * sizeof(present[0]));
-        if (cursor.x < 0) {
-            cursor.w += cursor.x;
-            cursor.x = 0;
+
+        if (restored_valid) {
+            present[present_count++] = restored;
         }
-        if (cursor.y < 0) {
-            cursor.h += cursor.y;
-            cursor.y = 0;
-        }
-        if (cursor.x + cursor.w > g_width) {
-            cursor.w = g_width - cursor.x;
-        }
-        if (cursor.y + cursor.h > g_height) {
-            cursor.h = g_height - cursor.y;
-        }
-        if (cursor.w > 0 && cursor.h > 0) {
+
+        cursor = cursor_rect(g_pointer_x, g_pointer_y);
+        if (cursor_clip(&cursor)) {
             present[present_count++] = cursor;
         }
 
@@ -1196,6 +1328,7 @@ static void flush_pending(bool force)
         }
     }
     g_damage_count = 0;
+    g_cursor_dirty = false;
     g_events_since_frame = 0u;
     g_last_flush_ms = now_ms();
 
@@ -2436,12 +2569,31 @@ int main(int argc, char *const argv[], char *const envp[])
 
         {
             struct ui_rect whole = {0, 0, g_width, g_height};
+            struct cursor_back seed;
+            struct cursor_back *back;
 
             scene_paint(&whole);
+            cursor_save();
+            back = cursor_back_slot();
+            seed = (back != NULL) ? *back : g_cursor_back[0];
             cursor_paint();
             present_first = tsc_now();
             (void)uiprog_present(&g_screen, &whole, 1);
             present_elapsed = tsc_to_ns(tsc_now() - present_first);
+
+            /*
+             * The first present seeded the spare surface with the complete
+             * picture, cursor included, and swapped it in as the backbuffer.
+             * Give that buffer the same backing so the next restore removes the
+             * cursor instead of leaving it in the frame.
+             */
+            back = cursor_back_slot();
+            if (back != NULL) {
+                *back = seed;
+                back->buf = g_screen.backbuffer;
+                back->valid = true;
+            }
+            g_cursor_dirty = false;
         }
 
         elapsed = tsc_now() - first;
