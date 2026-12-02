@@ -53,3 +53,35 @@ instead of a browser that cannot be finished in a year.
 A release may ship with any of these still open; the first appearance does not
 happen until the four are true, and each of them is proven by a number, not by a
 promise.
+
+## Why a browser is not a kilo port
+
+`kilo` is a thousand lines: `read`, `write`, ANSI escapes, and a file. The
+browser is not "a bigger kilo" - the size of the code is not the wall, the
+surface of the machine it stands on is:
+
+| what any browser needs | what this machine has |
+|---|---|
+| threads (TLS, curl, rendering pipelines) | no real pthreads |
+| a large heap per page (a heavy page is hundreds of MiB) | the arena of a program is 96 MiB |
+| `dlopen`, `iconv`, locale, `poll` over many fds | a libc subset; dynamic linking does not exist |
+| a toolkit (windows, fonts, images) | `components/ui` and a 5x7/Spleen bitmap font, ours |
+| TLS | mbedTLS is in the tree - the one piece that is ready |
+| a JavaScript engine, to run YouTube | nothing; QuickJS is ~60k lines by itself, and YouTube asks for DOM, CSS layout and H.264/VP9 on top |
+
+What is realistic, in order:
+
+1. **our own renderer for the subset of HTML our page uses** (headings,
+   paragraphs, links, images through TJpgDec): a few thousand lines, fits the
+   arena, needs no threads - weeks, and it is enough for "the project's site
+   opens on the machine";
+2. **a text browser port** (`links`/`elinks`: no images, no JS, renders a page
+   as text on our console): a real port - termcap or a shim over our console,
+   mbedTLS, file and socket layers, and the tests - months, and a good
+   achievement ("the machine browses the web, in text");
+3. **Dillo** (images, a CSS subset, no JS): plausible with a shim of its toolkit
+   over `components/ui`, but it needs fonts, image decoders and a heap the
+   arena may not hold; months to a year;
+4. **YouTube in any of them**: no. Even a full Dillo or links cannot play it,
+   because the wall is not the browser's size but the JavaScript engine and the
+   video pipeline behind it.
