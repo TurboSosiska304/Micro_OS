@@ -422,6 +422,9 @@ static int copy_directory(const char *point, const char *source, k_u32_t depth,
                 break;
             }
         }
+        if (rc != 0) {
+            break;
+        }
     }
 
     (void)vfs_close(&dir);

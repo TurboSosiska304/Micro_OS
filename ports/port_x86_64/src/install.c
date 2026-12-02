@@ -375,7 +375,7 @@ static int install_esp_copy(const struct k_blockdev *disk, const struct partitio
         return KSHELL_ERROR;
     }
 
-    rc = vfs_mount_type(INSTALL_ESP_POINT, "fat32", esp_name);
+    rc = vfs_mount_type_write_force(INSTALL_ESP_POINT, "fat32", esp_name);
     if (rc != 0) {
         kshell_printf("install: cannot mount ESP %s as fat32 (%d)\n", esp_name, rc);
         return KSHELL_ERROR;
@@ -465,6 +465,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
 
     rc = partition_scan(disk);
     if (rc < 0) {
+        kshell_printf("install: partition_scan returned %d\n", rc);
         step = "partition scan";
         rc = KERR_IO;
         goto fail;
@@ -518,7 +519,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
         install_volume_close(&volume);
         goto fail;
     }
-    rc = vfs_mount_type(INSTALL_POINT, streq(fs, "ext2") ? "ext2" : "mfs", volume.name);
+    rc = vfs_mount_type_write_force(INSTALL_POINT, streq(fs, "ext2") ? "ext2" : "mfs", volume.name);
     if (rc != 0) {
         step = "mount target";
         install_volume_close(&volume);

@@ -1301,6 +1301,7 @@ def build_image(
         entries.append(tree_text("/etc/session", SESSION_WM))
     entries.append(tree_dir("/home"))
     entries.append(tree_dir("/home/guest"))
+    entries.append(tree_dir("/mnt"))
     entries.append(tree_dir("/tmp", 0o777))
 
     license_path = os.path.join(ROOT, PCRE2_LICENSE)

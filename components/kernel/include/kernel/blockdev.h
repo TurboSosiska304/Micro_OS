@@ -20,7 +20,7 @@
 /* The most devices one system can have at the same time: the flash or the
  * disk of the port, its partitions, and the volumes of the tests and of the
  * simulator. */
-#define K_BLOCKDEV_MAX 8
+#define K_BLOCKDEV_MAX 32
 
 struct k_blockdev;
 

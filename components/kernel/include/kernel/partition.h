@@ -20,7 +20,7 @@
 #include "kernel/types.h"
 
 /* The most partitions one disk adds to the table of the kernel. */
-#define K_PARTITION_MAX 4
+#define K_PARTITION_MAX 16
 
 /* The room for a name: the name of the disk, "p" and a number. */
 #define K_PARTITION_NAME_MAX 16

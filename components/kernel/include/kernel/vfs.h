@@ -342,6 +342,7 @@ int vfs_mount_type(const char *point, const char *type, const char *device);
  * there is no rule to ask.
  */
 int vfs_mount_type_write(const char *point, const char *type, const char *device);
+int vfs_mount_type_write_force(const char *point, const char *type, const char *device);
 
 /*
  * The second half of the mount of the root: the root is in the tree, so the
