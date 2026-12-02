@@ -133,6 +133,12 @@ def build_esp(image: str, build_dir: str, disk: str, esp_mb: int, verbose: bool)
 
     loader = os.path.join(build_dir, "BOOTX64.EFI")
     kernel = os.path.join(build_dir, "microos64.bin")
+    ksmap = os.path.join(build_dir, "microos64.map")
+
+    # The map of the symbols rides beside the kernel when the build makes one;
+    # a machine without it still boots, so its absence is not a failure.
+    if not os.path.isfile(ksmap):
+        ksmap = None
 
     for path in (loader, kernel, disk):
         if not os.path.isfile(path):
@@ -140,7 +146,7 @@ def build_esp(image: str, build_dir: str, disk: str, esp_mb: int, verbose: bool)
                   file=sys.stderr)
             return 2
 
-    return write_esp(image, loader, kernel, disk, esp_mb, verbose)
+    return write_esp(image, loader, kernel, ksmap, disk, esp_mb, verbose)
 
 
 def build_volume(image: str, build_dir: str, mkfs: str, volume_mb: int, second: str,

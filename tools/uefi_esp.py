@@ -42,9 +42,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BUILD = os.path.join(ROOT, "build-x86")
 
-# The three files of the volume, and the name of each in the volume.
+# The files of the volume, and the name of each in the volume.
 LOADER = "BOOTX64.EFI"
 KERNEL = "microos64.bin"
+KSYMAP = "microos64.map"
 DISK = "disk.img"
 
 # The room the files need beyond their own size: the tables of the filesystem,
@@ -79,11 +80,15 @@ def size_mb(path: str) -> int:
     return (os.path.getsize(path) + (1 << 20) - 1) >> 20
 
 
-def write(image: str, loader: str, kernel: str, disk: str, total_mb: int, verbose: bool) -> int:
+def write(image: str, loader: str, kernel: str, ksmap: str, disk: str, total_mb: int, verbose: bool) -> int:
     for name in ("mkfs.fat", "mmd", "mcopy"):
         if tool(name) is None:
             print(f"missing {name}: install dosfstools and mtools", file=sys.stderr)
             return 2
+
+    # A machine built without the map of the symbols still boots.
+    if ksmap is not None and not os.path.isfile(ksmap):
+        ksmap = None
 
     for path in (loader, kernel, disk):
         if not os.path.isfile(path):
@@ -118,6 +123,7 @@ def write(image: str, loader: str, kernel: str, disk: str, total_mb: int, verbos
     for source, target in (
         (loader, f"::/EFI/BOOT/{LOADER}"),
         (kernel, f"::/{KERNEL}"),
+        *([(ksmap, f"::/{KSYMAP}")] if ksmap is not None else []),
         (disk, f"::/{DISK}"),
     ):
         if run(["mcopy", "-i", image, source, target], verbose) != 0:
@@ -164,6 +170,7 @@ def main(argv: list) -> int:
 
     loader = args.loader or os.path.join(args.build, LOADER)
     kernel = args.kernel or os.path.join(args.build, KERNEL)
+    ksmap = os.path.join(os.path.dirname(kernel), KSYMAP)
     disk = args.disk or os.path.join(args.build, "programs.img")
 
     total = args.size_mb
@@ -176,10 +183,10 @@ def main(argv: list) -> int:
         print(f"--size-mb {total} does not hold the disk image of {size_mb(disk)} MB", file=sys.stderr)
         return 2
 
-    status = write(args.image, loader, kernel, disk, total, args.verbose)
+    status = write(args.image, loader, kernel, ksmap, disk, total, args.verbose)
 
     if status == 0:
-        print(f"uefi: {args.image}, {total} MB, {LOADER}, {KERNEL} and {DISK}")
+        print(f"uefi: {args.image}, {total} MB, {LOADER}, {KERNEL}, {KSYMAP} and {DISK}")
 
     return status
 
