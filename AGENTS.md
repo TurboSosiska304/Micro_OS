@@ -323,6 +323,13 @@ log without a filter. The rules that follow from the table:
   release** - a version may ship with one still open. What it must never be is
   invisible: an achievement nobody can see is not an achievement, and a gate
   that cannot fail is not a gate.
+* **A hang can be a stale build.** Two lanes lost half a day to `x86-smoke`
+  freezing at `rm -r /many` after a one-constant change; on a clean build the
+  same code runs 440/440 five times. The rule is older than the lesson: after a
+  merge or a `git checkout`, `rm -rf build-*` before a gate, and never call a
+  red real until the build is clean. The other half of the day's lesson: the
+  same instrumentation showed the shell task's stack close to its guard page,
+  which is a debt even when nothing hangs.
 * **`tools/handoff.py`** is the first command of a session that comes back to
   the tree: the branch, the lanes with commits the release branch does not
   have, the merges of the last day, the open debts and the end of
