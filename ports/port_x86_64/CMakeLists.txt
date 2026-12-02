@@ -1221,6 +1221,16 @@ add_libc_program(truncate
     DEFINES ULIBC_HEAP_SIZE=65536u
 )
 
+# The three standard streams across exec and dup2 from a program: the smoke
+# gate writes markers to 1 and 2, echoes 0, and proves that dup2 works inside
+# /bin/stdio itself - not only in the shell's redirection path.
+add_libc_program(stdio
+    MAIN "${PROGRAM_DIR}/stdio.c"
+    SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
+            "${LIBC_USER_DIR}/src/stat.c"
+    DEFINES ULIBC_HEAP_SIZE=65536u
+)
+
 # The file of the large volume (tools/x86_volume_smoke.py): megabytes
 # written and read back, through the double and the triple table of ext2 and
 # a chain of thousands of blocks of MicroFS. The buffer is the bss of the
