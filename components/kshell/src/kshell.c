@@ -1071,6 +1071,23 @@ static int cmd_reboot(int argc, char **argv)
     return power_ask(K_POWER_REBOOT, force, "reboot");
 }
 
+static int cmd_acpi(int argc, char **argv)
+{
+    (void)argv;
+
+    if (argc != 1) {
+        kshell_printf("usage: acpi\n");
+        return KSHELL_USAGE;
+    }
+
+    if (k_port_acpi_dump() != 0) {
+        kshell_printf("acpi: not available on this machine\n");
+        return KSHELL_NOT_FOUND;
+    }
+
+    return KSHELL_OK;
+}
+
 static int cmd_clear(int argc, char **argv)
 {
     (void)argc;
@@ -1367,6 +1384,13 @@ static const struct builtin_command {
                 "of the chipset on x86-64, the chip's own reset on the board, the exit code\n"
                 "76 of the host process.\n"},
      cmd_reboot},
+    {"acpi",
+     {.summary = "show the ACPI FADT the power path trusts",
+      .usage = "acpi",
+      .detail = "Print the PM1 control/event blocks, the extended GAS fields and the\n"
+                "port the S5 request would take. It is the diagnostic before the\n"
+                "machine is trusted to go off: a wrong port is a number, not a guess.\n"},
+     cmd_acpi},
 };
 
 int kshell_init(void)
