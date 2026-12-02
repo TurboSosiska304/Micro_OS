@@ -1197,16 +1197,37 @@ static bool gpu_intel_present_is_live(const struct gpu_intel_info *info, k_u32_t
 
 static bool gpu_intel_present_restore(const struct gpu_intel_info *info)
 {
+    int attempt;
+
     k_logfile_flush();
-    if (!gpu_intel_wait_frame(info) ||
-        !gpu_intel_plane_restore(info, info->plane_control, info->plane_stride,
-                                 info->plane_surface) ||
-        !gpu_intel_wait_frame(info) || !gpu_intel_present_is_live(info, info->plane_surface)) {
-        return false;
+    for (attempt = 0; attempt < 3; attempt++) {
+        (void)gpu_intel_wait_frame(info);
+        if (!gpu_intel_plane_restore(info, info->plane_control, info->plane_stride,
+                                     info->plane_surface)) {
+            continue;
+        }
+        (void)gpu_intel_wait_frame(info);
+        if (gpu_intel_present_is_live(info, info->plane_surface)) {
+            s_flip.active = -1;
+            return true;
+        }
     }
 
-    s_flip.active = -1;
-    return true;
+    /* Last resort: program the registers once more and take the live surface
+     * as the answer even if the frame counter did not advance as expected. */
+    (void)gpu_intel_plane_restore(info, info->plane_control, info->plane_stride,
+                                  info->plane_surface);
+    (void)gpu_intel_wait_frame(info);
+    if (gpu_intel_present_is_live(info, info->plane_surface)) {
+        s_flip.active = -1;
+        return true;
+    }
+
+    kwarn("gpu: present restore failed: wanted 0x%x got 0x%x", (unsigned)info->plane_surface,
+          (unsigned)(gpu_intel_mmio_read(
+                         gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_SURFLIVE_BASE)) &
+                     GPU_INTEL_PLANE_SURFACE_MASK));
+    return false;
 }
 
 static bool gpu_intel_slot_matches_source(const struct gpu_intel_info *info,
@@ -1244,28 +1265,42 @@ static bool gpu_intel_slot_matches_source(const struct gpu_intel_info *info,
  * away from what we programmed, sync the cache and only continue when the
  * plane is on the original surface or on a slot that still maps the source we
  * are about to show.
+ *
+ * Control or stride may change under us (firmware, another owner, or a
+ * readback that exposed a value we did not store). When the plane is still
+ * live on a surface we own, accept the hardware values as the new base so a
+ * harmless drift does not strand the desk in software copy forever.
  */
-static bool gpu_intel_present_sync_plane(const struct gpu_intel_info *info, k_u32_t control_offset,
+static bool gpu_intel_present_sync_plane(struct gpu_intel_info *info, k_u32_t control_offset,
                                          k_u32_t stride_offset, k_u32_t surface_offset,
                                          k_u32_t expected_surface)
 {
     k_u32_t control = gpu_intel_mmio_read(control_offset);
     k_u32_t stride = gpu_intel_mmio_read(stride_offset);
     k_u32_t surface = gpu_intel_mmio_read(surface_offset);
+    bool control_changed = control != info->plane_control;
+    bool stride_changed = stride != info->plane_stride;
 
-    if (control == info->plane_control && stride == info->plane_stride &&
-        surface == expected_surface && gpu_intel_present_is_live(info, expected_surface)) {
+    if (!control_changed && !stride_changed && surface == expected_surface &&
+        gpu_intel_present_is_live(info, expected_surface)) {
         return true;
     }
 
-    /* The plane moved. Accept it only if it is still on the original surface
-     * or on a slot we know about; anything else means someone else owns the
-     * plane and we must not write it. */
-    if (control != info->plane_control || stride != info->plane_stride) {
-        return false;
-    }
-
     if (surface == info->plane_surface && gpu_intel_present_is_live(info, info->plane_surface)) {
+        if ((control_changed || stride_changed) &&
+            (control & GPU_INTEL_RENDER_DECOMPRESSION) == 0u) {
+            kwarn("gpu: present: plane base changed on original surface: ctl 0x%x->0x%x "
+                  "stride 0x%x->0x%x surf 0x%x",
+                  (unsigned)info->plane_control, (unsigned)control, (unsigned)info->plane_stride,
+                  (unsigned)stride, (unsigned)surface);
+            info->plane_control = control;
+            info->plane_stride = stride;
+        } else if (control_changed || stride_changed) {
+            (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                           "plane ctl/stride changed with decompression (ctl 0x%x->0x%x)",
+                           (unsigned)info->plane_control, (unsigned)control);
+            return false;
+        }
         s_flip.active = -1;
         return true;
     }
@@ -1279,9 +1314,42 @@ static bool gpu_intel_present_sync_plane(const struct gpu_intel_info *info, k_u3
         }
         slot_surface = gpu_intel_present_address(slot);
         if (surface == slot_surface && gpu_intel_present_is_live(info, slot_surface)) {
+            if ((control_changed || stride_changed) &&
+                (control & GPU_INTEL_RENDER_DECOMPRESSION) == 0u) {
+                kwarn("gpu: present: plane base changed on slot %d: ctl 0x%x->0x%x "
+                      "stride 0x%x->0x%x surf 0x%x",
+                      slot_index, (unsigned)info->plane_control, (unsigned)control,
+                      (unsigned)info->plane_stride, (unsigned)stride, (unsigned)surface);
+                info->plane_control = control;
+                info->plane_stride = stride;
+            } else if (control_changed || stride_changed) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "plane ctl/stride changed with decompression on slot %d "
+                               "(ctl 0x%x->0x%x)",
+                               slot_index, (unsigned)info->plane_control, (unsigned)control);
+                return false;
+            }
             s_flip.active = slot_index;
             return true;
         }
+    }
+
+    if (control_changed || stride_changed) {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "plane ctl/stride changed (ctl 0x%x->0x%x stride 0x%x->0x%x surf 0x%x "
+                       "live 0x%x)",
+                       (unsigned)info->plane_control, (unsigned)control,
+                       (unsigned)info->plane_stride, (unsigned)stride, (unsigned)surface,
+                       (unsigned)(gpu_intel_mmio_read(gpu_intel_pipe_register(
+                                      info->panel_pipe, GPU_INTEL_PLANE_SURFLIVE_BASE)) &
+                                  GPU_INTEL_PLANE_SURFACE_MASK));
+    } else {
+        (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                       "plane surface moved to unknown 0x%x (expected 0x%x live 0x%x)",
+                       (unsigned)surface, (unsigned)expected_surface,
+                       (unsigned)(gpu_intel_mmio_read(gpu_intel_pipe_register(
+                                      info->panel_pipe, GPU_INTEL_PLANE_SURFLIVE_BASE)) &
+                                  GPU_INTEL_PLANE_SURFACE_MASK));
     }
 
     return false;
@@ -1290,7 +1358,7 @@ static bool gpu_intel_present_sync_plane(const struct gpu_intel_info *info, k_u3
 static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
                              const struct k_fb_surface *src)
 {
-    const struct gpu_intel_info *info = (const struct gpu_intel_info *)context;
+    struct gpu_intel_info *info = (struct gpu_intel_info *)context;
     k_u32_t control_offset;
     k_u32_t stride_offset;
     k_u32_t surface_offset;
@@ -1371,8 +1439,10 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
                                           : info->plane_surface;
     if (!gpu_intel_present_sync_plane(info, control_offset, stride_offset, surface_offset,
                                       expected_surface)) {
-        (void)snprintf(s_present_detail, sizeof(s_present_detail),
-                       "the plane registers changed since display enable");
+        if (s_present_detail[0] == '\0') {
+            (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                           "the plane registers changed since display enable");
+        }
         goto fail;
     }
     expected_surface = s_flip.active >= 0 ? gpu_intel_present_address(&s_flip.slots[s_flip.active])
@@ -1432,11 +1502,58 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
 fail:
     rc = KERR_NOTSUP;
 refuse:
+    /*
+     * Log the addresses the owner needs to tell a scanout bug from a copy bug:
+     * the live plane surface, the source the wm draws into, and the destination
+     * the software fallback copies into. If live == src the plane is scanning
+     * the drawing buffer; if dst == src the fallback copies into itself.
+     */
+    {
+        k_u32_t live_surface = 0u;
+        k_u32_t hw_control = 0u;
+        k_u32_t hw_stride = 0u;
+        k_u32_t hw_surface = 0u;
+
+        if (info->panel_pipe != GPU_INTEL_PANEL_PIPE_UNKNOWN) {
+            k_u32_t diag_live_offset =
+                gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_SURFLIVE_BASE);
+            k_u32_t diag_control_offset =
+                gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_CTL_BASE);
+            k_u32_t diag_stride_offset =
+                gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_STRIDE_BASE);
+            k_u32_t diag_surface_offset =
+                gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_SURF_BASE);
+
+            live_surface = gpu_intel_mmio_read(diag_live_offset) & GPU_INTEL_PLANE_SURFACE_MASK;
+            hw_control = gpu_intel_mmio_read(diag_control_offset);
+            hw_stride = gpu_intel_mmio_read(diag_stride_offset);
+            hw_surface = gpu_intel_mmio_read(diag_surface_offset) & GPU_INTEL_PLANE_SURFACE_MASK;
+        }
+
+        {
+            k_u32_t diag_expected = s_flip.active >= 0
+                                        ? gpu_intel_present_address(&s_flip.slots[s_flip.active])
+                                        : info->plane_surface;
+
+            kwarn("gpu: present diag: live=0x%x hw_surf=0x%x hw_ctl=0x%x hw_stride=0x%x "
+                  "expected=0x%x orig=0x%x src=%p dst=%p active=%d touched=%d",
+                  (unsigned)live_surface, (unsigned)hw_surface, (unsigned)hw_control,
+                  (unsigned)hw_stride, (unsigned)diag_expected, (unsigned)info->plane_surface,
+                  (const void *)(uintptr_t)src->base, (const void *)(uintptr_t)dst->base,
+                  s_flip.active, display_touched ? 1 : 0);
+        }
+    }
     /* Once a RAM surface has been live, even a failure before the next plane
      * write must restore the original surface: the software fallback copies
-     * into that framebuffer, not into the last RAM front buffer. */
-    if ((display_touched || s_flip.active >= 0) && !gpu_intel_present_restore(info)) {
-        kerror("gpu: present rollback is not live; keeping both GGTT surfaces mapped");
+     * into that framebuffer, not into the last RAM front buffer. If the plane
+     * cannot be moved off a RAM slot, a software copy fallback would leave the
+     * wm drawing into the scanned buffer. */
+    if (display_touched || s_flip.active >= 0) {
+        if (!gpu_intel_present_restore(info)) {
+            kerror("gpu: present rollback is not live; refusing software fallback");
+            gpu_intel_present_report(info, dst);
+            return KERR_IO;
+        }
     }
     gpu_intel_present_report(info, dst);
     return rc;
