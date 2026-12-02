@@ -734,15 +734,23 @@ static int cmd_sleep(int argc, char **argv)
      * and ports without S3 keep the old millisecond meaning so existing
      * scripts and tests are not surprised.
      */
-    if (end != NULL && *end == '\0' && k_power_sleep_supported() && value >= 1u &&
+    /*
+     * S3 is a separate verb on purpose. The resume path of the x86-64 port is
+     * not finished (the context of the sleep is not restored, the APs are not
+     * brought back, the MMIO devices are not re-initialised), so a machine that
+     * suspends today may not come back. `sleep` keeps its millisecond meaning
+     * for every script; a person who wants to try S3 says `suspend` and is told
+     * what it costs.
+     */
+    if (strcmp(argv[0], "suspend") == 0 && k_power_sleep_supported() && value >= 1u &&
         value <= (unsigned long)SLEEP_MAX_S3_S) {
         k_u64_t before = k_clock_now_unix();
         int rc;
 
-        kshell_printf("sleep: %lu seconds, waking at the RTC alarm\n", value);
+        kshell_printf("suspend: %lu seconds, waking at the RTC alarm\n", value);
         rc = k_power_sleep((k_u32_t)value);
         if (rc != 0) {
-            kshell_printf("sleep: the machine did not sleep (rc=%d)\n", rc);
+            kshell_printf("suspend: the machine did not sleep (rc=%d)\n", rc);
             return KSHELL_ERROR;
         }
 
@@ -750,7 +758,7 @@ static int cmd_sleep(int argc, char **argv)
             k_u64_t after = k_clock_now_unix();
             k_u64_t moved = (after >= before) ? (after - before) : 0u;
 
-            kshell_printf("sleep: awake, the clock moved %llu s, the volume was clean\n",
+            kshell_printf("suspend: awake, the clock moved %llu s, the volume was clean\n",
                           (unsigned long long)moved);
         }
 
@@ -1254,11 +1262,19 @@ static const struct builtin_command {
     {"ps", {.summary = "list the tasks", .usage = "ps"}, cmd_ps},
     {"echo", {.summary = "print the arguments", .usage = "echo [text...]"}, cmd_echo},
     {"sleep",
-     {.summary = "wait, or sleep the machine to S3",
-      .usage = "sleep <seconds|milliseconds>",
-      .detail = "On a port that supports S3, a small number (1-300) sleeps the machine\n"
-                "to S3 and wakes it at the RTC alarm; larger values wait in milliseconds\n"
-                "as before (cut at 60 s).\n"},
+     {.summary = "wait for a number of milliseconds",
+      .usage = "sleep <milliseconds>",
+      .detail = "A small number waits that many milliseconds (cut at 60 s). The S3\n"
+                "sleep is the `suspend` verb and not a number of `sleep`.\n"},
+     cmd_sleep},
+    {"suspend",
+     {.summary = "sleep the machine to S3 (experimental)",
+      .usage = "suspend <seconds>",
+      .detail = "Writes SLP_TYP=3 to PM1a, arms the RTC alarm and enters S3.\n"
+                "EXPERIMENTAL: the resume path of this port is not finished - the\n"
+                "context of the sleep, the application processors and the devices are\n"
+                "not restored yet, so the machine may not come back. Use it only on a\n"
+                "machine whose data you can lose.\n"},
      cmd_sleep},
     {"kill",
      {.summary = "send a signal to a task",
