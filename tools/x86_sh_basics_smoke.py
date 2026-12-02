@@ -191,7 +191,8 @@ def main(argv: list[str]) -> int:
 
         # ps
         out = m.run("ps", timeout=20.0)
-        expect("ps prints task table", ("pid" in out and "name" in out and exited_ok(out)), out)
+        low = out.lower()
+        expect("ps prints task table", ("pid" in low and "ppid" in low and "name" in low and exited_ok(out)), out)
 
         # sleep
         out = m.run("sleep 1", timeout=20.0)

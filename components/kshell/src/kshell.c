@@ -656,20 +656,22 @@ static int cmd_ps(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    kshell_printf("  pid  prio  state     name\n");
-    kshell_printf("  ---  ----  --------  --------\n");
+    kshell_printf("  PID  PPID  PRIO  STATE     NAME\n");
+    kshell_printf("  ---  ----  ----  --------  --------\n");
 
     for (i = 0; i < TASK_MAX_TASKS; i++) {
         struct task *t = task_get_by_index(i);
         const char *state;
+        k_u32_t ppid;
 
         if (t == NULL) {
             continue;
         }
 
+        ppid = (t->parent != NULL) ? t->parent->pid : 0u;
         state = (t == self) ? "running" : task_state_name(task_state_of(t));
-        kshell_printf("  %3u  %4u  %-8s  %s\n", (unsigned)t->pid, (unsigned)t->prio, state,
-                      t->name);
+        kshell_printf("  %3u  %4u  %4u  %-8s  %s\n", (unsigned)t->pid, (unsigned)ppid,
+                      (unsigned)t->prio, state, t->name);
     }
 
     return KSHELL_OK;

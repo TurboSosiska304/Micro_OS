@@ -174,17 +174,20 @@ static int read_tasks(char *buf, k_size_t size, k_u32_t pid)
     k_size_t i;
     int n = 0;
 
-    n += snprintf(buf + n, size - (k_size_t)n, "pid  prio  state     name\n");
+    n += snprintf(buf + n, size - (k_size_t)n, "PID PPID PRIO STATE    NAME\n");
 
     for (i = 0; i < count + 8; i++) {
         struct task *t = task_get_by_index(i);
+        k_u32_t ppid;
 
         if (t == NULL) {
             continue;
         }
 
-        n += snprintf(buf + n, size - (k_size_t)n, "%4u  %4u  %-8s  %s\n", (unsigned)t->pid,
-                      (unsigned)t->prio, task_state_name(task_state_of(t)), t->name);
+        ppid = (t->parent != NULL) ? t->parent->pid : 0u;
+        n +=
+            snprintf(buf + n, size - (k_size_t)n, "%3u %4u %4u %-8s %s\n", (unsigned)t->pid,
+                     (unsigned)ppid, (unsigned)t->prio, task_state_name(task_state_of(t)), t->name);
     }
 
     return n;
