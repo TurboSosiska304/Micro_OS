@@ -195,18 +195,18 @@ def run_case(build: str, live: str, target: str, fs: str, marker: bytes, timeout
         ("dry", f"install --disk nvme0 --size {SIZE_TEXT} --fs {fs}"),
         ("install",
          f'install --disk nvme0 --size {SIZE_TEXT} --fs {fs} '
-         f'--confirm "INSTALL nvme0 {SIZE_TEXT}" --nvram=no'),
+         f'--confirm "INSTALL nvme0 {SIZE_TEXT}" --nvram=no --esp=no'),
         ("blockdev", "cat /proc/blockdev"),
-        ("mount", f"mount nvme0p2 /mnt/target {fs}"),
-        ("ls", "ls /mnt/target"),
-        ("bin", "ls /mnt/target/bin"),
-        ("boot", "ls /mnt/target/boot"),
-        ("etc", "ls /mnt/target/etc"),
-        ("record", "cat /mnt/target/etc/install"),
-        ("volumes", "cat /mnt/target/etc/volumes"),
-        ("manifest", "cat /mnt/target/etc/install.manifest"),
-        ("manifesthash", "cat /mnt/target/etc/install.manifest.sha256"),
-        ("umount", "umount /mnt/target"),
+        ("mount", f"mount nvme0p2 /tmp/target {fs}"),
+        ("ls", "ls /tmp/target"),
+        ("bin", "ls /tmp/target/bin"),
+        ("boot", "ls /tmp/target/boot"),
+        ("etc", "ls /tmp/target/etc"),
+        ("record", "cat /tmp/target/etc/install"),
+        ("volumes", "cat /tmp/target/etc/volumes"),
+        ("manifest", "cat /tmp/target/etc/install.manifest"),
+        ("manifesthash", "cat /tmp/target/etc/install.manifest.sha256"),
+        ("umount", "umount /tmp/target"),
         ("verify", f"install --disk nvme0 --fs {fs} --verify"),
     ]
 
@@ -243,7 +243,7 @@ def run_case(build: str, live: str, target: str, fs: str, marker: bytes, timeout
           re.search(rf"nvme0p2\s+\d+\s+{SIZE_SECTORS // 2}\b", answers["blockdev"]) is not None,
           answers["blockdev"])
     check(f"{fs}: the volume mounts",
-          "is mounted at /mnt/target" in answers["mount"], answers["mount"])
+          "is mounted at /tmp/target" in answers["mount"], answers["mount"])
 
     listing = answers["ls"]
     for name in ("dev", "etc", "mnt", "proc", "tmp", "boot", "bin"):
