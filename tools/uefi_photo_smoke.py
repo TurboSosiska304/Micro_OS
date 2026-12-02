@@ -126,6 +126,7 @@ class Machine:
             "-drive", f"if=pflash,format=raw,readonly=on,file={self.code}",
             "-drive", f"if=pflash,format=raw,file={self.variables}",
             "-drive", f"file={self.image},format=raw,if=ide,index=0",
+            "-device", "bochs-display,xres=1920,yres=1080",
             "-nographic", "-no-reboot",
             "-monitor", f"unix:{self.monitor_path},server=on,wait=off",
         ]
@@ -362,12 +363,12 @@ def main(argv):
             print(banner2)
 
         machine.send("photo /etc/photo.jpg")
-        if not machine.wait_for("photo: ", 120.0):
+        if not machine.wait_for("photo: frame presented", 120.0):
             expect("photo produced timing line", False, machine.transcript[-400:])
             machine.close()
             print(f"uefi-photo-smoke: {len(checks)-failures} of {len(checks)} checks held")
             return 1
-        time.sleep(1.0)
+        time.sleep(0.5)
         pic = machine.screenshot("photo.ppm")
         # send key to exit
         machine.send("q")
@@ -396,6 +397,93 @@ def main(argv):
             if line.startswith("photo: "):
                 print(f"  info {line.strip()}")
         machine.close()
+
+        # The scaled gate: a picture larger than the screen (downscale) and one
+        # smaller than the screen. Both must decode, present without EFAULT, and
+        # fill the screen with the right quadrants. This catches the conversion
+        # writing past the present buffer on 32 bpp panels (1920x1080 GOP).
+        scaled = [
+            ("big", min(screen_w * 2, 2560), min(screen_h * 2, 1600)),
+            ("small", max(screen_w // 5, 256), max(screen_h // 5, 160)),
+        ]
+        for label, iw, ih in scaled:
+            spath = os.path.join(workdir, f"{label}.jpg")
+            make_test_jpeg(spath, iw, ih)
+            # Compute the decoded output size as photo.c does.
+            scale = 0
+            while scale < 3 and ((iw >> scale) > screen_w or (ih >> scale) > screen_h):
+                scale += 1
+            out_w = iw >> scale
+            out_h = ih >> scale
+            m = max(8, min(out_w, out_h) // 20)
+            mx, my = out_w // 2, out_h // 2
+            colors = {"tl": (220, 40, 40), "tr": (40, 200, 40), "bl": (40, 60, 220), "br": (230, 230, 230)}
+            ssamples = [
+                ((m, m, mx - m, my - m), colors["tl"]),
+                ((mx + m, m, out_w - m, my - m), colors["tr"]),
+                ((m, my + m, mx - m, out_h - m), colors["bl"]),
+                ((mx + m, my + m, out_w - m, out_h - m), colors["br"]),
+            ]
+
+            sesp = os.path.join(workdir, f"esp-{label}.img")
+            sdisk = os.path.join(workdir, f"disk-{label}.img")
+            from x86_image import build_image
+            rc = build_image(sdisk, build, mkfs, 16, fs="mfs", data_mb=0,
+                             extra=["--file", f"/etc/{label}.jpg={spath}"],
+                             ports=ports if os.path.isdir(ports) else None)
+            if rc != 0:
+                expect(f"{label} image built", False, "build_image failed")
+                continue
+            cmd = [sys.executable, os.path.join(ROOT, "tools", "uefi_esp.py"),
+                   "--image", sesp, "--build", build, "--disk", sdisk]
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if r.returncode != 0:
+                expect(f"{label} esp built", False, r.stdout[-200:])
+                continue
+            scopy = os.path.join(workdir, f"vars-{label}.fd")
+            shutil.copyfile(variables, scopy)
+            sm = Machine(sesp, code, scopy, workdir)
+            try:
+                sm.open(args.timeout)
+            except MachineError as e:
+                expect(f"{label} boots", False, str(e))
+                sm.close()
+                continue
+            sm.send(f"photo /etc/{label}.jpg")
+            got = sm.wait_for("photo: frame presented", 120.0)
+            expect(f"{label} photo line", got, sm.transcript[-300:] if not got else "")
+            spic = None
+            for _ in range(3):
+                spic = sm.screenshot(f"{label}.ppm")
+                if spic is not None:
+                    break
+                time.sleep(0.5)
+            sm.send("q")
+            try:
+                sm._read_until(PROMPT, 30.0)
+            except MachineError:
+                pass
+            no_efault = "EFAULT" not in sm.transcript and "not memory it owns" not in sm.transcript
+            expect(f"{label} no EFAULT", no_efault, sm.transcript[-300:] if not no_efault else "")
+            expect(f"{label} screendump", spic is not None)
+            if spic is not None:
+                expect(f"{label} screen size", spic.width == screen_w and spic.height == screen_h,
+                       f"{spic.width}x{spic.height}")
+                first = spic.pixel(0, 0)
+                all_same = all(spic.pixel(x, y) == first
+                               for y in range(0, spic.height, 17)
+                               for x in range(0, spic.width, 17))
+                expect(f"{label} not blank", not all_same)
+                for (x0, y0, x1, y1), expected in ssamples:
+                    avg = spic.avg(x0, y0, x1, y1)
+                    diff = max(abs(avg[i] - expected[i]) for i in range(3))
+                    ok = diff <= 40.0
+                    expect(f"{label} quadrant near {expected}", ok,
+                           f"avg={tuple(round(v,1) for v in avg)} maxdiff={diff:.1f}")
+            for line in sm.transcript.splitlines():
+                if line.startswith("photo: "):
+                    print(f"  info {line.strip()}")
+            sm.close()
 
     print(f"uefi-photo-smoke: {len(checks) - failures} of {len(checks)} checks held")
     if failures == 0:
