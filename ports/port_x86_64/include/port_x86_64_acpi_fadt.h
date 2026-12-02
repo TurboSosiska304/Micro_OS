@@ -65,11 +65,19 @@ enum port_x86_64_acpi_pm1 {
 int port_x86_64_acpi_fadt_pm1_cnt_port(const k_u8_t *fadt, k_u32_t length, bool pm1b,
                                        k_u16_t *port_out, k_u64_t *address_out);
 
-/* The sleep type of S5, in bits 10-12 of the PM1 control register. */
+/* The sleep type, in bits 10-12 of the PM1 control register. */
 #define PORT_X86_64_ACPI_PM1_SLP_TYP_MASK (0x7u << 10)
+#define PORT_X86_64_ACPI_PM1_SLP_TYP_S3 (3u << 10)
 #define PORT_X86_64_ACPI_PM1_SLP_TYP_S5 (5u << 10)
 /* The sleep enable, bit 13. */
 #define PORT_X86_64_ACPI_PM1_SLP_EN (1u << 13)
+
+/* PM1 event block: status at base, enable at base + PM1_EVT_LEN/2. */
+#define PORT_X86_64_ACPI_FADT_PM1A_EVT_BLK 0x38u
+#define PORT_X86_64_ACPI_FADT_PM1B_EVT_BLK 0x3Cu
+#define PORT_X86_64_ACPI_FADT_PM1_EVT_LEN 0x58u
+#define PORT_X86_64_ACPI_PM1_RTC_EN (1u << 10)
+#define PORT_X86_64_ACPI_PM1_RTC_STS (1u << 10)
 
 /*
  * The word to write to a PM1 control block for S5: keep what `current`
@@ -83,5 +91,9 @@ k_u16_t port_x86_64_acpi_pm1_s5_value(k_u16_t current);
  * (bit 13): the check made before the word is written.
  */
 bool port_x86_64_acpi_pm1_s5_ok(k_u16_t value);
+
+/* S3 sleep request: SLP_TYP=3, SLP_EN. */
+k_u16_t port_x86_64_acpi_pm1_s3_value(k_u16_t current);
+bool port_x86_64_acpi_pm1_s3_ok(k_u16_t value);
 
 #endif /* MICRO_OS_PORT_X86_64_ACPI_FADT_H */

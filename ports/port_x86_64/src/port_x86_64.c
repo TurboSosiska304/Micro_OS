@@ -25,7 +25,6 @@
 #include "kernel/mm.h"
 #include "kernel/cpu.h"
 #include "kernel/port.h"
-#include "kernel/port/power.h"
 #include "kernel/port/cpu.h"
 #include "kernel/port_task.h"
 #include "kernel/sched.h"
@@ -37,6 +36,7 @@
 #include "port_x86_64_apic.h"
 #include "port_x86_64_smp.h"
 #include "port_x86_64_acpi.h"
+#include "port_x86_64_acpi_fadt.h"
 #include "port_x86_64_ahci.h"
 #include "port_x86_64_e1000e.h"
 #include "port_x86_64_net.h"
@@ -2737,17 +2737,22 @@ int memcmp(const void *left, const void *right, k_size_t size)
 #define CMOS_DATA 0x71u
 
 #define CMOS_SECOND 0x00u
+#define CMOS_SECOND_ALARM 0x01u
 #define CMOS_MINUTE 0x02u
+#define CMOS_MINUTE_ALARM 0x03u
 #define CMOS_HOUR 0x04u
+#define CMOS_HOUR_ALARM 0x05u
 #define CMOS_DAY 0x07u
 #define CMOS_MONTH 0x08u
 #define CMOS_YEAR 0x09u
-#define CMOS_CENTURY 0x32u
 #define CMOS_STATUS_A 0x0Au
 #define CMOS_STATUS_B 0x0Bu
+#define CMOS_STATUS_C 0x0Cu
+#define CMOS_CENTURY 0x32u
 
 #define CMOS_BINARY 0x04u /* the registers are binary instead of BCD */
 #define CMOS_24_HOUR 0x02u
+#define CMOS_AIE 0x20u    /* the alarm interrupt enable of status B */
 #define CMOS_PM 0x80u     /* the hours register in the 12-hour mode */
 #define CMOS_SET 0x80u    /* the updates are stopped, so the registers are ours */
 #define CMOS_UPDATE 0x80u /* the bit of the status register: an update is coming */
@@ -3006,6 +3011,202 @@ static void cmos_clock_seed(void)
     (void)k_clock_set_unix(now);
 }
 
+/* --- S3 sleep: the RTC alarm and the PM1 control block --- */
+
+static void cmos_alarm_program(k_u32_t seconds)
+{
+    k_u8_t status_b = cmos_read(CMOS_STATUS_B);
+    bool binary = (status_b & CMOS_BINARY) != 0u;
+    k_u8_t sec_r = cmos_read(CMOS_SECOND);
+    k_u8_t min_r = cmos_read(CMOS_MINUTE);
+    k_u8_t hour_r = cmos_read(CMOS_HOUR);
+    k_u32_t s = (k_u32_t)cmos_to_binary(sec_r, binary);
+    k_u32_t m = (k_u32_t)cmos_to_binary(min_r, binary);
+    k_u32_t h = (k_u32_t)cmos_to_binary((k_u8_t)(hour_r & 0x7Fu), binary);
+    k_u32_t total = s + seconds;
+    k_u32_t carry_m;
+
+    s = total % 60u;
+    carry_m = total / 60u;
+    m += carry_m;
+    h = (h + m / 60u) % 24u;
+    m %= 60u;
+
+    cmos_write(CMOS_SECOND_ALARM, cmos_to_register((int)s, binary));
+    cmos_write(CMOS_MINUTE_ALARM, cmos_to_register((int)m, binary));
+    cmos_write(CMOS_HOUR_ALARM, cmos_to_register((int)h, binary));
+
+    status_b = cmos_read(CMOS_STATUS_B);
+    cmos_write(CMOS_STATUS_B, (k_u8_t)(status_b | CMOS_AIE));
+    (void)cmos_read(CMOS_STATUS_C);
+}
+
+bool k_port_sleep_supported(void)
+{
+    return port_x86_64_acpi_pm1a_cnt() != 0u;
+}
+
+int k_port_suspend_save(k_u32_t seconds)
+{
+    K_UNUSED(seconds);
+    return 0;
+}
+
+static void acpi_write_pm1_en(k_u16_t en, k_u16_t value)
+{
+    if (en != 0u) {
+        port_outw(en, value);
+    }
+}
+
+static k_u16_t acpi_read_pm1_en(k_u16_t en)
+{
+    if (en == 0u) {
+        return 0u;
+    }
+    return port_inw(en);
+}
+
+#define S3_WAKE_CODE_PHYS 0x9100u
+#define S3_WAKE_DATA_PHYS 0x9200u
+
+static const k_u8_t g_s3_wake_trampoline[] = {
+    0xfau, 0xfcu, 0x31u, 0xc0u, 0x8eu, 0xd8u, 0x8eu, 0xc0u, 0x8eu, 0xd0u, 0x8eu, 0xe0u, 0x8eu,
+    0xe8u, 0xe4u, 0x92u, 0x0cu, 0x02u, 0xe6u, 0x92u, 0x66u, 0x0fu, 0x01u, 0x16u, 0xc8u, 0x91u,
+    0x0fu, 0x20u, 0xc0u, 0x66u, 0x83u, 0xc8u, 0x01u, 0x0fu, 0x22u, 0xc0u, 0x66u, 0xeau, 0x2cu,
+    0x91u, 0x00u, 0x00u, 0x08u, 0x00u, 0x66u, 0xb8u, 0x10u, 0x00u, 0x8eu, 0xd8u, 0x8eu, 0xc0u,
+    0x8eu, 0xd0u, 0x8eu, 0xe0u, 0x8eu, 0xe8u, 0x0fu, 0x20u, 0xe0u, 0x0du, 0x20u, 0x06u, 0x00u,
+    0x00u, 0x0fu, 0x22u, 0xe0u, 0xb9u, 0x80u, 0x00u, 0x00u, 0xc0u, 0x0fu, 0x32u, 0x0du, 0x00u,
+    0x09u, 0x00u, 0x00u, 0x0fu, 0x30u, 0xa1u, 0x00u, 0x92u, 0x00u, 0x00u, 0x0fu, 0x22u, 0xd8u,
+    0x0fu, 0x20u, 0xc0u, 0x0du, 0x21u, 0x00u, 0x00u, 0x80u, 0x0fu, 0x22u, 0xc0u, 0xeau, 0x6du,
+    0x91u, 0x00u, 0x00u, 0x18u, 0x00u, 0x66u, 0xb8u, 0x20u, 0x00u, 0x8eu, 0xd8u, 0x8eu, 0xc0u,
+    0x8eu, 0xd0u, 0x66u, 0x31u, 0xc0u, 0x8eu, 0xe0u, 0x8eu, 0xe8u, 0x48u, 0xb8u, 0x08u, 0x92u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x48u, 0x8bu, 0x20u, 0x48u, 0xb8u, 0x10u, 0x92u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x48u, 0x8bu, 0x00u, 0xffu, 0xe0u, 0x2eu, 0x48u,
+    0x8du, 0x74u, 0x26u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xffu,
+    0xffu, 0x00u, 0x00u, 0x00u, 0x9au, 0xcfu, 0x00u, 0xffu, 0xffu, 0x00u, 0x00u, 0x00u, 0x92u,
+    0xcfu, 0x00u, 0xffu, 0xffu, 0x00u, 0x00u, 0x00u, 0x9au, 0xafu, 0x00u, 0xffu, 0xffu, 0x00u,
+    0x00u, 0x00u, 0x92u, 0xcfu, 0x00u, 0x27u, 0x00u, 0xa0u, 0x91u, 0x00u, 0x00u,
+};
+
+static volatile k_u32_t g_s3_woke;
+
+static void s3_wake_resume_c(void)
+{
+    g_s3_woke = 1u;
+    k_port_suspend_restore();
+}
+
+static void s3_prepare_wake(void *resume_rip, void *resume_rsp)
+{
+    /* Param block at S3_WAKE_DATA_PHYS: CR3, RSP, RIP. */
+    volatile k_u64_t *params = (volatile k_u64_t *)(uintptr_t)S3_WAKE_DATA_PHYS;
+    k_u64_t cr3;
+
+    __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+    params[0] = cr3;
+    params[1] = (k_u64_t)(uintptr_t)resume_rsp;
+    params[2] = (k_u64_t)(uintptr_t)resume_rip;
+
+    __builtin_memcpy((void *)(uintptr_t)S3_WAKE_CODE_PHYS, g_s3_wake_trampoline,
+                     sizeof(g_s3_wake_trampoline));
+
+    (void)port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS);
+}
+
+int k_port_suspend_enter(k_u32_t seconds)
+{
+    k_u16_t pm1a = port_x86_64_acpi_pm1a_cnt();
+    k_u16_t pm1b = port_x86_64_acpi_pm1b_cnt();
+    k_u16_t pm1a_en = port_x86_64_acpi_pm1a_en();
+    k_u16_t pm1b_en = port_x86_64_acpi_pm1b_en();
+    k_u16_t s3;
+    k_u16_t en;
+    k_u32_t spin;
+    void *rsp = NULL;
+
+    if (pm1a == 0u) {
+        return -1;
+    }
+
+    g_s3_woke = 0u;
+    __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
+    s3_prepare_wake((void *)(uintptr_t)s3_wake_resume_c, rsp);
+
+    cmos_alarm_program(seconds);
+
+    /* Clear RTC_STS (W1C) then enable RTC_EN as a wake source. */
+    acpi_write_pm1_en(pm1a_en, PORT_X86_64_ACPI_PM1_RTC_STS);
+    acpi_write_pm1_en(pm1b_en, PORT_X86_64_ACPI_PM1_RTC_STS);
+    en = acpi_read_pm1_en(pm1a_en);
+    acpi_write_pm1_en(pm1a_en, (k_u16_t)(en | PORT_X86_64_ACPI_PM1_RTC_EN));
+    en = acpi_read_pm1_en(pm1b_en);
+    acpi_write_pm1_en(pm1b_en, (k_u16_t)(en | PORT_X86_64_ACPI_PM1_RTC_EN));
+
+    /* Allow IRQ8 (RTC) through the 8259 so the alarm can wake us. */
+    {
+        k_u8_t mask = port_inb(PIC2_DATA);
+        port_outb(PIC2_DATA, (k_u8_t)(mask & (k_u8_t)~0x01u));
+        mask = port_inb(PIC1_DATA);
+        port_outb(PIC1_DATA, (k_u8_t)(mask & (k_u8_t)~0x04u));
+    }
+
+    s3 = port_x86_64_acpi_pm1_s3_value(port_inw(pm1a));
+    if (!port_x86_64_acpi_pm1_s3_ok(s3)) {
+        return -1;
+    }
+
+    /*
+     * Enter S3. A real machine suspends on the write and resumes at the
+     * FACS waking vector; QEMU may return or ignore S3 depending on the
+     * machine. The hlt loop keeps the CPU quiet if control continues.
+     */
+    port_outw(pm1a, s3);
+    if (pm1b != 0u) {
+        k_u16_t s3b = port_x86_64_acpi_pm1_s3_value(port_inw(pm1b));
+        if (port_x86_64_acpi_pm1_s3_ok(s3b)) {
+            port_outw(pm1b, s3b);
+        }
+    }
+
+    for (spin = 0; spin < 200000000u; spin++) {
+        __asm__ volatile("hlt");
+        if (g_s3_woke != 0u) {
+            break;
+        }
+        if ((spin & 0xFFFFFu) == 0u) {
+            (void)cmos_read(CMOS_STATUS_C);
+        }
+    }
+
+    return 0;
+}
+
+int k_port_suspend_restore(void)
+{
+    /*
+     * S3 resume loses the hardware state: reinit interrupt controllers,
+     * timers and re-read the wall clock from RTC.
+     */
+    pic_init();
+    pit_init(PIT_HZ);
+
+    if (port_x86_64_apic_present()) {
+        (void)port_x86_64_apic_init();
+        (void)port_x86_64_apic_start_timer(1000u);
+    }
+
+    if (port_x86_64_ioapic_present()) {
+        (void)port_x86_64_ioapic_init();
+        pic_mask_all();
+        (void)port_x86_64_ioapic_route(IRQ_TIMER, IRQ_BASE + IRQ_TIMER, 0u);
+        (void)port_x86_64_ioapic_route(IRQ_KEYBOARD, IRQ_BASE + IRQ_KEYBOARD, 0u);
+        (void)port_x86_64_ioapic_route(IRQ_MOUSE, IRQ_BASE + IRQ_MOUSE, 0u);
+    }
+
+    return 0;
+}
+
 /* --- the init of the port --- */
 
 static struct port_x86_64_info g_info;
@@ -3220,10 +3421,3 @@ void port_x86_64_panic(const char *text)
     k_port_write(text, len);
     k_port_halt();
 }
-
-
-/* S1: S3 stubs; real implementation in later commit. */
-bool k_port_sleep_supported(void) { return false; }
-int k_port_suspend_save(k_u32_t seconds) { (void)seconds; return -1; }
-int k_port_suspend_enter(k_u32_t seconds) { (void)seconds; return -1; }
-int k_port_suspend_restore(void) { return -1; }
