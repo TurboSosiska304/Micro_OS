@@ -2224,6 +2224,64 @@ VENDORED_PREFIXES = ("third_party/", "tests/ports/sbase/", "tests/ports/kilo/")
 # --- the entry point ---------------------------------------------------------
 
 
+def check_commit_authors(root: str, report: Report) -> None:
+    """No commit names a model as its author or co-author (ADR 0060).
+
+    The history up to 26 November 2026 carries two commits with a
+    `Co-authored-by:` of a model, written before the rule existed; they are
+    reported as a count and not as a failure, because removing them means
+    rewriting every hash of the project and re-pointing every tag. Every
+    commit from the day the rule was written is checked, and a model name in a
+    trailer is a red gate.
+    """
+    group = "git"
+    name = "no commit names a model as an author (ADR 0060)"
+    first_checked = "2026-11-27"
+    models = ("claude", "anthropic", "chatgpt", "openai", "copilot", "cursor",
+              "windsurf", "gpt-4", "gemini")
+
+    def git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(
+                ["git", *args], cwd=root, capture_output=True, text=True, timeout=60
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout if out.returncode == 0 else None
+
+    recent = git("log", f"--since={first_checked}", "--format=%H%x00%B%x00---")
+    if recent is None:
+        report.skip(group, name, "git is not available here")
+        return
+
+    offenders = []
+    for block in recent.split("---"):
+        if not block.strip():
+            continue
+        sha, _, body = block.partition("\x00")
+        low = body.lower()
+        if "co-authored-by:" not in low:
+            continue
+        for line in body.splitlines():
+            if not line.lower().startswith("co-authored-by:"):
+                continue
+            if any(model in line.lower() for model in models):
+                offenders.append(f"{sha[:8]}: {line.strip()[:60]}")
+
+    older = git("log", f"--until={first_checked}", "--format=%H%x00%B%x00---")
+    legacy = 0
+    if older:
+        for block in older.split("---"):
+            low = block.lower()
+            if "co-authored-by:" in low and any(m in low for m in models):
+                legacy += 1
+
+    detail = "; ".join(offenders[:MAX_REPORTED])
+    if not detail:
+        detail = f"0 of the commits since {first_checked}; {legacy} older one(s) kept as history"
+    report.add(group, name, not offenders, detail)
+
+
 def check_pkg_index(root: str, report: Report) -> None:
     """Every entry of the microos-progs index names its license and source.
 
@@ -2384,6 +2442,7 @@ def main(argv: list) -> int:
         check_git(root, report)
     check_abi_doc(root, report)
     check_pkg_index(root, report)
+    check_commit_authors(root, report)
     check_gates(root, report)
     check_sources(root, report, files)
     if not args.skip_format:
