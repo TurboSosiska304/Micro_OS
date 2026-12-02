@@ -318,6 +318,25 @@ static bool nvme_wait_ready(bool ready)
     }
 }
 
+void port_x86_64_nvme_quiesce(void)
+{
+    k_u32_t cc;
+
+    if (g_regs == NULL) {
+        return;
+    }
+
+    /* The volumes are gone and the last flush has run: disable the
+     * controller so no DMA survives the S5 request. */
+    cc = reg_read32(NVME_CC);
+    if ((cc & NVME_CC_EN) == 0u) {
+        return;
+    }
+
+    reg_write32(NVME_CC, cc & ~NVME_CC_EN);
+    (void)nvme_wait_ready(false);
+}
+
 /* --- the submission and the completion of one command --------------------- */
 
 /*

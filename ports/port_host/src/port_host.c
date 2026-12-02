@@ -275,9 +275,22 @@ void k_port_reset(void)
     exit(HOST_POWER_REBOOT_EXIT_CODE);
 }
 
+static bool g_host_power_fake;
+static int g_host_power_fail_rc;
+
+void port_host_power_set_fake(bool on, int fail_rc)
+{
+    g_host_power_fake = on;
+    g_host_power_fail_rc = fail_rc;
+}
+
 bool k_port_power_supported(enum k_power_action action)
 {
     K_UNUSED(action);
+
+    if (g_host_power_fake) {
+        return action == K_POWER_OFF || action == K_POWER_HALT || action == K_POWER_REBOOT;
+    }
 
     /*
      * The host is a process: taking it down or rebooting it is not the
@@ -288,8 +301,15 @@ bool k_port_power_supported(enum k_power_action action)
     return false;
 }
 
-void k_port_power(enum k_power_action action)
+void k_port_power_quiesce(void) {}
+
+int k_port_power(enum k_power_action action)
 {
+    if (g_host_power_fake) {
+        K_UNUSED(action);
+        return g_host_power_fail_rc;
+    }
+
     K_UNUSED(action);
 
     /*
@@ -297,6 +317,12 @@ void k_port_power(enum k_power_action action)
      * before it reaches the clean sequence, so this should never be
      * called. Returning without exiting is the honest no-op.
      */
+    return KERR_NOTSUP;
+}
+
+int k_port_acpi_dump(void)
+{
+    return -1;
 }
 
 /* --- fake S3 for host-gate tests --- */

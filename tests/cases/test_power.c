@@ -191,6 +191,22 @@ static void test_power_sleep_not_supported(void)
     KT_CHECK_INT_EQ(k_power_sleep(1), KERR_NOTSUP);
 }
 
+static void test_power_failed_s5_leaves_machine_alive(void)
+{
+    int rc;
+
+    port_host_power_set_fake(true, KERR_NOTSUP);
+
+    rc = k_power_shutdown(K_POWER_OFF, false);
+    KT_CHECK_INT_EQ(rc, KERR_NOTSUP);
+    KT_CHECK(!k_power_ending());
+
+    /* The machine is still alive: a sync still works. */
+    KT_CHECK_INT_EQ(k_power_sync(), 0);
+
+    port_host_power_set_fake(false, 0);
+}
+
 void test_power(void)
 {
     test_power_action_names();
@@ -199,4 +215,5 @@ void test_power(void)
     test_power_host_not_supported();
     test_power_sleep_fake();
     test_power_sleep_not_supported();
+    test_power_failed_s5_leaves_machine_alive();
 }

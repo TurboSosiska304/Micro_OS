@@ -228,7 +228,9 @@ bool k_port_power_supported(enum k_power_action action)
     return action == K_POWER_HALT || action == K_POWER_OFF || action == K_POWER_REBOOT;
 }
 
-void k_port_power(enum k_power_action action)
+void k_port_power_quiesce(void) {}
+
+int k_port_power(enum k_power_action action)
 {
     switch (action) {
     case K_POWER_HALT:
@@ -252,6 +254,13 @@ void k_port_power(enum k_power_action action)
         esp_restart();
         break;
     }
+
+    return -1;
+}
+
+int k_port_acpi_dump(void)
+{
+    return -1;
 }
 
 bool k_port_sleep_supported(void)

@@ -42,4 +42,11 @@ void port_x86_64_ahci_init(void);
  */
 const char *port_x86_64_ahci_root(void);
 
+/*
+ * Stop the command engine of the port the driver owns and silence the
+ * controller before the machine leaves: after the last sync no new command
+ * may start, and a quiet controller is a clean hand to the firmware.
+ */
+void port_x86_64_ahci_quiesce(void);
+
 #endif /* MICRO_OS_PORT_X86_64_AHCI_H */

@@ -252,9 +252,17 @@ bool k_port_power_supported(enum k_power_action action)
     return false;
 }
 
-void k_port_power(enum k_power_action action)
+void k_port_power_quiesce(void) {}
+
+int k_port_power(enum k_power_action action)
 {
     K_UNUSED(action);
+    return -1;
+}
+
+int k_port_acpi_dump(void)
+{
+    return -1;
 }
 
 bool k_port_sleep_supported(void)

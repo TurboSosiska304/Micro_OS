@@ -13,6 +13,7 @@
  */
 #include "kernel/power.h"
 
+#include "kernel/blit.h"
 #include "kernel/blockdev.h"
 #include "kernel/errno.h"
 #include "kernel/log.h"
@@ -215,9 +216,24 @@ int k_power_shutdown(enum k_power_action action, bool force)
         return rc;
     }
 
+    /* The devices go quiet and the display goes back to the firmware before
+     * the S5 request: a controller in the middle of DMA or a plane the
+     * kernel programmed is a bad hand for the next POST. */
+    k_port_power_quiesce();
+    (void)k_blit_present_release();
+    kinfo("power: the display is given back to the firmware");
+
     kinfo("power: the machine goes down: %s", name);
 
-    k_port_power(action);
+    rc = k_port_power(action);
+    if (rc != 0) {
+        /* The power did not go off, but the machine must stay alive: the
+         * button, the console and the interrupts are the minimum a person
+         * needs to recover. The port has restored what it can. */
+        g_ending = false;
+        kerror("power: S5 is not available here (rc=%d), the machine stays on", rc);
+        return rc;
+    }
 
     KERNEL_PANIC("the port returned from the power of the machine");
 }
