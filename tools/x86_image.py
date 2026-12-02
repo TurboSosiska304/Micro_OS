@@ -68,6 +68,7 @@ PROGRAMS = [
     # The GPU lanes of docs/plan-gpu.md: the 3D scene of gfx3d rendered and
     # presented through /dev/fb0, and a JPEG decoded into the present path.
     "demo3d",
+    "orphan",
     "photo",
     # The lane of 1.8 of the library: the directory of the task (call 48),
     # the heap that grows with brk, and the memory limit a program charges it

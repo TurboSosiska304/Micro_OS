@@ -236,6 +236,13 @@ static int start_script(const char *dir, const char *name)
         return -1;
     }
 
+    /*
+     * A script of the boot is a child of init in the tree of the tasks: the
+     * directory of the services belongs to the system, not to the task that
+     * happened to read it.
+     */
+    task_reparent_to_init(task);
+
     return 0;
 }
 

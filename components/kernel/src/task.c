@@ -783,6 +783,25 @@ static struct task *task_alloc_slot(const char *name, task_entry_fn entry, void 
         task_set_name(t, name);
 
         /*
+         * A task that is not born of a process - made by the kernel itself,
+         * before a task runs - is a child of init. That makes the table of
+         * the tasks a tree with one root: a service started at boot, or a
+         * task the kernel makes on its own, is seen by `ps` as somebody's
+         * child and not as a process with no parent. init itself (pid 1) is
+         * the root and keeps no parent.
+         */
+        if (t->parent == NULL && t->pid != 1u) {
+            k_size_t j;
+
+            for (j = 0; j < TASK_MAX_TASKS; j++) {
+                if (g_tasks[j].in_use && g_tasks[j].pid == 1u) {
+                    t->parent = &g_tasks[j];
+                    break;
+                }
+            }
+        }
+
+        /*
          * What a child of a fork takes from its parent is written **in** the
          * section and not after it: the slot is `in_use` and in the table
          * from the moment above, so another core - the child itself, which
@@ -897,6 +916,32 @@ static struct task *task_spawn(const char *name, task_entry_fn entry, void *arg,
 struct task *task_create(const char *name, task_entry_fn entry, void *arg, k_u8_t prio)
 {
     return task_spawn(name, entry, arg, prio, NULL);
+}
+
+void task_reparent_to_init(struct task *t)
+{
+    struct task *init;
+    k_size_t i;
+
+    if (t == NULL) {
+        return;
+    }
+
+    k_port_enter_critical();
+
+    init = NULL;
+    for (i = 0; i < TASK_MAX_TASKS; i++) {
+        if (g_tasks[i].in_use && g_tasks[i].pid == 1u) {
+            init = &g_tasks[i];
+            break;
+        }
+    }
+
+    if (init != NULL && init != t) {
+        t->parent = init;
+    }
+
+    k_port_exit_critical();
 }
 
 struct task *task_fork_shared(struct task *parent, const char *name, task_entry_fn entry, void *arg)
