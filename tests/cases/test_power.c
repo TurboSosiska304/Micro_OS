@@ -14,9 +14,11 @@
 #include <string.h>
 
 #include "kernel/blockdev.h"
+#include "kernel/clock.h"
 #include "kernel/errno.h"
 #include "kernel/ksys.h"
 #include "kernel/power.h"
+#include "port_host.h"
 
 #define TEST_SECTORS 8
 #define TEST_SECTOR_SIZE 16
@@ -148,10 +150,53 @@ static void test_power_host_not_supported(void)
                     KERR_NOTSUP);
 }
 
+static k_u64_t s_test_clock;
+
+static int test_clock_set(k_u64_t unix_seconds)
+{
+    s_test_clock = unix_seconds;
+    return 0;
+}
+
+static void test_power_sleep_fake(void)
+{
+    k_u64_t before;
+    k_u64_t after;
+    int rc;
+
+    k_clock_register(test_clock_set);
+    s_test_clock = 1000;
+    KT_CHECK_INT_EQ(k_clock_set_unix(1000), 0);
+
+    port_host_sleep_set_fake(true);
+    before = k_clock_now_unix();
+
+    rc = k_power_sleep(10);
+    KT_CHECK_INT_EQ(rc, 0);
+    KT_CHECK(port_host_sleep_restore_called());
+
+    after = k_clock_now_unix();
+    KT_CHECK(after >= before + 10u);
+
+    /* Tasks continue working after the fake sleep. */
+    KT_CHECK_INT_EQ(k_power_sync(), 0);
+
+    port_host_sleep_set_fake(false);
+    k_clock_register(NULL);
+}
+
+static void test_power_sleep_not_supported(void)
+{
+    port_host_sleep_set_fake(false);
+    KT_CHECK_INT_EQ(k_power_sleep(1), KERR_NOTSUP);
+}
+
 void test_power(void)
 {
     test_power_action_names();
     test_power_sync_all();
     test_power_flush_failure_keeps_the_machine_on();
     test_power_host_not_supported();
+    test_power_sleep_fake();
+    test_power_sleep_not_supported();
 }
