@@ -85,6 +85,7 @@ PROGRAMS = [
     "echo",
     "streams",
     "truncate",
+    "stdio",
     "ls",
     "wc",
     "head",

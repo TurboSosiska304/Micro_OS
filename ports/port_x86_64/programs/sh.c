@@ -321,7 +321,9 @@ static int sh_apply_redir(const char *in_path, const char *out_path)
             close(fd);
             return -1;
         }
-        close(fd);
+        if (fd != STDIN_FILENO) {
+            close(fd);
+        }
     }
 
     if (out_path != NULL) {
@@ -335,7 +337,9 @@ static int sh_apply_redir(const char *in_path, const char *out_path)
             close(fd);
             return -1;
         }
-        close(fd);
+        if (fd != STDOUT_FILENO) {
+            close(fd);
+        }
     }
 
     return 0;
