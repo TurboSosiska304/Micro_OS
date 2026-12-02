@@ -15,9 +15,10 @@
  *   - external commands: search PATH (/bin:/bin/ports:/usr/bin default, or
  *     $PATH from the environment), fork() + execve(), parent waitpid();
  *     the status is printed only when it is not 0;
- *   - redirects: > file and < file via open+dup2.
+ *   - redirects: > file and < file via open+dup2;
+ *   - ; separates commands on one line.
  *
- * What it does not do in this strip: pipes, &&, ;, job control, command
+ * What it does not do in this strip: pipes, &&, job control, command
  * substitution, here-docs, backslash escaping, globbing. A line is one
  * simple command.
  */
@@ -259,7 +260,7 @@ static void sh_builtin_help(void)
 {
     puts("builtins: cd [dir], exit [n], export NAME=VALUE, help");
     puts("redirects: < file, > file (space optional)");
-    puts("no pipes, no &&, no ; in this strip");
+    puts("no pipes, no && in this strip");
 }
 
 static int sh_resolve(const char *cmd, char *out, size_t cap)
@@ -498,10 +499,79 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
     return status;
 }
 
+static void sh_run_segment(char *seg)
+{
+    char *av[SH_ARGS_MAX];
+    char *in_path = NULL;
+    char *out_path = NULL;
+    int ac;
+
+    ac = sh_parse(seg, av, SH_ARGS_MAX, &in_path, &out_path);
+    if (ac == 0) {
+        return;
+    }
+
+    if (strcmp(av[0], "exit") == 0) {
+        int code = 0;
+        if (ac > 1) {
+            code = atoi(av[1]);
+        }
+        exit(code);
+    }
+    if (strcmp(av[0], "cd") == 0) {
+        (void)sh_builtin_cd(ac, av);
+        return;
+    }
+    if (strcmp(av[0], "export") == 0) {
+        (void)sh_builtin_export(ac, av);
+        return;
+    }
+    if (strcmp(av[0], "help") == 0) {
+        sh_builtin_help();
+        return;
+    }
+    if (strcmp(av[0], "exec") == 0) {
+        (void)sh_builtin_exec(ac, av, in_path, out_path);
+        return;
+    }
+
+    (void)sh_run_external(av, in_path, out_path);
+}
+
+static void sh_run_line(char *line)
+{
+    char *p = line;
+    char *seg = line;
+    char quote = 0;
+
+    while (*p != '\0') {
+        if (quote != 0) {
+            if (*p == quote) {
+                quote = 0;
+            }
+            p++;
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p++;
+            continue;
+        }
+        if (*p == ';') {
+            *p = '\0';
+            sh_run_segment(seg);
+            seg = p + 1;
+            p++;
+            continue;
+        }
+        p++;
+    }
+
+    sh_run_segment(seg);
+}
+
 int main(int argc, char **argv, char **envp)
 {
     char line[SH_LINE_MAX];
-    char *av[SH_ARGS_MAX];
 
     (void)argc;
     (void)argv;
@@ -513,46 +583,12 @@ int main(int argc, char **argv, char **envp)
     fflush(stdout);
 
     for (;;) {
-        char *in_path = NULL;
-        char *out_path = NULL;
-        int ac;
-
         sh_prompt();
         if (sh_readline(line, (int)sizeof(line)) < 0) {
             write(STDOUT_FILENO, "\n", 1);
             break;
         }
-
-        ac = sh_parse(line, av, SH_ARGS_MAX, &in_path, &out_path);
-        if (ac == 0) {
-            continue;
-        }
-
-        if (strcmp(av[0], "exit") == 0) {
-            int code = 0;
-            if (ac > 1) {
-                code = atoi(av[1]);
-            }
-            exit(code);
-        }
-        if (strcmp(av[0], "cd") == 0) {
-            (void)sh_builtin_cd(ac, av);
-            continue;
-        }
-        if (strcmp(av[0], "export") == 0) {
-            (void)sh_builtin_export(ac, av);
-            continue;
-        }
-        if (strcmp(av[0], "help") == 0) {
-            sh_builtin_help();
-            continue;
-        }
-        if (strcmp(av[0], "exec") == 0) {
-            (void)sh_builtin_exec(ac, av, in_path, out_path);
-            continue;
-        }
-
-        (void)sh_run_external(av, in_path, out_path);
+        sh_run_line(line);
     }
 
     return 0;
