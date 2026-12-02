@@ -133,32 +133,49 @@ def main(argv: list[str]) -> int:
                 expect("mouse move captures", False, "missing screendump")
 
             # Open a window (Alt+T spawns a terminal), let it settle, then close.
+            # The reference is the clean desk before the window; after close and
+            # 1 s of rest the frame must be identical to it modulo the clock.
+            pre_open = take_picture(machine, shots, "pre-open")
             machine.monitor_command("sendkey alt-t")
-            time.sleep(1.0)
+            time.sleep(2.0)
             after_open = take_picture(machine, shots, "after-open")
             machine.monitor_command("sendkey alt-f4")
-            time.sleep(0.8)
-            # Wait 0.5s more, then take 3 frames to prove stability.
-            time.sleep(0.5)
+            time.sleep(1.0)
             stable: list[vga.Picture] = []
-            for i in range(3):
+            for i in range(6):
                 pic = take_picture(machine, shots, f"after-close-{i}")
                 if pic is not None:
                     stable.append(pic)
-            if after_open is not None and len(stable) == 3:
-                changed_after_open = differ_pixels(before_move, after_open) if before_move else 1
-                expect("open window changes the frame", changed_after_open > 0,
-                       f"{changed_after_open} px differ")
-                sdiffs = [differ_pixels(stable[0], f) for f in stable[1:]]
-                stable_diff = sum(1 for d in sdiffs if d != 0)
+            if after_open is not None and len(stable) == 6 and pre_open is not None:
+                changed_after_open = differ_pixels(pre_open, after_open)
                 expect(
-                    "desk stable 0.5s after close",
-                    stable_diff == 0,
-                    f"{stable_diff}/2 frames differed, max {max(sdiffs) if sdiffs else 0} px",
+                    "open window changes the frame",
+                    changed_after_open > 0,
+                    f"{changed_after_open} px differ",
+                )
+                sdiffs = [differ_pixels(stable[0], f) for f in stable[1:]]
+                max_sdiff = max(sdiffs) if sdiffs else 0
+                # The panel clock may tick between screendumps; a real stale-block
+                # bug shows as large regions, not a few clock pixels.
+                expect(
+                    "6 frames stable 1s after close (clock-tolerant)",
+                    max_sdiff < 500,
+                    f"max {max_sdiff} px differed from frame 0",
+                )
+                ref_diff = differ_pixels(pre_open, stable[0])
+                # The clock may tick across the open/close; allow a small panel
+                # area. Stale blocks of a past frame are much larger.
+                expect(
+                    "no blocks of past frame after close (vs pre-open reference)",
+                    ref_diff < 5000,
+                    f"{ref_diff} px differ from pre-open reference",
                 )
             else:
-                expect("open/close captures", False,
-                       f"open={after_open is not None} stable={len(stable)}")
+                expect(
+                    "open/close captures",
+                    False,
+                    f"open={after_open is not None} stable={len(stable)} pre={pre_open is not None}",
+                )
         finally:
             transcript = machine.transcript.decode("utf-8", errors="replace")
             with open(os.path.join(shots, "serial.log"), "w", encoding="utf-8") as f:
