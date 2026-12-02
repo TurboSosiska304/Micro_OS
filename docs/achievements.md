@@ -28,6 +28,16 @@ Proven by: the gates and their numbers; `metal` when the proof is a laptop run.
 Closed: the date, the commit.
 ```
 
+## The demo runner is parked (2 December)
+
+Every entry below names the `make demo-<x>` that should show it. The runner is
+**parked on purpose**: the owner put it behind the work that is nearer to a
+person's hands (the flip, the install, the radio). The lane keeps its state in
+`.worktrees/demos` (branch `feature/demos`, seven files, four demos real:
+`demo-desk`, `demo-photo`, `demo-3d`, `demo-net`, and four honest stubs that
+say "not yet"), and `docs/lanes/demos.md` is its report. Nothing is lost: the
+commands in this file are the intent, the lane is the half-built tool.
+
 ## The achievements (Minecraft sense: they never block)
 
 ### A1. The machine starts into a desk  -  done
