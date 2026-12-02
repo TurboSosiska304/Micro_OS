@@ -80,11 +80,13 @@ static k_u32_t g_window_size;
 /* The ring of the last accesses; the functions that fill it are further down,
  * after the microsecond clock they timestamp with. */
 static struct wifi_8265_trace_rec g_trace[WIFI_8265_TRACE_MAX];
-static k_u32_t g_trace_next; /* the slot the next record takes */
-static k_u32_t g_trace_kept; /* records in the ring */
-static k_u32_t g_trace_done; /* records since the reset */
-static k_u32_t g_trace_stt;  /* PCIDEV_STT last read before a PRPH word */
-static bool g_trace_quiet;   /* a bounded wait is polling: reads stay out */
+static k_u32_t g_trace_next;   /* the slot the next record takes */
+static k_u32_t g_trace_kept;   /* records in the ring */
+static k_u32_t g_trace_done;   /* records since the reset */
+static k_u32_t g_trace_stt;    /* PCIDEV_STT last read before a PRPH word */
+static k_u32_t g_trace_mask;   /* next APMG record: the field mask to check */
+static k_u32_t g_trace_expect; /* next APMG record: the value that field must hold */
+static bool g_trace_quiet;     /* a bounded wait is polling: reads stay out */
 
 static void wifi_8265_trace_record(enum wifi_8265_trace_kind kind, k_u32_t offset, k_u32_t wrote,
                                    k_u32_t read_back, k_u32_t hbus_addr);
@@ -276,6 +278,7 @@ static void wifi_8265_trace_record(enum wifi_8265_trace_kind kind, k_u32_t offse
                                    k_u32_t read_back, k_u32_t hbus_addr)
 {
     struct wifi_8265_trace_rec *rec = &g_trace[g_trace_next];
+    bool apmg_note = kind == WIFI_8265_TRACE_PRPH_READ || kind == WIFI_8265_TRACE_PRPH_WRITE;
 
     rec->offset = offset;
     rec->wrote = wrote;
@@ -283,7 +286,13 @@ static void wifi_8265_trace_record(enum wifi_8265_trace_kind kind, k_u32_t offse
     rec->hbus_addr = hbus_addr;
     rec->stt = g_trace_stt;
     rec->us = (k_u32_t)wifi_8265_now_us_cb(NULL);
+    rec->mask = apmg_note ? g_trace_mask : 0u;
+    rec->expect = apmg_note ? g_trace_expect : 0u;
     rec->kind = (k_u8_t)kind;
+    if (apmg_note) {
+        g_trace_mask = 0u;
+        g_trace_expect = 0u;
+    }
 
     g_trace_next = (g_trace_next + 1u) % WIFI_8265_TRACE_MAX;
     if (g_trace_kept < WIFI_8265_TRACE_MAX) {
@@ -300,11 +309,19 @@ void wifi_8265_trace_reset(void)
     g_trace_kept = 0u;
     g_trace_done = 0u;
     g_trace_stt = 0u;
+    g_trace_mask = 0u;
+    g_trace_expect = 0u;
 }
 
 void wifi_8265_trace_stt(k_u32_t value)
 {
     g_trace_stt = value;
+}
+
+void wifi_8265_trace_expect(k_u32_t mask, k_u32_t expect)
+{
+    g_trace_mask = mask;
+    g_trace_expect = expect;
 }
 
 void wifi_8265_trace_pause(k_u32_t wanted_us, k_u32_t measured_us)
@@ -388,22 +405,39 @@ const char *wifi_8265_trace_line(k_u32_t index, char *buf, k_size_t size)
     } else if (rec.hbus_addr != 0u) {
         /* The door word and PCIDEV_STT are the two facts the PRPH offset alone
          * could not give: which address the card actually saw and whether it
-         * had left D0U before the write. */
-        (void)snprintf(buf, size, "#%04u %s 0x%06x %s 0x%08x waddr 0x%08x stt 0x%08x @%u us",
-                       (unsigned)seq, wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset,
-                       arrow, (unsigned)value, (unsigned)rec.hbus_addr, (unsigned)rec.stt,
-                       (unsigned)rec.us);
+         * had left D0U before the write. The APMG readback also names the mask
+         * and the expected field, so a metal log can be read without guessing. */
+        if (rec.mask != 0u) {
+            (void)snprintf(buf, size,
+                           "#%04u %s 0x%06x %s 0x%08x waddr 0x%08x stt 0x%08x mask 0x%08x "
+                           "expect 0x%08x @%u us",
+                           (unsigned)seq, wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset,
+                           arrow, (unsigned)value, (unsigned)rec.hbus_addr, (unsigned)rec.stt,
+                           (unsigned)rec.mask, (unsigned)rec.expect, (unsigned)rec.us);
+        } else {
+            (void)snprintf(buf, size, "#%04u %s 0x%06x %s 0x%08x waddr 0x%08x stt 0x%08x @%u us",
+                           (unsigned)seq, wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset,
+                           arrow, (unsigned)value, (unsigned)rec.hbus_addr, (unsigned)rec.stt,
+                           (unsigned)rec.us);
+        }
     } else {
-        (void)snprintf(buf, size, "#%04u %s 0x%06x %s 0x%08x @%u us", (unsigned)seq,
-                       wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset, arrow,
-                       (unsigned)value, (unsigned)rec.us);
+        if (rec.mask != 0u) {
+            (void)snprintf(buf, size, "#%04u %s 0x%06x %s 0x%08x mask 0x%08x expect 0x%08x @%u us",
+                           (unsigned)seq, wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset,
+                           arrow, (unsigned)value, (unsigned)rec.mask, (unsigned)rec.expect,
+                           (unsigned)rec.us);
+        } else {
+            (void)snprintf(buf, size, "#%04u %s 0x%06x %s 0x%08x @%u us", (unsigned)seq,
+                           wifi_8265_trace_kind_name(rec.kind), (unsigned)rec.offset, arrow,
+                           (unsigned)value, (unsigned)rec.us);
+        }
     }
     return buf;
 }
 
 const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size)
 {
-    char line[128];
+    char line[192];
     k_u32_t fit = 0u;
     k_u32_t kept = g_trace_kept;
     k_u32_t i;
@@ -748,16 +782,17 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
         return false;
     }
 
-    /* iwl_pcie_set_pwr(): the source of the analog block. The source field is
-     * writable and readable; the rest of the word is status. */
+    /* iwl_pcie_apm_init() (pcie/trans.c, Linux v6.12): the source field lives
+     * in bits 24-25 (MSK 0x03000000) and FORCE_PWR_SRC is bit 27 (0x08000000).
+     * Write VMAIN|FORCE first, read back and accept VMAIN; if a laptop reports
+     * VAUX, write VAUX|FORCE and accept VAUX. Any other field value is a FAIL
+     * with the mask, the word and the expectation - never a silent pass. */
     ps = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
-    ps = (ps & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN;
+    ps = (ps & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN |
+         IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_FORCE;
     wrote = ps;
     wifi_8265_prph_write_io(io, IWL8265_APMG_PS_CTRL_REG, wrote);
     {
-        /* Linux settles the PRPH door before a power word (udelay on the
-         * clock enable, msleep in write_prph_delay). Let the word land, and
-         * put both the wanted and the measured pause into the trace. */
         k_u64_t start_us = wifi_8265_now_us_cb(NULL);
         k_u32_t measured;
 
@@ -767,21 +802,45 @@ static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_
         klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG PS settle: wanted 1000 us, measured %u us",
              (unsigned)measured);
     }
+    wifi_8265_trace_expect(IWL8265_APMG_PS_CTRL_MSK_PWR_SRC,
+                           IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
     back = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
     out->apmg_ps = back;
     {
         k_u32_t src = back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC;
-        klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG_PS readback 0x%08x (source bits 0x%08x)",
-             (unsigned)back, (unsigned)src);
-        /* Accept VMAIN or VAUX: some laptops (and PME/D3cold states) report VAUX
-         * even in early bring-up; forcing VMAIN-only was too strict on 8265. */
+        klog(K_LOG_LEVEL_INFO,
+             "wifi: bring-up APMG_PS readback 0x%08x (mask 0x%08x, source 0x%08x, expect 0x%08x)",
+             (unsigned)back, (unsigned)IWL8265_APMG_PS_CTRL_MSK_PWR_SRC, (unsigned)src,
+             (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
+        if (src == IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
+            /* The laptop powers the card from VAUX; write it back with FORCE so
+             * the field matches the rail the board actually has. */
+            ps = (back & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) |
+                 IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_FORCE;
+            wrote = ps;
+            wifi_8265_prph_write_io(io, IWL8265_APMG_PS_CTRL_REG, wrote);
+            wifi_8265_delay_ms(1u);
+            wifi_8265_trace_expect(IWL8265_APMG_PS_CTRL_MSK_PWR_SRC,
+                                   IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX);
+            back = wifi_8265_prph_read_io(io, IWL8265_APMG_PS_CTRL_REG);
+            out->apmg_ps = back;
+            src = back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC;
+            klog(K_LOG_LEVEL_INFO,
+                 "wifi: bring-up APMG_PS VAUX readback 0x%08x (mask 0x%08x, source 0x%08x, "
+                 "expect 0x%08x)",
+                 (unsigned)back, (unsigned)IWL8265_APMG_PS_CTRL_MSK_PWR_SRC, (unsigned)src,
+                 (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX);
+        }
         if (src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN &&
             src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
-            wifi_8265_bringup_reasonf(out,
-                                      "4/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, source "
-                                      "0x%08x (not VMAIN/VAUX)",
-                                      (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote,
-                                      (unsigned)back, (unsigned)src);
+            wifi_8265_bringup_reasonf(
+                out,
+                "4/6 APMG_PS: PRPH 0x%06x wrote 0x%08x, read 0x%08x, mask "
+                "0x%08x, source 0x%08x, expect 0x%08x|0x%08x (not VMAIN/VAUX)",
+                (unsigned)IWL8265_APMG_PS_CTRL_REG, (unsigned)wrote, (unsigned)back,
+                (unsigned)IWL8265_APMG_PS_CTRL_MSK_PWR_SRC, (unsigned)src,
+                (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN,
+                (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX);
             return false;
         }
         if (src == IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
