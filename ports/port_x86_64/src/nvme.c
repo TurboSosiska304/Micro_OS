@@ -688,6 +688,12 @@ static int nvme_writes(void *ctx, bool open)
         return 0;
     }
 
+    if (g_install) {
+        g_read_only = false;
+        g_write_open = true;
+        return 0;
+    }
+
     if (g_volume == NULL) {
         return KERR_ROFS;
     }

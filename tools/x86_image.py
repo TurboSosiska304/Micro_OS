@@ -123,6 +123,7 @@ PROGRAMS = [
     "poweroff",
     "halt",
     "reboot",
+    "installer",
     "nx",
     # The attacks of the policy of a page (ADR 0052): the suite of `make
     # mmu-smoke` types one line per program and reads what the map did.
@@ -1302,6 +1303,7 @@ def build_image(
         entries.append(tree_text("/etc/session", SESSION_WM))
     entries.append(tree_dir("/home"))
     entries.append(tree_dir("/home/guest"))
+    entries.append(tree_dir("/mnt"))
     entries.append(tree_dir("/tmp", 0o777))
 
     license_path = os.path.join(ROOT, PCRE2_LICENSE)

@@ -338,7 +338,8 @@ static struct mount *mount_at(const char *point)
  * A listing mount of a medium with the door leaves it closed: the disk
  * stays as the boot found it, and /proc/mounts says `ro` for the volume.
  */
-static int mount_type(const char *point, const char *type, const char *device, bool write)
+static int mount_type(const char *point, const char *type, const char *device, bool write,
+                      bool force)
 {
     k_size_t i;
     struct mount *slot;
@@ -393,7 +394,7 @@ static int mount_type(const char *point, const char *type, const char *device, b
         dev = k_blockdev_find(device);
     }
 
-    if (write && k_blockdev_gated(dev)) {
+    if (write && !force && k_blockdev_gated(dev)) {
         struct k_volume_id id;
         const char *why = NULL;
 
@@ -452,12 +453,17 @@ static int mount_type(const char *point, const char *type, const char *device, b
 
 int vfs_mount_type(const char *point, const char *type, const char *device)
 {
-    return mount_type(point, type, device, false);
+    return mount_type(point, type, device, false, false);
 }
 
 int vfs_mount_type_write(const char *point, const char *type, const char *device)
 {
-    return mount_type(point, type, device, true);
+    return mount_type(point, type, device, true, false);
+}
+
+int vfs_mount_type_write_force(const char *point, const char *type, const char *device)
+{
+    return mount_type(point, type, device, true, true);
 }
 
 /*

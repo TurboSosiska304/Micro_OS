@@ -375,7 +375,7 @@ static int install_esp_copy(const struct k_blockdev *disk, const struct partitio
         return KSHELL_ERROR;
     }
 
-    rc = vfs_mount_type(INSTALL_ESP_POINT, "fat32", esp_name);
+    rc = vfs_mount_type_write_force(INSTALL_ESP_POINT, "fat32", esp_name);
     if (rc != 0) {
         kshell_printf("install: cannot mount ESP %s as fat32 (%d)\n", esp_name, rc);
         return KSHELL_ERROR;
@@ -436,7 +436,7 @@ out:
 
 static int install_write(const struct k_blockdev *disk, struct partition_inventory *inv,
                          k_u64_t need_sectors, const char *fs, const struct partition_gap *gap,
-                         const struct partition_entry_info *esp, const char *nvram)
+                         const struct partition_entry_info *esp, const char *nvram, bool write_esp)
 {
     struct install_volume volume;
     struct install_record rec;
@@ -465,6 +465,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
 
     rc = partition_scan(disk);
     if (rc < 0) {
+        kshell_printf("install: partition_scan returned %d\n", rc);
         step = "partition scan";
         rc = KERR_IO;
         goto fail;
@@ -518,7 +519,7 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
         install_volume_close(&volume);
         goto fail;
     }
-    rc = vfs_mount_type(INSTALL_POINT, streq(fs, "ext2") ? "ext2" : "mfs", volume.name);
+    rc = vfs_mount_type_write_force(INSTALL_POINT, streq(fs, "ext2") ? "ext2" : "mfs", volume.name);
     if (rc != 0) {
         step = "mount target";
         install_volume_close(&volume);
@@ -553,14 +554,20 @@ static int install_write(const struct k_blockdev *disk, struct partition_invento
         goto fail;
     }
 
-    if (install_esp_copy(disk, esp, nvram) != KSHELL_OK) {
-        install_volume_close(&volume);
-        (void)port_x86_64_install_writes(disk, false);
-        writes_open = false;
-        kshell_printf(
-            "install: the system files are on %s, but the ESP boot files are not installed\n",
-            part_name);
-        return KSHELL_ERROR;
+    if (write_esp) {
+        if (install_esp_copy(disk, esp, nvram) != KSHELL_OK) {
+            install_volume_close(&volume);
+            (void)port_x86_64_install_writes(disk, false);
+            writes_open = false;
+            kshell_printf(
+                "install: the system files are on %s, but the ESP boot files are not installed\n",
+                part_name);
+            return KSHELL_ERROR;
+        }
+    } else {
+        kshell_printf("install: the ESP was not touched (--esp=no)\n");
+        kshell_printf("install: copy \\EFI\\MICROOS\\BOOTX64.EFI and microos64.bin to the ESP to "
+                      "boot this disk in UEFI\n");
     }
 
     (void)port_x86_64_install_writes(disk, false);
@@ -674,6 +681,7 @@ static int install_main(int argc, char **argv)
     const char *fs = NULL;
     const char *confirm = NULL;
     const char *nvram = NULL;
+    const char *esp_flag = NULL;
     const char *part_name = NULL;
     bool verify_mode = false;
     bool dry_run = true;
@@ -697,23 +705,28 @@ static int install_main(int argc, char **argv)
             size_text = argv[++i];
         } else if (streq(argv[i], "--fs") && i + 1 < argc) {
             fs = argv[++i];
-        } else if (streq(argv[i], "--confirm") && i + 1 < argc) {
+        } else if ((streq(argv[i], "--confirm") || streq(argv[i], "--yes")) && i + 1 < argc) {
             confirm = argv[++i];
             dry_run = false;
         } else if (streq(argv[i], "--nvram") && i + 1 < argc) {
             nvram = argv[++i];
         } else if (strncmp(argv[i], "--nvram=", 8) == 0) {
             nvram = argv[i] + 8;
+        } else if (streq(argv[i], "--esp") && i + 1 < argc) {
+            esp_flag = argv[++i];
+        } else if (strncmp(argv[i], "--esp=", 6) == 0) {
+            esp_flag = argv[i] + 6;
         } else if (streq(argv[i], "--dry-run")) {
             dry_run = true;
         } else if (streq(argv[i], "--verify")) {
             verify_mode = true;
         } else if (streq(argv[i], "--help") || streq(argv[i], "-h")) {
             kshell_printf("usage: install --disk NAME --size N{G|M} --fs {ext2|mfs} "
-                          "[--confirm \"INSTALL NAME SIZE\" --nvram {yes|no}]\n");
+                          "[--confirm \"INSTALL NAME SIZE\" --nvram {yes|no} --esp {yes|no}]\n");
             kshell_printf("       install --disk NAME --fs {ext2|mfs} --verify\n");
             kshell_printf("  dry-run by default: prints the plan, writes nothing\n");
             kshell_printf("  --nvram is required with --confirm and has no default\n");
+            kshell_printf("  --esp=yes writes the loader to the ESP; --esp=no skips it\n");
             return KSHELL_OK;
         } else {
             kshell_printf("install: unknown argument: %s\n", argv[i]);
@@ -784,6 +797,15 @@ static int install_main(int argc, char **argv)
         return KSHELL_USAGE;
     }
 
+    if (esp_flag != NULL && !streq(esp_flag, "yes") && !streq(esp_flag, "no")) {
+        kshell_printf("install: --esp must be yes or no\n");
+        return KSHELL_USAGE;
+    }
+    if (esp_flag == NULL) {
+        /* Backward compat for older gates: the ESP copy is the old default. */
+        esp_flag = "yes";
+    }
+
     disk = k_blockdev_find(disk_name);
     if (disk == NULL) {
         kshell_printf("install: no such disk: %s\n", disk_name);
@@ -834,13 +856,26 @@ static int install_main(int argc, char **argv)
                   size_label);
     kshell_printf("        format as %s, mount as /, install Micro OS 2.4\n", fs);
 
-    kshell_printf("boot:   copy \\EFI\\MICROOS\\BOOTX64.EFI to ESP p%u; the NVRAM entry is asked\n",
-                  (unsigned)esp->index);
-    kshell_printf("        after the copy\n");
+    if (streq(esp_flag, "yes")) {
+        kshell_printf(
+            "boot:   copy \\EFI\\MICROOS\\BOOTX64.EFI to ESP p%u; the NVRAM entry is asked\n",
+            (unsigned)esp->index);
+        kshell_printf("        after the copy\n");
+    } else {
+        kshell_printf(
+            "boot:   the ESP will not be touched (--esp=no); the installed disk will not\n");
+        kshell_printf("        boot in UEFI until the loader is copied to the ESP\n");
+    }
     kshell_printf("source: /boot/kernel, /boot/loader, /bin, /etc, /lib if present\n");
-    kshell_printf("risk:   %s of unpartitioned space becomes a partition; ESP p%u gains\n",
-                  size_label, (unsigned)esp->index);
-    kshell_printf("        \\EFI\\MICROOS\\; no existing entry is modified\n");
+    if (streq(esp_flag, "yes")) {
+        kshell_printf("risk:   %s of unpartitioned space becomes a partition; ESP p%u gains\n",
+                      size_label, (unsigned)esp->index);
+        kshell_printf("        \\EFI\\MICROOS\\; no existing entry is modified\n");
+    } else {
+        kshell_printf("risk:   %s of unpartitioned space becomes a partition; no existing\n",
+                      size_label);
+        kshell_printf("        entry or ESP is modified\n");
+    }
 
     if (confirm == NULL || dry_run) {
         kshell_printf("plan:   dry-run, nothing written (pass --confirm \"%s\" to proceed)\n",
@@ -853,7 +888,75 @@ static int install_main(int argc, char **argv)
         return KSHELL_ERROR;
     }
 
-    return install_write(disk, &inv, need_sectors, fs, gap, esp, nvram);
+    return install_write(disk, &inv, need_sectors, fs, gap, esp, nvram, streq(esp_flag, "yes"));
+}
+
+/*
+ * Parse a command-line string into argc/argv for the install engine. Quotes
+ * keep spaces inside one argument, the way the shell hands them to a command.
+ * The buffer is modified in place and argv points into it.
+ */
+static int install_parse_args(char *buf, char **argv, int max_args)
+{
+    int argc = 0;
+    char *p = buf;
+
+    while (*p != '\0' && argc < max_args) {
+        char quote = '\0';
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+
+        argv[argc++] = p;
+        while (*p != '\0') {
+            if (quote != '\0') {
+                if (*p == quote) {
+                    quote = '\0';
+                    memmove(p, p + 1, strlen(p));
+                    continue;
+                }
+            } else if (*p == '"' || *p == '\'') {
+                quote = *p;
+                memmove(p, p + 1, strlen(p));
+                continue;
+            } else if (*p == ' ' || *p == '\t') {
+                *p++ = '\0';
+                break;
+            }
+            p++;
+        }
+    }
+
+    return argc;
+}
+
+int k_install_run(const char *args)
+{
+    char buf[384];
+    char *argv[24];
+    int argc;
+    int rc;
+
+    if (args == NULL) {
+        args = "";
+    }
+
+    (void)snprintf(buf, sizeof(buf), "install %s", args);
+
+    argc = install_parse_args(buf, argv, (int)(sizeof(argv) / sizeof(argv[0])));
+    rc = install_main(argc, argv);
+    if (rc == KSHELL_OK) {
+        return 0;
+    }
+    if (rc == KSHELL_USAGE) {
+        return KERR_INVAL;
+    }
+
+    return KERR_IO;
 }
 
 int port_x86_64_install_writes(const struct k_blockdev *disk, bool open)
@@ -877,12 +980,15 @@ int port_x86_64_install_register(void)
     static const struct kshell_help help = {
         .summary = "install Micro OS to a disk (dry-run by default)",
         .usage = "install --disk NAME --size N{G|M} --fs {ext2|mfs} "
-                 "[--confirm \"INSTALL NAME SIZE\"] | install --disk NAME --fs {ext2|mfs} --verify",
+                 "[--confirm \"INSTALL NAME SIZE\" --nvram {yes|no} --esp {yes|no}] | "
+                 "install --disk NAME --fs {ext2|mfs} --verify",
         .detail = "  --disk NAME     target disk (whole disk, not a partition)\n"
                   "  --size N{G|M}   size of the partition to create\n"
                   "  --fs ext2|mfs   filesystem (required, no silent default)\n"
                   "  --confirm STR   exact confirmation; with it: append, format, copy the\n"
                   "                  system, then mount read-only and verify it\n"
+                  "  --nvram yes|no  NVRAM boot entry (required with --confirm)\n"
+                  "  --esp yes|no    write the loader to the ESP (default: yes for compat)\n"
                   "  --verify        check the copy of an earlier install, read-only\n"
                   "  --dry-run       print the plan, write nothing (default)\n",
         .owns_short_h = false,

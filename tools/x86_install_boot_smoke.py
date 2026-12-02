@@ -321,13 +321,13 @@ def run_smoke(args, code, vars_src, work: str) -> int:
         try:
             banner = vm.open(args.timeout)
             answers["uname"] = vm.run("cat /proc/version", args.timeout)
-            # install is a kshell builtin, not a /bin program; under /bin/sh it
-            # will be "not found". The gate is reported honestly.
+            # The gate runs /bin/installer (the TUI, non-interactive --yes mode)
+            # which calls the same KSYS_INSTALL engine as the kshell builtin.
             answers["install_dry"] = vm.run(
-                f"install --disk nvme0 --size {INSTALL_SIZE_TEXT} --fs ext2",
+                f"/bin/installer --disk=nvme0 --size={INSTALL_SIZE_TEXT} --fs=ext2 --esp=yes --nvram=no --dry-run --yes=\"INSTALL nvme0 {INSTALL_SIZE_TEXT}\"",
                 args.timeout)
             answers["install"] = vm.run(
-                f'install --disk nvme0 --size {INSTALL_SIZE_TEXT} --fs ext2 --confirm "INSTALL nvme0 {INSTALL_SIZE_TEXT}" --nvram=no',
+                f'/bin/installer --disk=nvme0 --size={INSTALL_SIZE_TEXT} --fs=ext2 --esp=yes --nvram=no --yes="INSTALL nvme0 {INSTALL_SIZE_TEXT}"',
                 args.timeout)
             answers["lsblk"] = vm.run("cat /proc/blockdev", args.timeout)
         except (MachineError, MachineTimeout) as e:
