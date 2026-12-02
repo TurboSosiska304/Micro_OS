@@ -131,19 +131,19 @@ def debts() -> None:
 
 
 def milestones() -> None:
-    """The milestones of docs/milestones.md and how many are closed."""
-    path = os.path.join(ROOT, "docs", "milestones.md")
-    section("the milestones of docs/milestones.md")
+    """The achievements of docs/achievements.md and how many are closed."""
+    path = os.path.join(ROOT, "docs", "achievements.md")
+    section("the achievements of docs/achievements.md")
     try:
         with open(path, "r", encoding="utf-8") as handle:
             lines = handle.read().splitlines()
     except OSError:
-        print("missing docs/milestones.md")
+        print("missing docs/achievements.md")
         return
     counts = {"done": 0, "in work": 0, "not started": 0}
     rows = []
     for line in lines:
-        if not line.startswith("### M"):
+        if not line.startswith("### A"):
             continue
         name = line[4:].strip()
         for key in ("in work", "not started", "done"):

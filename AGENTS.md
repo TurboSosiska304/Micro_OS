@@ -314,11 +314,14 @@ log without a filter. The rules that follow from the table:
   one command text; ten small calls cost ten, each re-sent with the context.
 * **A subagent for exploration**, whose report is the only thing that comes
   back, and whose own reads stay in its context.
-* **A milestone is not a gate.** `docs/milestones.md` holds the goals a person
-  can see - the desk that comes up, the photograph on the panel, the machine
-  that sleeps and keeps the hour - each with "done when", the gates that prove
-  it and the date it closed. A gate says "nothing broke"; a milestone says
-  "this is better". A milestone nobody can see is not a milestone, and a gate
+* **An achievement is not a gate.** `docs/achievements.md` holds what a person
+  can see - the desk that comes up, the photograph in the panel's colours, the
+  device computing a hundred thousand operations - each with "done when", the
+  gates that prove it, the date it was earned and the `make demo-<x>` that
+  shows it. The Minecraft rule: the gate is the crafting table, the lane is the
+  pickaxe, the achievement is "Diamonds!". **An achievement never blocks a
+  release** - a version may ship with one still open. What it must never be is
+  invisible: an achievement nobody can see is not an achievement, and a gate
   that cannot fail is not a gate.
 * **`tools/handoff.py`** is the first command of a session that comes back to
   the tree: the branch, the lanes with commits the release branch does not
