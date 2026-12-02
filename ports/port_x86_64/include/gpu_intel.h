@@ -93,6 +93,10 @@ void gpu_intel_test_slot_fake_non_identity(int slot_index, k_u64_t base, k_u32_t
                                            k_u32_t pages);
 void gpu_intel_test_slot_set_active(int slot_index);
 int gpu_intel_test_map_source(k_u64_t base);
+void gpu_intel_test_mock_gtt_reset(k_u32_t pte_count);
+int gpu_intel_test_map_present(k_u64_t base, k_u32_t width, k_u32_t height, k_u32_t pitch,
+                               k_u8_t format, k_u32_t pte_count);
+void gpu_intel_test_mock_gtt_clear(void);
 #endif
 
 /* Optional subcommands for the shared `gpu` command. */

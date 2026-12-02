@@ -10,6 +10,7 @@
 #include "tests/tests.h"
 
 #include "gpu_intel.h"
+#include "gpu_intel_ggtt.h"
 #include "kernel/fb_ops.h"
 #include "port_x86_64.h"
 #include "port_x86_64_pci.h"
@@ -149,10 +150,20 @@ bool port_x86_64_paging_kernel_present(k_u64_t vaddr)
     return false;
 }
 
+static k_u64_t (*s_test_dma_phys)(const void *);
+
+static void gpu_intel_test_set_dma_phys(k_u64_t (*fn)(const void *))
+{
+    s_test_dma_phys = fn;
+}
+
 k_u64_t port_x86_64_dma_phys(const void *buffer) __attribute__((weak));
 
 k_u64_t port_x86_64_dma_phys(const void *buffer)
 {
+    if (s_test_dma_phys != NULL) {
+        return s_test_dma_phys(buffer);
+    }
     return port_x86_64_bus_phys(buffer);
 }
 
@@ -390,6 +401,11 @@ bool gpu_intel_test_slot_unmap(int slot_index);
 void gpu_intel_test_slot_fake(int slot_index, k_u64_t base, k_u32_t gtt_start, k_u32_t pages);
 void gpu_intel_test_slot_set_active(int slot_index);
 int gpu_intel_test_map_source(k_u64_t base);
+void gpu_intel_test_mock_gtt_reset(k_u32_t pte_count);
+int gpu_intel_test_map_present(k_u64_t base, k_u32_t width, k_u32_t height, k_u32_t pitch,
+                               k_u8_t format, k_u32_t pte_count);
+void gpu_intel_test_mock_gtt_clear(void);
+k_u32_t gpu_intel_test_map_count(void);
 
 static void test_slot_reuse_two_sources(void)
 {
@@ -506,6 +522,68 @@ static void test_same_source_maps_once(void)
     gpu_intel_test_flip_reset();
 }
 
+static k_u64_t s_test_phys_a;
+static k_u64_t s_test_phys_b;
+static k_u32_t s_test_pte_count;
+
+static k_u64_t test_dma_phys_alternating(const void *buffer)
+{
+    k_u64_t addr = (k_u64_t)(uintptr_t)buffer;
+    k_u64_t page = addr & ~((k_u64_t)GPU_INTEL_GTT_PAGE_SIZE - 1u);
+    k_u64_t offset = addr & ((k_u64_t)GPU_INTEL_GTT_PAGE_SIZE - 1u);
+    k_u32_t index;
+
+    /* Source A: VAs in 0x40000000 range; Source B: 0x50000000 range.
+     * The VA can differ between frames - only the physical pages identify
+     * the source, as on metal. */
+    if ((page & 0xF0000000ull) == 0x40000000ull) {
+        index = (k_u32_t)((page & 0xFFFFull) / GPU_INTEL_GTT_PAGE_SIZE);
+        if (index < s_test_pte_count) {
+            return s_test_phys_a + (k_u64_t)index * GPU_INTEL_GTT_PAGE_SIZE + offset;
+        }
+    }
+    if ((page & 0xF0000000ull) == 0x50000000ull) {
+        index = (k_u32_t)((page & 0xFFFFull) / GPU_INTEL_GTT_PAGE_SIZE);
+        if (index < s_test_pte_count) {
+            return s_test_phys_b + (k_u64_t)index * GPU_INTEL_GTT_PAGE_SIZE + offset;
+        }
+    }
+    return (k_u64_t)(uintptr_t)buffer;
+}
+
+static void test_two_sources_alternate_keep_slots(void)
+{
+    int frame;
+    k_u32_t pte_count = 4u;
+
+    ktest_begin("gpu-intel: two alternating sources with different phys keep both slots");
+
+    s_test_phys_a = 0x10000000ull;
+    s_test_phys_b = 0x20000000ull;
+    s_test_pte_count = pte_count;
+    gpu_intel_test_set_dma_phys(test_dma_phys_alternating);
+
+    gpu_intel_test_mock_gtt_reset(pte_count);
+
+    for (frame = 0; frame < 120; frame++) {
+        /* Same phys per source, but a different VA each time - the case that
+         * trips a base-only match on metal. */
+        k_u64_t base = ((frame % 2) == 0) ? (0x40000000ull + (k_u64_t)frame * 0x10000ull)
+                                          : (0x50000000ull + (k_u64_t)frame * 0x10000ull);
+        int rc =
+            gpu_intel_test_map_present(base, 64u, 64u, 64u, GPU_INTEL_FORMAT_XRGB_8888, pte_count);
+
+        KT_CHECK_INT_EQ(rc, 0);
+    }
+
+    KT_CHECK_INT_EQ((int)gpu_intel_test_map_count(), 2);
+    KT_CHECK(gpu_intel_test_slot_mapped(0));
+    KT_CHECK(gpu_intel_test_slot_mapped(1));
+
+    gpu_intel_test_mock_gtt_clear();
+    gpu_intel_test_set_dma_phys(NULL);
+}
+
 void test_gpu_intel(void)
 {
     test_laptop_identity();
@@ -519,4 +597,5 @@ void test_gpu_intel(void)
     test_slot_refusal_names_slots();
     test_slot_unmap_gives_back();
     test_same_source_maps_once();
+    test_two_sources_alternate_keep_slots();
 }

@@ -358,6 +358,9 @@ static bool gpu_intel_add_range(struct gpu_intel_gtt_range *ranges, k_size_t *co
     return true;
 }
 
+static char s_present_detail[160];
+static char s_present_refusal[256];
+
 static bool gpu_intel_collect_exclusions(const struct gpu_intel_info *info,
                                          struct gpu_intel_gtt_range *ranges, k_size_t capacity,
                                          k_size_t *out_count)
@@ -689,8 +692,6 @@ static bool gpu_intel_plane_restore(const struct gpu_intel_info *info, k_u32_t c
  * calls the device once per source, so a diagnostic line is not printed on
  * every frame of a drag.
  */
-static char s_present_detail[160];
-static char s_present_refusal[256];
 
 static const char *gpu_intel_refusal_text(void)
 {
@@ -949,6 +950,13 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
     k_size_t held = 0u;
     enum gpu_intel_ggtt_result rc;
 
+    /*
+     * A source is identified by its physical pages, not by its virtual base:
+     * the same buffer may be presented through a different VA, and in that
+     * case a base-only match misses it and evicts a slot every frame. Search
+     * for an existing mapping before evicting: same phys means the same source,
+     * and the slot is reused with no GGTT work.
+     */
     for (slot_index = 0; slot_index < (int)GPU_INTEL_FLIP_SURFACES; slot_index++) {
         slot = &s_flip.slots[slot_index];
         if (!slot->mapped) {
@@ -957,30 +965,29 @@ static int gpu_intel_present_map(const struct gpu_intel_info *info, const struct
             }
             continue;
         }
-        if (slot->base == (k_u64_t)(uintptr_t)src->base) {
-            bool reusable = slot->format == src->format &&
-                            gpu_intel_slot_geometry_matches(slot->width, slot->height, slot->pitch,
-                                                            src->width, src->height, src->pitch);
+        if (slot->format == src->format &&
+            gpu_intel_slot_geometry_matches(slot->width, slot->height, slot->pitch, src->width,
+                                            src->height, src->pitch) &&
+            slot->physical != NULL) {
+            bool same_phys = true;
+            k_size_t page;
 
-            if (reusable && slot->physical != NULL) {
-                k_size_t page;
+            for (page = 0u; page < count; page++) {
+                k_u64_t physical = port_x86_64_dma_phys((const k_u8_t *)src->base +
+                                                        page * GPU_INTEL_GTT_PAGE_SIZE);
 
-                for (page = 0u; page < count; page++) {
-                    k_u64_t physical = port_x86_64_dma_phys((const k_u8_t *)src->base +
-                                                            page * GPU_INTEL_GTT_PAGE_SIZE);
-
-                    if (physical != slot->physical[page]) {
-                        reusable = false;
-                        break;
-                    }
+                if (physical != slot->physical[page]) {
+                    same_phys = false;
+                    break;
                 }
-            } else if (reusable) {
-                reusable = false;
             }
-            if (reusable) {
+            if (same_phys) {
+                slot->base = (k_u64_t)(uintptr_t)src->base;
                 return 0;
             }
+        }
 
+        if (slot->base == (k_u64_t)(uintptr_t)src->base) {
             if (slot_index == s_flip.active && !gpu_intel_present_restore(info)) {
                 (void)snprintf(s_present_detail, sizeof(s_present_detail),
                                "the mapped GGTT slot changed and the plane could not be restored");
@@ -2641,5 +2648,73 @@ int gpu_intel_test_map_source(k_u64_t base)
     s_map_count++;
     s_flip.active = free_slot;
     return 0;
+}
+
+/*
+ * A real present_map over a mock GGTT: the GTT is a plain array, DMA phys is
+ * supplied by the host test, and the only MMIO is a zeroed buffer so the
+ * exclusion scan sees no active planes. The test owns the source buffers and
+ * the physical pages they report.
+ */
+static k_u64_t s_test_gtt[GPU_INTEL_GTT_APERTURE_ENTRIES];
+static k_u32_t s_test_mmio[0x80000u / sizeof(k_u32_t)];
+
+void gpu_intel_test_mock_gtt_reset(k_u32_t pte_count)
+{
+    struct gpu_intel_info info;
+    k_u32_t index;
+
+    memset(s_test_gtt, 0, sizeof(s_test_gtt));
+    memset(s_test_mmio, 0, sizeof(s_test_mmio));
+    memset(&s_flip, 0, sizeof(s_flip));
+    s_flip.active = -1;
+    s_map_count = 0u;
+    s_present_detail[0] = '\0';
+    s_present_refusal[0] = '\0';
+    s_gtt_entries = s_test_gtt;
+    s_mmio = s_test_mmio;
+    for (index = 0u; index < GPU_INTEL_GTT_APERTURE_ENTRIES; index++) {
+        s_test_gtt[index] = 0u;
+    }
+
+    memset(&info, 0, sizeof(info));
+    info.framebuffer_known = true;
+    info.framebuffer.pte_start = 0u;
+    info.framebuffer.pte_count = pte_count;
+    (void)gpu_intel_present_reserve(&info);
+}
+
+int gpu_intel_test_map_present(k_u64_t base, k_u32_t width, k_u32_t height, k_u32_t pitch,
+                               k_u8_t format, k_u32_t pte_count)
+{
+    struct gpu_intel_info info;
+    struct k_fb_surface src;
+    int rc;
+
+    memset(&info, 0, sizeof(info));
+    info.framebuffer_known = true;
+    info.framebuffer.pte_start = 0u;
+    info.framebuffer.pte_count = pte_count;
+    info.framebuffer.width = width;
+    info.framebuffer.height = height;
+    info.framebuffer.pitch = pitch;
+    info.framebuffer.format = format;
+    info.framebuffer.bpp = (format == GPU_INTEL_FORMAT_XRGB_8888) ? 4u : 2u;
+    info.framebuffer.tiling = GPU_INTEL_TILE_LINEAR;
+
+    src.base = (k_u16_t *)(uintptr_t)base;
+    src.width = width;
+    src.height = height;
+    src.pitch = pitch;
+    src.format = (format == GPU_INTEL_FORMAT_XRGB_8888) ? FB_FORMAT_XRGB8888 : FB_FORMAT_RGB565;
+
+    rc = gpu_intel_present_map(&info, &src);
+    return rc;
+}
+
+void gpu_intel_test_mock_gtt_clear(void)
+{
+    s_gtt_entries = NULL;
+    s_mmio = NULL;
 }
 #endif
