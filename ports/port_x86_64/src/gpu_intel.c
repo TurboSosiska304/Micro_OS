@@ -1209,6 +1209,84 @@ static bool gpu_intel_present_restore(const struct gpu_intel_info *info)
     return true;
 }
 
+static bool gpu_intel_slot_matches_source(const struct gpu_intel_info *info,
+                                          const struct gpu_intel_flip_slot *slot,
+                                          const struct k_fb_surface *src)
+{
+    k_size_t page;
+    k_size_t count;
+
+    if (slot == NULL || !slot->mapped || slot->physical == NULL || src == NULL) {
+        return false;
+    }
+    if (slot->format != src->format ||
+        !gpu_intel_slot_geometry_matches(slot->width, slot->height, slot->pitch, src->width,
+                                         src->height, src->pitch)) {
+        return false;
+    }
+
+    count = info->framebuffer.pte_count;
+    for (page = 0u; page < count; page++) {
+        k_u64_t physical =
+            port_x86_64_dma_phys((const k_u8_t *)src->base + page * GPU_INTEL_GTT_PAGE_SIZE);
+
+        if (physical != slot->physical[page]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/*
+ * A stale slot on the screen is worse than no device present: it shows the
+ * desk of another moment. The hardware state is the truth; if the plane moved
+ * away from what we programmed, sync the cache and only continue when the
+ * plane is on the original surface or on a slot that still maps the source we
+ * are about to show.
+ */
+static bool gpu_intel_present_sync_plane(const struct gpu_intel_info *info, k_u32_t control_offset,
+                                         k_u32_t stride_offset, k_u32_t surface_offset,
+                                         k_u32_t expected_surface)
+{
+    k_u32_t control = gpu_intel_mmio_read(control_offset);
+    k_u32_t stride = gpu_intel_mmio_read(stride_offset);
+    k_u32_t surface = gpu_intel_mmio_read(surface_offset);
+
+    if (control == info->plane_control && stride == info->plane_stride &&
+        surface == expected_surface && gpu_intel_present_is_live(info, expected_surface)) {
+        return true;
+    }
+
+    /* The plane moved. Accept it only if it is still on the original surface
+     * or on a slot we know about; anything else means someone else owns the
+     * plane and we must not write it. */
+    if (control != info->plane_control || stride != info->plane_stride) {
+        return false;
+    }
+
+    if (surface == info->plane_surface && gpu_intel_present_is_live(info, info->plane_surface)) {
+        s_flip.active = -1;
+        return true;
+    }
+
+    for (int slot_index = 0; slot_index < (int)GPU_INTEL_FLIP_SURFACES; slot_index++) {
+        const struct gpu_intel_flip_slot *slot = &s_flip.slots[slot_index];
+        k_u32_t slot_surface;
+
+        if (!slot->mapped) {
+            continue;
+        }
+        slot_surface = gpu_intel_present_address(slot);
+        if (surface == slot_surface && gpu_intel_present_is_live(info, slot_surface)) {
+            s_flip.active = slot_index;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
                              const struct k_fb_surface *src)
 {
@@ -1234,25 +1312,8 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
         const struct gpu_intel_flip_slot *active = &s_flip.slots[s_flip.active];
 
         if (active->mapped && active->base == (k_u64_t)(uintptr_t)src->base &&
-            active->format == src->format && active->width == src->width &&
-            active->height == src->height && active->pitch == src->pitch &&
-            active->physical != NULL) {
-            k_size_t page;
-            k_size_t count = info->framebuffer.pte_count;
-            bool same = true;
-
-            for (page = 0u; page < count; page++) {
-                k_u64_t physical = port_x86_64_dma_phys((const k_u8_t *)src->base +
-                                                        page * GPU_INTEL_GTT_PAGE_SIZE);
-
-                if (physical != active->physical[page]) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) {
-                return 0;
-            }
+            gpu_intel_slot_matches_source(info, active, src)) {
+            return 0;
         }
     }
 
@@ -1277,23 +1338,81 @@ static int gpu_intel_present(void *context, const struct k_fb_surface *dst,
         goto fail;
     }
 
+    /* Never flip to a slot whose pages are not the source's current pages. A
+     * slot that stayed mapped across a COW or a buffer recreation still holds
+     * the old GGTT PTEs, and showing it is the two-frames-in-turn bug. */
+    if (!gpu_intel_slot_matches_source(info, &s_flip.slots[slot_index], src)) {
+        if (slot_index == s_flip.active) {
+            (void)gpu_intel_present_restore(info);
+        }
+        (void)gpu_intel_slot_unmap(slot_index);
+        rc = gpu_intel_present_map(info, src);
+        if (rc != 0) {
+            goto refuse;
+        }
+        for (slot_index = 0; slot_index < (int)GPU_INTEL_FLIP_SURFACES; slot_index++) {
+            if (s_flip.slots[slot_index].mapped &&
+                s_flip.slots[slot_index].base == (k_u64_t)(uintptr_t)src->base) {
+                break;
+            }
+        }
+        if (slot_index == (int)GPU_INTEL_FLIP_SURFACES ||
+            !gpu_intel_slot_matches_source(info, &s_flip.slots[slot_index], src)) {
+            (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                           "the GGTT slot does not map the current source");
+            goto fail;
+        }
+    }
+
     control_offset = gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_CTL_BASE);
     stride_offset = gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_STRIDE_BASE);
     surface_offset = gpu_intel_pipe_register(info->panel_pipe, GPU_INTEL_PLANE_SURF_BASE);
     expected_surface = s_flip.active >= 0 ? gpu_intel_present_address(&s_flip.slots[s_flip.active])
                                           : info->plane_surface;
-    if (gpu_intel_mmio_read(control_offset) != info->plane_control ||
-        gpu_intel_mmio_read(stride_offset) != info->plane_stride ||
-        gpu_intel_mmio_read(surface_offset) != expected_surface ||
-        !gpu_intel_present_is_live(info, expected_surface)) {
+    if (!gpu_intel_present_sync_plane(info, control_offset, stride_offset, surface_offset,
+                                      expected_surface)) {
         (void)snprintf(s_present_detail, sizeof(s_present_detail),
                        "the plane registers changed since display enable");
         goto fail;
     }
+    expected_surface = s_flip.active >= 0 ? gpu_intel_present_address(&s_flip.slots[s_flip.active])
+                                          : info->plane_surface;
 
     target_surface = gpu_intel_present_address(&s_flip.slots[slot_index]);
     if (s_flip.active == slot_index) {
         return 0;
+    }
+
+    /* If another slot is on screen but it is no longer a fresh mapping of the
+     * source it used to represent, it is stale content. Take it off the screen
+     * before programming a new slot; the original surface is the only safe
+     * interstitial. */
+    if (s_flip.active >= 0 && s_flip.active != slot_index) {
+        const struct gpu_intel_flip_slot *active = &s_flip.slots[s_flip.active];
+        bool active_stale = !active->mapped;
+
+        if (!active_stale) {
+            k_size_t page;
+            k_size_t count = info->framebuffer.pte_count;
+
+            for (page = 0u; page < count; page++) {
+                k_u64_t physical = port_x86_64_dma_phys((const k_u8_t *)(uintptr_t)active->base +
+                                                        page * GPU_INTEL_GTT_PAGE_SIZE);
+
+                if (physical != active->physical[page]) {
+                    active_stale = true;
+                    break;
+                }
+            }
+        }
+
+        if (active_stale) {
+            if (!gpu_intel_present_restore(info)) {
+                (void)snprintf(s_present_detail, sizeof(s_present_detail),
+                               "a stale slot was on screen and could not be restored");
+                goto fail;
+            }
+        }
     }
 
     gpu_intel_present_flush(src);
