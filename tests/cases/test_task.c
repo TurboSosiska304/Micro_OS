@@ -273,6 +273,110 @@ static void test_task_orphan(void)
     port_host_set_sink(NULL);
 }
 
+static struct task *g_fork_orphan_child;
+static atomic_int g_fork_orphan_ready;
+
+static void fork_orphan_child_task(void *arg)
+{
+    K_UNUSED(arg);
+
+    (void)__atomic_store_n(&g_fork_orphan_ready, 1, __ATOMIC_SEQ_CST);
+    k_sched_sleep_ms(200);
+}
+
+static void fork_orphan_parent_task(void *arg)
+{
+    struct task *child;
+    struct task *self = task_self();
+
+    K_UNUSED(arg);
+
+    child = task_fork_shared(self, "fork-orphan", fork_orphan_child_task, NULL);
+    g_fork_orphan_child = child;
+    if (child != NULL) {
+        (void)__atomic_store_n(&g_fork_orphan_ready, 0, __ATOMIC_SEQ_CST);
+    }
+    /* Exit without waiting: the child must be reparented to init. */
+}
+
+static void test_task_orphan_fork_shared(void)
+{
+    struct task *parent;
+    struct task *init_task;
+    int waited = 0;
+
+    ktest_begin("task: fork_shared orphan is reparented to init");
+
+    port_host_set_sink(tmpfile());
+    g_fork_orphan_child = NULL;
+    (void)__atomic_store_n(&g_fork_orphan_ready, 0, __ATOMIC_SEQ_CST);
+
+    parent = task_create("fork-leaver", fork_orphan_parent_task, NULL, TASK_PRIO_DEFAULT);
+    KT_CHECK(parent != NULL);
+    if (parent == NULL) {
+        port_host_set_sink(NULL);
+        return;
+    }
+
+    KT_CHECK_INT_EQ(task_wait(parent->pid, NULL, 2000), 0);
+
+    while (g_fork_orphan_child == NULL && waited < 2000) {
+        k_sched_sleep_ms(1);
+        waited++;
+    }
+    KT_CHECK(g_fork_orphan_child != NULL);
+
+    if (g_fork_orphan_child != NULL) {
+        init_task = task_by_pid(1);
+        KT_CHECK(init_task != NULL);
+        KT_CHECK(g_fork_orphan_child->parent == init_task);
+        KT_CHECK_INT_EQ(task_wait(g_fork_orphan_child->pid, NULL, 2000), 0);
+    }
+
+    port_host_set_sink(NULL);
+}
+
+static void kernel_service_task(void *arg)
+{
+    K_UNUSED(arg);
+}
+
+#include <pthread.h>
+
+static struct task *g_kernel_created;
+
+static void *kernel_creator_thread(void *arg)
+{
+    K_UNUSED(arg);
+    g_kernel_created = task_create("ksvc", kernel_service_task, NULL, TASK_PRIO_DEFAULT);
+    return NULL;
+}
+
+static void test_task_kernel_service_parent(void)
+{
+    struct task *t;
+    struct task *init_task;
+    pthread_t th;
+
+    ktest_begin("task: kernel service task has init as parent");
+
+    port_host_set_sink(tmpfile());
+
+    g_kernel_created = NULL;
+    KT_CHECK_INT_EQ(pthread_create(&th, NULL, kernel_creator_thread, NULL), 0);
+    KT_CHECK_INT_EQ(pthread_join(th, NULL), 0);
+    t = g_kernel_created;
+    KT_CHECK(t != NULL);
+    if (t != NULL) {
+        init_task = task_by_pid(1);
+        KT_CHECK(init_task != NULL);
+        KT_CHECK(t->parent == init_task);
+        KT_CHECK_INT_EQ(task_wait(t->pid, NULL, 2000), 0);
+    }
+
+    port_host_set_sink(NULL);
+}
+
 static void test_task_wait(void)
 {
     struct task *child;
@@ -613,6 +717,8 @@ void test_task(void)
     test_task_table();
     test_task_parent();
     test_task_orphan();
+    test_task_orphan_fork_shared();
+    test_task_kernel_service_parent();
     test_task_wait();
     test_task_wait_timeout();
     test_task_job();

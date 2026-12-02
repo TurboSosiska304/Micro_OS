@@ -103,7 +103,8 @@ static void test_procfs(void)
 
     rc = read_file("/proc/tasks", buffer, sizeof(buffer));
     KT_CHECK(rc > 0);
-    KT_CHECK(strstr(buffer, "name") != NULL);
+    KT_CHECK(strstr(buffer, "PPID") != NULL);
+    KT_CHECK(strstr(buffer, "NAME") != NULL);
 
     /* The ring of the log is a file too, and the line the test just wrote is
      * in it: that is what `dmesg` of the machine reads. The buffer is the one

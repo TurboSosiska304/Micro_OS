@@ -489,6 +489,10 @@ add_program_image(mmu_io mmu_io_main)
 # call. `make fork-smoke` types the line and reads it.
 add_program_image(forksmoke forksmoke_main)
 
+# The gate of the tree of the tasks: a child that outlives its parent reads
+# its ppid as 1, because init adopts it, and `ps` shows the same fact.
+add_program_image(orphan orphan_main)
+
 # A program that uses the library of a program: the runtime sources are
 # compiled for the window together with the file of the program, linked with
 # the same script, and the entry is `_start` of the library - main() is a
