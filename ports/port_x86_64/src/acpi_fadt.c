@@ -84,10 +84,11 @@ int port_x86_64_acpi_fadt_pm1_cnt_port(const k_u8_t *fadt, k_u32_t length, bool 
 
     /*
      * The extended GAS of ACPI 2.0 and later, when the table has revision
-     * at least 2, is long enough and the GAS is not all zero: it wins
-     * over the 32-bit field. A GAS that names a block is checked to name
-     * an I/O port before anything is written; a memory address space is
-     * a refusal, not a fallback.
+     * at least 2, is long enough and the GAS names a real I/O port: address
+     * space id 1 and a non-zero 16-bit address. Otherwise the 32-bit field
+     * of the old body is taken - a zeroed GAS, a memory address space or an
+     * address that is not a port of this machine is not a reason to refuse
+     * the field the firmware has always had.
      */
     if (fadt[PORT_X86_64_ACPI_FADT_REVISION] >= PORT_X86_64_ACPI_FADT_X_REVISION &&
         length >= gas_offset + PORT_X86_64_ACPI_GAS_LEN && !gas_is_zero(fadt + gas_offset)) {
@@ -96,14 +97,11 @@ int port_x86_64_acpi_fadt_pm1_cnt_port(const k_u8_t *fadt, k_u32_t length, bool 
 
         address = read64(fadt, gas_offset + 4u);
 
-        if (space != PORT_X86_64_ACPI_GAS_SPACE_IO) {
-            if (address_out != NULL) {
-                *address_out = address;
-            }
-            return PORT_X86_64_ACPI_PM1_NOT_IO;
+        if (space == PORT_X86_64_ACPI_GAS_SPACE_IO && address != 0u && address <= 0xFFFFu) {
+            return as_port(address, port_out, address_out);
         }
 
-        return as_port(address, port_out, address_out);
+        /* A GAS that is not a usable I/O port falls back to the 32-bit field. */
     }
 
     /* The 32-bit field of the old body, an I/O port, 0 when there is none. */
