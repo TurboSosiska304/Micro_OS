@@ -508,7 +508,7 @@ static int open_desktop(struct uiprog *program, const char *name)
     program->link.send = link_send;
     program->link.recv = link_recv;
 
-    if (wm_client_attach(&program->client, &program->link) != 0) {
+    if (ui_surface_create((ui_surface *)&program->client, &program->link) != 0) {
         message(name, "the window server did not give a window");
         return -1;
     }
@@ -1126,11 +1126,34 @@ int uiprog_present(struct uiprog *program, const struct ui_rect *rects, int coun
     }
 
     /* The old front becomes the next backbuffer only after the new surface is
-     * live. Seed it once from the first complete frame; later turns repaint
-     * just their damage over that picture. */
+     * live. Seed it once from the first complete frame; after that keep the
+     * spare in sync by copying the damage that was just presented, so the next
+     * frame repaints its own damage over a complete picture and not over a
+     * picture two frames old. */
     if (!program->present_flipped) {
         memcpy(program->sparebuffer, program->backbuffer, program->backbuffer_size);
         program->present_flipped = true;
+    } else {
+        k_u8_t pixel_bytes = fb_pixel_bytes(program->info.format);
+        int pitch = (int)program->info.pitch;
+
+        for (index = 0; index < count; index++) {
+            const struct ui_rect *rect = &rects[index];
+            int row;
+
+            if (rect->w <= 0 || rect->h <= 0) {
+                continue;
+            }
+
+            for (row = 0; row < rect->h; row++) {
+                size_t bytes = (size_t)rect->w * (size_t)pixel_bytes;
+                size_t off = ((k_size_t)(rect->y + row) * (k_size_t)pitch + (k_size_t)rect->x) *
+                             (size_t)pixel_bytes;
+
+                memcpy((unsigned char *)program->sparebuffer + off,
+                       (const unsigned char *)(const void *)program->backbuffer + off, bytes);
+            }
+        }
     }
 
     {

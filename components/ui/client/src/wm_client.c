@@ -286,6 +286,24 @@ int wm_client_flush(struct wm_client *client)
     return 1;
 }
 
+int ui_surface_create(ui_surface *surface, struct wm_link *link)
+{
+    return wm_client_attach(surface, link);
+}
+
+int ui_surface_commit(ui_surface *surface, const struct ui_rect *damage)
+{
+    if (surface == NULL) {
+        return -1;
+    }
+
+    if (damage != NULL) {
+        client_damage(surface, damage);
+    }
+
+    return wm_client_flush(surface);
+}
+
 int wm_client_set_title(struct wm_client *client, const char *title)
 {
     struct wm_message message;
