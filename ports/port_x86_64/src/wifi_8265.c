@@ -743,10 +743,6 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
 {
     k_u32_t value;
 
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up PRPH door: WADDR 0x%03x, RADDR 0x%03x, flag 0x%08x",
-         (unsigned)IWL8265_HBUS_TARG_PRPH_WADDR, (unsigned)IWL8265_HBUS_TARG_PRPH_RADDR,
-         (unsigned)IWL8265_PRPH_32_FLAG);
-
     if (!wifi_8265_prepare_card_hw(io, out)) {
         return KERR_IO;
     }
