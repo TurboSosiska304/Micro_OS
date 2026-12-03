@@ -285,8 +285,7 @@ static int wifi_append(char *buf, k_size_t size, int n, const char *fmt, ...)
 
 const char *port_x86_64_wifi_format(char *buf, k_size_t size)
 {
-    static const k_u32_t steps[] = {WIFI_8265_STEP_PCI,   WIFI_8265_STEP_APMG,
-                                    WIFI_8265_STEP_APM,   WIFI_8265_STEP_RESET,
+    static const k_u32_t steps[] = {WIFI_8265_STEP_PCI, WIFI_8265_STEP_APM, WIFI_8265_STEP_RESET,
                                     WIFI_8265_STEP_READY, WIFI_8265_STEP_EEPROM};
     const struct wifi_8265_state *state = wifi_8265_state();
     k_size_t i;
