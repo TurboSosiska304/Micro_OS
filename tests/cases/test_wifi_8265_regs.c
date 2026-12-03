@@ -162,7 +162,12 @@ void test_wifi_8265_regs(void)
     KT_CHECK_STR_EQ(wifi_8265_phase_name(WIFI_8265_PHASE_READY), "READY");
     KT_CHECK_STR_EQ(wifi_8265_phase_name(WIFI_8265_PHASE_FAILED), "FAILED");
     KT_CHECK_STR_EQ(wifi_8265_phase_name(WIFI_8265_PHASE_SKIP), "SKIP");
-    KT_CHECK_STR_EQ(wifi_8265_step_name(WIFI_8265_STEP_APMG), "APMG");
+    /* The 8000 family has no APMG step: cfg/8000.c sets apmg_not_supported,
+     * so the names are PCI, APM, MAC reset, ready, EEPROM. */
+    KT_CHECK_STR_EQ(wifi_8265_step_name(WIFI_8265_STEP_APM), "APM");
+    KT_CHECK_STR_EQ(wifi_8265_step_name(WIFI_8265_STEP_RESET), "MAC reset");
+    KT_CHECK_STR_EQ(wifi_8265_step_name(WIFI_8265_STEP_READY), "ready");
+    KT_CHECK_STR_EQ(wifi_8265_step_name(WIFI_8265_STEP_EEPROM), "EEPROM");
 
     KT_CHECK_INT_EQ(wifi_8265_phase_after(WIFI_8265_PHASE_DOWN, true), WIFI_8265_PHASE_ATTACHED);
     KT_CHECK_INT_EQ(wifi_8265_phase_after(WIFI_8265_PHASE_ATTACHED, true),

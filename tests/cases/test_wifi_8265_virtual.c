@@ -120,12 +120,8 @@ struct virtual_8265 {
     /* Drop this many APMG PRPH writes: the door answers but the word never
      * lands, so the readback must fail before MAC_ACCESS_REQ. */
     k_u32_t apmg_writes_dropped;
-    /* A real 8265 read back a word outside the power-source field on metal.
-     * iwlwifi does not gate on that readback, so the bring-up must not either:
-     * this flag models the register ignoring writes and keeps the value. */
-    bool apmg_ps_stuck;
-    /* The APMG words in the order the bring-up wrote them; iwlwifi writes
-     * CLK_EN, PCIDEV_STT, RTC_INT_STT and only then APMG_PS_CTRL. */
+    /* The APMG words in the order a caller wrote them. The 8265 bring-up
+     * must leave this empty: cfg/8000.c sets apmg_not_supported. */
     k_u32_t apmg_order[8];
     k_u32_t apmg_order_count;
     k_u64_t now_ms;
@@ -422,12 +418,9 @@ static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         if (v_apmg_drop_write(v)) {
             break;
         }
-        /* A plain read/write register: VMAIN and VAUX are the only values
-         * iwl-prph.h names, but the model keeps whatever was written. The
-         * bring-up reads the word back for the log, it does not gate on it. */
-        if (!v->apmg_ps_stuck) {
-            v->apmg_ps = value;
-        }
+        /* A plain read/write register for the tests that still exercise the
+         * door directly; the 8265 bring-up never reaches this case. */
+        v->apmg_ps = value;
         v->prph_release = value;
         break;
     case V_APMG_CLK_CTRL_REG:
@@ -857,10 +850,9 @@ static void test_virtual_mac_access_denied(void)
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK_STR_EQ(brought.reason,
-                    "2/6 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
     KT_CHECK_INT_EQ(brought.eeprom, 0u);
     /* The door was never asked: a card in D0U has no internal window. */
@@ -870,7 +862,7 @@ static void test_virtual_mac_access_denied(void)
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
     KT_CHECK_STR_EQ(sm.reason,
-                    "2/6 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
@@ -895,7 +887,7 @@ static void test_virtual_eeprom_garbage_after_access(void)
     memset(&sm, 0, sizeof(sm));
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "6/6 identity: HW_REV 0x000024fd HW_IF 0x00480000 EEPROM "
+    KT_CHECK_STR_EQ(brought.reason, "5/5 identity: HW_REV 0x000024fd HW_IF 0x00480000 EEPROM "
                                     "0x555555d5, expected live words (not 0/ff/55)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
@@ -962,11 +954,11 @@ static void test_virtual_bringup_ok(void)
 
     v_reset(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
-    KT_CHECK_INT_EQ(brought.steps, WIFI_8265_STEP_APMG | WIFI_8265_STEP_APM | WIFI_8265_STEP_RESET |
+    KT_CHECK_INT_EQ(brought.steps, WIFI_8265_STEP_APM | WIFI_8265_STEP_RESET |
                                        WIFI_8265_STEP_READY | WIFI_8265_STEP_EEPROM);
     KT_CHECK_INT_EQ(brought.hw_rev, 0x000024fdu);
     /* The number that closes W2: no door write was ever fired at a card in
-     * D0U, and the MAC is in D0A by the time the APMG words land. */
+     * D0U, and the MAC is in D0A by the time the reset runs. */
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
     KT_CHECK(v.init_done);
     /* The wake bit is cleared only after the card's words were read, and the
@@ -979,56 +971,6 @@ static void test_virtual_bringup_ok(void)
     KT_CHECK(brought.clock_us <= V_CLOCK_BUDGET_US);
     KT_CHECK(brought.access_us > 0u);
     KT_CHECK(brought.access_us <= V_CLOCK_BUDGET_US);
-}
-
-static void test_virtual_apmg_config(void)
-{
-    static struct virtual_8265 v;
-    struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
-
-    ktest_begin("wifi: APMG power and the DMA clock are set after D0A and read back");
-
-    v_reset(&v);
-    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
-    KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
-    KT_CHECK((v.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
-    KT_CHECK((v.apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u);
-    KT_CHECK_INT_EQ(brought.apmg_clk_en, v.apmg_clk_en);
-    /* The order of iwl_pcie_apm_init(): clock, L1, RF-kill, and the power
-     * source last (iwl_pcie_set_pwr() after apm_init() returns). */
-    KT_CHECK_INT_EQ(v.apmg_order_count, 4u);
-    KT_CHECK_INT_EQ(v.apmg_order[0], V_APMG_CLK_EN_REG);
-    KT_CHECK_INT_EQ(v.apmg_order[1], V_APMG_PCIDEV_STT_REG);
-    KT_CHECK_INT_EQ(v.apmg_order[2], V_APMG_RTC_INT_STT_REG);
-    KT_CHECK_INT_EQ(v.apmg_order[3], V_APMG_PS_CTRL_REG);
-}
-
-static void test_virtual_apmg_source_bits(void)
-{
-    static struct virtual_8265 v;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
-    k_u32_t back;
-
-    ktest_begin("wifi: the APMG power source is VMAIN 0 and VAUX 0x02000000");
-
-    /* iwl-prph.h, v6.12: the field is bits 24-25; VAUX is bit 25, not bit 24
-     * and not a "force" bit. */
-    v_reset(&v);
-    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
-    v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VMAIN);
-    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
-    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VMAIN);
-
-    v_reset(&v);
-    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
-    v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VAUX);
-    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
-    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VAUX);
-    KT_CHECK_INT_EQ(V_APMG_PS_VAL_PWR_SRC_VAUX, 0x02000000u);
 }
 
 static void test_virtual_mac_stays_in_d0u(void)
@@ -1044,74 +986,33 @@ static void test_virtual_mac_stays_in_d0u(void)
     v_answer_garbage(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
     KT_CHECK_STR_EQ(brought.reason,
-                    "2/6 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* Nothing was written through a door that never opened. */
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
     KT_CHECK_INT_EQ(v.apmg_ps, V_APMG_PS_MSK_PWR_SRC);
 }
 
-static void test_virtual_apmg_write_dropped(void)
+static void test_virtual_bringup_skips_apmg(void)
 {
     static struct virtual_8265 v;
     struct wifi_8265_bringup brought;
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
 
-    ktest_begin("wifi: a PRPH write that never lands is caught by readback");
+    ktest_begin("wifi: the 8265 bring-up never touches the unsupported APMG block");
 
     v_reset(&v);
-    v.apmg_writes_dropped = 0xFFFFFFFFu;
-    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "4/6 APMG door: PRPH 0x003010 wrote 0x00000800, read "
-                                    "0x00000000, expected bit 0x00000800");
-    /* The MAC was awake and the door answered: this is a dead window behind
-     * a live bus, a different fault from a card in D0U. */
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) == 0u);
-    KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
-    /* MAC access is granted before the first door word and released on this
-     * failure, so the card is not left awake behind our back. */
-    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
-}
-
-static void test_virtual_apmg_write_retry(void)
-{
-    static struct virtual_8265 v;
-    struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
-
-    ktest_begin("wifi: a PRPH door that settles on the second write is not a dead card");
-
-    v_reset(&v);
-    /* The first APMG word is now the DMA clock (Linux's order); the second
-     * drop is the first L1_ACT_DIS write, so the STT retry is what recovers. */
-    v.apmg_writes_dropped = 2u;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
-    KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
-}
-
-static void test_virtual_apmg_ps_reserved_continues(void)
-{
-    static struct virtual_8265 v;
-    struct wifi_8265_bringup brought;
-    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
-
-    ktest_begin("wifi: a power-source readback outside the field does not stop bring-up");
-
-    /* The laptop's 8265 answered 0x03000004 on metal. Linux writes VMAIN and
-     * never reads the word, so the driver must log the number and continue to
-     * the reset instead of turning a status word into a failed step. */
-    v_reset(&v);
-    v.apmg_ps_stuck = true;
-    v.apmg_ps = 0x03000004u;
-    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
-    KT_CHECK_INT_EQ(brought.apmg_ps, 0x03000004u);
+    /* 8086:24fd is IWL_DEVICE_8265; cfg/8000.c sets apmg_not_supported, so
+     * iwlwifi writes no APMG word at all. The model keeps every register at
+     * its reset value if the driver really skips the block. */
+    KT_CHECK_INT_EQ(v.apmg_order_count, 0u);
+    KT_CHECK_INT_EQ(v.apmg_ps, V_APMG_PS_MSK_PWR_SRC);
+    KT_CHECK_INT_EQ(v.apmg_clk_en, 0u);
+    KT_CHECK_INT_EQ(v.apmg_stt, 0u);
 }
 
 /*
@@ -1188,12 +1089,8 @@ void test_wifi_8265_virtual(void)
     test_virtual_eeprom_garbage_after_access();
     test_virtual_door_ignores_d0u();
     test_virtual_bringup_ok();
-    test_virtual_apmg_config();
-    test_virtual_apmg_source_bits();
+    test_virtual_bringup_skips_apmg();
     test_virtual_mac_stays_in_d0u();
-    test_virtual_apmg_write_dropped();
-    test_virtual_apmg_write_retry();
-    test_virtual_apmg_ps_reserved_continues();
     test_virtual_alive_numbers();
     test_state_machine_names();
 }

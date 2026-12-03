@@ -246,7 +246,7 @@ static void test_bringup_resets_and_names_step(void)
     KT_CHECK_INT_EQ(wifi_8265_trace_count(), 0u);
     KT_CHECK_INT_EQ(wifi_8265_trace_total(), 0u);
     KT_CHECK_STR_EQ(brought.reason,
-                    "1/6 NIC_READY: HW_IF_CONFIG 0x000 read 0x00000000, expected 0x00400000 "
+                    "1/5 NIC_READY: HW_IF_CONFIG 0x000 read 0x00000000, expected 0x00400000 "
                     "(ME/AMT owns it or Wi-Fi is off in BIOS)");
 }
 

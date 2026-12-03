@@ -14,11 +14,13 @@
  * write is made. The one reset on this path is the MAC reset of CSR_RESET,
  * which iwlwifi performs on the 8000 family through SW_RESET.
  *
- * Bring-up follows the iwlwifi APM order for this family: configure APMG
- * power source and clocks before requesting MAC access, then wait for
- * MAC_CLOCK_READY, reset the MAC, wait for the clock again and only then read
- * identity/NVM status words. A card that never answers CLOCK_READY is failed
- * at that step and its registers are never presented as firmware data.
+ * Bring-up follows the iwlwifi order for the 8265 (IWL_DEVICE_8265, the 8000
+ * family): move the MAC to D0A, grant MAC access, reset the MAC and only then
+ * read identity/NVM status words. The family sets `apmg_not_supported` in
+ * cfg/8000.c, so iwl_pcie_apm_init() skips the APMG clock/L1/RF-kill block and
+ * iwl_pcie_set_pwr() returns without a word: this port does not touch APMG at
+ * all. A card that never answers CLOCK_READY is failed at that step and its
+ * registers are never presented as firmware data.
  *
  * QEMU has no model of this card: the walk finds nothing and the two calls
  * return quietly. A machine with the card passed through is the only case
@@ -71,7 +73,6 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 #define WIFI_8265_HW_READY_TRIES 3u
 #define WIFI_8265_CLOCK_READY_MS 50u
 #define WIFI_8265_RESET_SETTLE_MS 2u
-#define WIFI_8265_PRPH_READBACK_TRIES 4u
 
 static struct wifi_8265_state g_state;
 static volatile k_u32_t *g_regs;
@@ -606,52 +607,6 @@ k_u32_t wifi_8265_prph_read_io(const struct iwl8265_wait_io *io, k_u32_t offset)
     return value;
 }
 
-/*
- * The diagnostic form of the door, used by the power-source step only: after
- * a door word is written, the same CSR is read back. That separates "the
- * card never took the address or the data" from "the card took them and the
- * register behind the door did not change" - the two different faults behind
- * one failed readback. A write-only door register may read back zero; the
- * log labels the value as the CSR's, not as an acknowledgement.
- */
-static void wifi_8265_prph_write_watch(const struct iwl8265_wait_io *io, k_u32_t offset,
-                                       k_u32_t value, k_u32_t *waddr_back, k_u32_t *wdat_back)
-{
-    k_u32_t raw = (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG;
-
-    /* Keep the door sequence back-to-back, as Linux writes it; the read-back
-     * of the two words follows the data word, so a read of the address
-     * register cannot stand between the card's address and its data. */
-    wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WADDR, raw);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_WRITE, IWL8265_HBUS_TARG_PRPH_WADDR, raw, 0u, raw);
-    wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_WDAT, value);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_WRITE, IWL8265_HBUS_TARG_PRPH_WDAT, value, 0u, raw);
-    *waddr_back = io->read(IWL8265_HBUS_TARG_PRPH_WADDR, io->opaque);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_READ, IWL8265_HBUS_TARG_PRPH_WADDR, 0u, *waddr_back,
-                           raw);
-    *wdat_back = io->read(IWL8265_HBUS_TARG_PRPH_WDAT, io->opaque);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_READ, IWL8265_HBUS_TARG_PRPH_WDAT, 0u, *wdat_back,
-                           raw);
-    wifi_8265_trace_record(WIFI_8265_TRACE_PRPH_WRITE, offset, value, 0u, raw);
-}
-
-static k_u32_t wifi_8265_prph_read_watch(const struct iwl8265_wait_io *io, k_u32_t offset,
-                                         k_u32_t *raddr_back)
-{
-    k_u32_t value;
-    k_u32_t raw = (offset & IWL8265_PRPH_ADDR_MASK) | IWL8265_PRPH_32_FLAG;
-
-    wifi_8265_mmio_write(io, IWL8265_HBUS_TARG_PRPH_RADDR, raw);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_WRITE, IWL8265_HBUS_TARG_PRPH_RADDR, raw, 0u, raw);
-    value = io->read(IWL8265_HBUS_TARG_PRPH_RDAT, io->opaque);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_READ, IWL8265_HBUS_TARG_PRPH_RDAT, 0u, value, raw);
-    *raddr_back = io->read(IWL8265_HBUS_TARG_PRPH_RADDR, io->opaque);
-    wifi_8265_trace_record(WIFI_8265_TRACE_HBUS_READ, IWL8265_HBUS_TARG_PRPH_RADDR, 0u, *raddr_back,
-                           raw);
-    wifi_8265_trace_record(WIFI_8265_TRACE_PRPH_READ, offset, 0u, value, raw);
-    return value;
-}
-
 /* __iwl_trans_pcie_set_bit() of Linux: a read of the always-on CSR window,
  * then the bit. The CSR block answers while the MAC still sleeps, which is
  * what lets iwl_pcie_apm_init be written before the first PRPH access. */
@@ -723,7 +678,7 @@ static bool wifi_8265_prepare_card_hw(const struct iwl8265_wait_io *io,
     out->hw_if_config = value;
     wifi_8265_bringup_reasonf(
         out,
-        "1/6 NIC_READY: HW_IF_CONFIG 0x000 read 0x%08x, expected 0x%08x (ME/AMT owns it or Wi-Fi "
+        "1/5 NIC_READY: HW_IF_CONFIG 0x000 read 0x%08x, expected 0x%08x (ME/AMT owns it or Wi-Fi "
         "is off in BIOS)",
         (unsigned)value, (unsigned)IWL8265_HW_IF_NIC_READY);
     return false;
@@ -759,7 +714,7 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
                         &value, &out->clock_us)) {
         out->gp_cntrl = value;
         wifi_8265_bringup_reasonf(out,
-                                  "2/6 D0A clock: GP_CNTRL 0x024 read 0x%08x, expected "
+                                  "2/5 D0A clock: GP_CNTRL 0x024 read 0x%08x, expected "
                                   "CLOCK_READY 0x%08x (MAC in D0U: BIOS/rfkill/ME)",
                                   (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         return false;
@@ -772,150 +727,17 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
     return true;
 }
 
-/* --- step 4: APMG power and clocks, the first PRPH access ----------------- */
-
-/*
- * These words are the ones Linux writes right after iwl_finish_nic_init() in
- * iwl_pcie_apm_init() (DMA clock request, L1-active off, the RF-kill latch)
- * and in iwl_pcie_set_pwr() (power source of APMG_PS_CTRL).
- *
- * The order is Linux's, and it matters: v6.12 writes APMG_CLK_EN, then
- * udelay(20), then sets L1_ACT_DIS in APMG_PCIDEV_STT, then clears the
- * RF-kill latch, and only after apm_init() returns does iwl_pcie_set_pwr()
- * touch APMG_PS_CTRL. The 2.5 card was asked for the power source before the
- * DMA clock was requested, and the readback was a word outside the source
- * field - a register still in its unclocked state answers, but not the value
- * the driver wrote.
- *
- * The gate of the door is the L1-active bit of APMG_PCIDEV_STT: Linux reads
- * that register before it sets the bit, so it is readable, and a word that
- * does not come back is a dead window rather than a slow one. The power
- * source itself is written once, without a readback gate: Linux neither
- * checks it nor repeats it, and the metal is the only judge of the rail.
- */
-static bool wifi_8265_apmg_config(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
-{
-    k_u32_t back = 0u;
-    k_u32_t wrote = 0u;
-    k_u32_t ps_before;
-    k_u32_t stt;
-    k_u32_t attempt;
-    k_u32_t waddr_back = 0u;
-    k_u32_t wdat_back = 0u;
-    k_u32_t raddr_back = 0u;
-
-    /* iwl_pcie_apm_init(): the DMA clock is the first PRPH word, before any
-     * other APMG register is touched. */
-    wifi_8265_prph_write_io(io, IWL8265_APMG_CLK_EN_REG, IWL8265_APMG_CLK_VAL_DMA_CLK_RQT);
-    wifi_8265_delay_ms(1u); /* the udelay(20) of iwl_pcie_apm_init */
-
-    out->apmg_clk_en = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_EN_REG);
-    out->apmg_clk_ctrl = wifi_8265_prph_read_io(io, IWL8265_APMG_CLK_CTRL_REG);
-    klog(K_LOG_LEVEL_INFO,
-         "wifi: bring-up APMG clocks: CLK_EN 0x%08x (wrote 0x%08x), CLK_CTRL 0x%08x",
-         (unsigned)out->apmg_clk_en, (unsigned)IWL8265_APMG_CLK_VAL_DMA_CLK_RQT,
-         (unsigned)out->apmg_clk_ctrl);
-
-    for (attempt = 0u; attempt < WIFI_8265_PRPH_READBACK_TRIES; attempt++) {
-        stt = wifi_8265_prph_read_io(io, IWL8265_APMG_PCIDEV_STT_REG);
-        /* Every PRPH record now carries the STT seen just before the word,
-         * so the log says whether the card was still in D0U at that point. */
-        wifi_8265_trace_stt(stt);
-        wrote = stt | IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS;
-        wifi_8265_prph_write_io(io, IWL8265_APMG_PCIDEV_STT_REG, wrote);
-        back = wifi_8265_prph_read_io(io, IWL8265_APMG_PCIDEV_STT_REG);
-        if ((back & IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS) != 0u) {
-            break;
-        }
-        if (attempt + 1u < WIFI_8265_PRPH_READBACK_TRIES) {
-            wifi_8265_delay_ms(1u);
-        }
-    }
-
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up PRPH door probe: PCIDEV_STT 0x%08x (wrote 0x%08x)",
-         (unsigned)back, (unsigned)wrote);
-    klog(K_LOG_LEVEL_INFO,
-         "wifi: bring-up APMG gate: PCIDEV_STT 0x%08x (L1_ACT_DIS %s), GP_CNTRL 0x%08x "
-         "(MAC_ACCESS_REQ %s, CLOCK_READY %s) before the power word",
-         (unsigned)back, (back & IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS) != 0u ? "set" : "clear",
-         (unsigned)out->gp_cntrl,
-         (out->gp_cntrl & IWL8265_GP_MAC_ACCESS_REQ) != 0u ? "set" : "clear",
-         (out->gp_cntrl & IWL8265_GP_CLOCK_READY) != 0u ? "set" : "clear");
-    wifi_8265_trace_stt(back);
-    if ((back & IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS) == 0u) {
-        wifi_8265_bringup_reasonf(
-            out, "4/6 APMG door: PRPH 0x%06x wrote 0x%08x, read 0x%08x, expected bit 0x%08x",
-            (unsigned)IWL8265_APMG_PCIDEV_STT_REG, (unsigned)wrote, (unsigned)back,
-            (unsigned)IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS);
-        return false;
-    }
-
-    /* iwl_pcie_apm_init(): clear the RF-kill latch before the power word. */
-    wifi_8265_prph_write_io(io, IWL8265_APMG_RTC_INT_STT_REG, IWL8265_APMG_RTC_INT_STT_RFKILL);
-
-    /*
-     * iwl_pcie_set_pwr(trans, false), after apm_init() has returned: the
-     * source is VMAIN and nothing else. v6.12 has no FORCE bit and does not
-     * repeat the write; iwl_set_bits_mask_prph() is the read-modify-write
-     * below. The readback is logged, not gated: if the card insists on VAUX
-     * the rail is still correct for the board, and a word outside the field
-     * is a fact for the metal log, not a reason to stop before the reset.
-     */
-    ps_before = wifi_8265_prph_read_watch(io, IWL8265_APMG_PS_CTRL_REG, &raddr_back);
-    wrote =
-        (ps_before & ~IWL8265_APMG_PS_CTRL_MSK_PWR_SRC) | IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN;
-    wifi_8265_prph_write_watch(io, IWL8265_APMG_PS_CTRL_REG, wrote, &waddr_back, &wdat_back);
-    {
-        k_u64_t start_us = wifi_8265_now_us_cb(NULL);
-        k_u32_t measured;
-
-        wifi_8265_delay_ms(1u);
-        measured = (k_u32_t)(wifi_8265_now_us_cb(NULL) - start_us);
-        wifi_8265_trace_pause(1000u, measured);
-        klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG PS settle: wanted 1000 us, measured %u us",
-             (unsigned)measured);
-    }
-    wifi_8265_trace_expect(IWL8265_APMG_PS_CTRL_MSK_PWR_SRC,
-                           IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN);
-    back = wifi_8265_prph_read_watch(io, IWL8265_APMG_PS_CTRL_REG, &raddr_back);
-    out->apmg_ps = back;
-    {
-        k_u32_t src = back & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC;
-        klog(K_LOG_LEVEL_INFO,
-             "wifi: bring-up APMG_PS: before 0x%08x, wrote 0x%08x (source field 0x%08x, VMAIN "
-             "0x%08x), after 0x%08x (source 0x%08x, RESET_REQ %s)",
-             (unsigned)ps_before, (unsigned)wrote,
-             (unsigned)(wrote & IWL8265_APMG_PS_CTRL_MSK_PWR_SRC),
-             (unsigned)IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN, (unsigned)back, (unsigned)src,
-             (back & IWL8265_APMG_PS_CTRL_VAL_RESET_REQ) != 0u ? "set" : "clear");
-        klog(K_LOG_LEVEL_INFO,
-             "wifi: bring-up APMG_PS door CSR read-back: WADDR 0x%08x, WDAT 0x%08x, "
-             "RADDR 0x%08x (a write-only door register may read 0)",
-             (unsigned)waddr_back, (unsigned)wdat_back, (unsigned)raddr_back);
-        if (src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN &&
-            src != IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
-            klog(K_LOG_LEVEL_WARN,
-                 "wifi: bring-up APMG_PS source 0x%08x is outside VMAIN/VAUX (mask 0x%08x); "
-                 "iwlwifi writes VMAIN and does not read it back, continuing to the reset",
-                 (unsigned)src, (unsigned)IWL8265_APMG_PS_CTRL_MSK_PWR_SRC);
-        } else if (src == IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX) {
-            klog(K_LOG_LEVEL_INFO, "wifi: bring-up APMG_PS source is VAUX (0x%08x); continuing",
-                 (unsigned)src);
-        }
-    }
-
-    out->steps |= WIFI_8265_STEP_APMG;
-    return true;
-}
-
 /* --- the bring-up itself --------------------------------------------------- */
 
 /*
- * The order is the one of Linux v6.12 for an 8000-family card: the ownership
- * handshake, the move to D0A, the grant of MAC access (Linux grabs it around
- * every PRPH access), then the first PRPH word, the MAC reset and the identity. Facts from
- * iwl-csr.h, iwl-prph.h and pcie/trans.c; iwl-csr.h warns that CSR_EEPROM and CSR_OTP answer only
- * while the device is awake, so the words are read before MAC_ACCESS_REQ is released.
+ * The order is the one of Linux v6.12 for this card: the ownership handshake,
+ * the move to D0A, the grant of MAC access (Linux grabs it around every
+ * access), the MAC reset and the identity. The 8000 family has no APMG block
+ * (`apmg_not_supported`), so the APMG clock/L1/RF-kill/power words are not
+ * written at all - the 2.5 driver's step 4 was the wrong card's step. Facts
+ * from iwl-csr.h, cfg/8000.c and pcie/trans.c; iwl-csr.h warns that CSR_EEPROM
+ * and CSR_OTP answer only while the device is awake, so the words are read
+ * before MAC_ACCESS_REQ is released.
  */
 static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
 {
@@ -934,16 +756,16 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     }
 
     /* __iwl_trans_pcie_grab_nic_access: Linux takes MAC_ACCESS_REQ around
-     * every PRPH access - iwl_read_prph()/iwl_write_prph() grab it and return
-     * 0x5a5a5a5a when the card refuses. Grant it before the first door word,
-     * not after the APMG writes, and log the word that proved it. */
+     * every register access - iwl_read_prph()/iwl_write_prph() grab it and
+     * return 0x5a5a5a5a when the card refuses. Grant it before the reset and
+     * the identity reads, and log the word that proved it. */
     wifi_8265_csr_set_bits(io, IWL8265_CSR_GP_CNTRL, IWL8265_GP_MAC_ACCESS_REQ);
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC access request", IWL8265_GP_CLOCK_READY,
                         IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value,
                         &out->access_us)) {
         out->gp_cntrl = value;
         wifi_8265_bringup_reasonf(out,
-                                  "3/6 MAC access: GP_CNTRL 0x024 read 0x%08x, expected "
+                                  "3/5 MAC access: GP_CNTRL 0x024 read 0x%08x, expected "
                                   "CLOCK_READY 0x%08x after MAC_ACCESS_REQ",
                                   (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         wifi_8265_bringup_release(io);
@@ -952,14 +774,22 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     out->gp_cntrl = value;
     klog(K_LOG_LEVEL_INFO,
          "wifi: bring-up MAC access: CSR_GP_CNTRL 0x%08x (REQ %s, CLOCK_READY "
-         "%s) before any PRPH word",
+         "%s) before the reset",
          (unsigned)value, (value & IWL8265_GP_MAC_ACCESS_REQ) != 0u ? "set" : "clear",
          (value & IWL8265_GP_CLOCK_READY) != 0u ? "set" : "clear");
 
-    if (!wifi_8265_apmg_config(io, out)) {
-        wifi_8265_bringup_release(io);
-        return KERR_IO;
-    }
+    /*
+     * The 8265 is IWL_DEVICE_8265 of the 8000 family, whose config sets
+     * `apmg_not_supported` (cfg/8000.c:94). iwl_pcie_apm_init() then skips
+     * APMG_CLK_EN, L1_ACT_DIS and RFKILL (pcie/trans.c:355) and
+     * iwl_pcie_set_pwr() returns before touching APMG_PS_CTRL
+     * (pcie/trans.c:239). The 2.5 driver poked those addresses anyway, and
+     * the metal answered 0x03000004 - a word of a block this card does not
+     * have. Keep the fact in the log so nobody adds the step back.
+     */
+    klog(K_LOG_LEVEL_INFO,
+         "wifi: bring-up APMG: skipped - 8086:24fd is IWL_DEVICE_8265 (8000 family, "
+         "apmg_not_supported)");
 
     /* iwl_pcie_prepare_card_hw resets this family through CSR_RESET. The
      * clock drops while the bit is held and comes back when it is cleared. */
@@ -969,7 +799,7 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset", IWL8265_GP_CLOCK_READY,
                         IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
         wifi_8265_bringup_reasonf(out,
-                                  "5/6 MAC reset: GP_CNTRL 0x024 read 0x%08x, expected "
+                                  "4/5 MAC reset: GP_CNTRL 0x024 read 0x%08x, expected "
                                   "CLOCK_READY 0x%08x after CSR_RESET",
                                   (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         wifi_8265_bringup_release(io);
@@ -998,7 +828,7 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
                (unsigned)out->hw_rev, (unsigned)out->hw_if_config, (unsigned)out->eeprom,
                (unsigned)out->eeprom_gp, (unsigned)out->otp_gp);
         wifi_8265_bringup_reasonf(out,
-                                  "6/6 identity: HW_REV 0x%08x HW_IF 0x%08x EEPROM 0x%08x, "
+                                  "5/5 identity: HW_REV 0x%08x HW_IF 0x%08x EEPROM 0x%08x, "
                                   "expected live words (not 0/ff/55)",
                                   (unsigned)out->hw_rev, (unsigned)out->hw_if_config,
                                   (unsigned)out->eeprom);

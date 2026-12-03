@@ -136,6 +136,13 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 /*
  * APMG (power management) peripheral registers. Facts from iwl-prph.h
  * (Linux v6.12, GPL-2.0 OR BSD-3-Clause); names and offsets only.
+ *
+ * The 8265 is IWL_DEVICE_8265 of the 8000 family, whose config sets
+ * `apmg_not_supported` (cfg/8000.c:94): iwl_pcie_apm_init() skips these
+ * registers and iwl_pcie_set_pwr() returns before APMG_PS_CTRL. They stay
+ * here as the decoded facts of the block (and for a 7000-family card), but
+ * the 8265 bring-up must not write them - the metal read back a word of a
+ * block the card does not have.
  */
 #define IWL8265_APMG_BASE (IWL8265_PRPH_BASE + 0x3000u)
 #define IWL8265_APMG_CLK_CTRL_REG (IWL8265_APMG_BASE + 0x0000u)
@@ -152,7 +159,8 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 /* Power source selection in APMG_PS_CTRL_REG. iwl-prph.h (Linux v6.12)
  * names exactly two values: VMAIN 0x00000000 and VAUX 0x02000000 under the
  * 0x03000000 mask. There is no "force" bit in this register; iwlwifi writes
- * the source once in iwl_pcie_set_pwr() and never reads it back. */
+ * the source once in iwl_pcie_set_pwr() and never reads it back. The 8265
+ * does not call that function at all (see above). */
 #define IWL8265_APMG_PS_CTRL_MSK_PWR_SRC 0x03000000u
 #define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN 0x00000000u
 #define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX 0x02000000u
