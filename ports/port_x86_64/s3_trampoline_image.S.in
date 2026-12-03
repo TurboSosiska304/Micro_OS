@@ -1,0 +1,13 @@
+/*
+ * Micro OS — the S3 resume trampoline as bytes of the kernel image.
+ * Generated; the bytes are never typed twice.
+ */
+    .section .rodata.s3_trampoline, "a", @progbits
+    .balign 4096
+    .global port_x86_64_s3_trampoline_image
+port_x86_64_s3_trampoline_image:
+    .incbin "@S3_TRAMPOLINE_BIN@"
+    .global port_x86_64_s3_trampoline_image_end
+port_x86_64_s3_trampoline_image_end:
+
+    .section .note.GNU-stack, "", @progbits

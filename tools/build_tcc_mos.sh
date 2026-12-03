@@ -68,7 +68,7 @@ GCC_INC=$(gcc -print-file-name=include)
 CFLAGS="-Os -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -march=x86-64 \
 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wall -Wextra \
 -Wno-unused-parameter -Wno-sign-compare -Wno-pointer-sign -Wno-unused-function \
--Wno-missing-field-initializers -Wno-implicit-fallthrough -Wno-old-style-declaration \
+-Wno-missing-field-initializers -Wno-implicit-fallthrough -Wno-old-style-declaration -Wno-implicit-function-declaration \
 -nostdinc -isystem $INC -isystem $GCC_INC -I$WORK -I$INC -I$WT/components/kernel/include \
 -DMICROOS_USERLAND -DTCC_TARGET_X86_64 -DCONFIG_TCC_STATIC=1 -DCONFIG_TCC_BACKTRACE=0 \
 -DCONFIG_TCC_BCHECK=0 -DCONFIG_TCC_SEMLOCK=0 -DCONFIG_TCC_OUTPUT_MOX=1"
