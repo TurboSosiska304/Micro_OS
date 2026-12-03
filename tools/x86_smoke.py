@@ -1133,9 +1133,26 @@ def run_machine(loader: str, kernel: str, image: str, timeout: float, commands: 
     transcript = b""
     sent = 0
     deadline = time.monotonic() + timeout
+    # The guard of a step: if a command takes longer than this, the machine
+    # is stuck (a hang, a deadlock, a loop with no prompt) and the smoke
+    # must name the command and the tail of the console instead of waiting
+    # for the whole timeout in silence.
+    step_timeout = 60.0
+    step_deadline = deadline
+    last_step = -1
 
     try:
         while time.monotonic() < deadline:
+            now = time.monotonic()
+            if now >= step_deadline:
+                stuck = lines[sent - 1] if 0 < sent <= len(lines) else "<boot>"
+                tail = transcript[-500:].decode("utf-8", errors="replace")
+                transcript += (
+                    f"\n[smoke] step timed out after {step_timeout:.0f} s: {stuck!r}\n"
+                    f"[smoke] last 500 bytes:\n{tail}\n"
+                ).encode("utf-8", errors="replace")
+                break
+
             ready, _, _ = select.select([fd], [], [], 0.1)
             if not ready:
                 continue
@@ -1156,6 +1173,8 @@ def run_machine(loader: str, kernel: str, image: str, timeout: float, commands: 
                 process.stdin.write((lines[sent] + "\n").encode("ascii"))
                 process.stdin.flush()
                 sent += 1
+                last_step = sent
+                step_deadline = min(deadline, time.monotonic() + step_timeout)
 
             # The prompt after the last command means its answer is done.
             if prompts > len(lines):
