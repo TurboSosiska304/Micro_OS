@@ -1048,6 +1048,12 @@ def check_sources(root: str, report: Report, files: list) -> None:
             not_utf8.append(name)
             continue
 
+        # A patch is data, not source: its whitespace (a tab, an empty context
+        # line, a trailing blank) is what makes it apply, so the style rules of
+        # the sources do not reach it.
+        if name.endswith(".patch"):
+            continue
+
         if b"\r\n" in data:
             crlf.append(name)
 
