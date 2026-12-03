@@ -693,6 +693,14 @@ static void invlpg(k_u64_t vaddr)
     __asm__ volatile("invlpg (%0)" : : "r"(vaddr) : "memory");
 }
 
+void port_x86_64_paging_s3_trampoline_set_executable(bool executable)
+{
+    k_u64_t flags = executable ? PTE_PRESENT : (PTE_PRESENT | PTE_WRITABLE | PTE_NX);
+
+    g_kernel_low_pt[S3_TRAMPOLINE_PAGE] = ((k_u64_t)S3_TRAMPOLINE_PAGE << PAGE_SHIFT) | flags;
+    invlpg((k_u64_t)S3_TRAMPOLINE_PAGE << PAGE_SHIFT);
+}
+
 static k_u8_t pat_entry(k_u64_t value, k_u32_t index)
 {
     return (k_u8_t)((value >> (index * 8u)) & PAT_TYPE_MASK);
@@ -1013,11 +1021,11 @@ void port_x86_64_paging_init(void)
             flags = PTE_PRESENT;
         } else if (index == S3_TRAMPOLINE_PAGE) {
             /*
-             * The S3 trampoline is installed at suspend time (after paging is
-             * on), so the page must be writable for the copy and executable for
-             * the real-mode resume jump. The context page 10 stays writable NX.
+             * The S3 trampoline is data at boot (W+NX). It becomes R+X only
+             * while the suspend path installs the real-mode resume code, and
+             * goes back to W+NX after resume/install.
              */
-            flags = PTE_PRESENT | PTE_WRITABLE;
+            flags = PTE_PRESENT | PTE_WRITABLE | PTE_NX;
         }
 
         g_kernel_low_pt[index] = ((k_u64_t)index << PAGE_SHIFT) | flags;

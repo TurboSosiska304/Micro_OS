@@ -3226,9 +3226,14 @@ static int s3_install_trampoline(void)
         return KERR_INVAL;
     }
 
+    /* W+NX while copying, then R+X for the real-mode resume. */
+    port_x86_64_paging_s3_trampoline_set_executable(false);
     __builtin_memcpy((void *)(uintptr_t)S3_WAKE_CODE_PHYS, port_x86_64_s3_trampoline_image, bytes);
+    port_x86_64_paging_s3_trampoline_set_executable(true);
+
     if (port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS) != 0) {
         kerror("x86-64: S3 waking vector is not set, S3 is not available");
+        port_x86_64_paging_s3_trampoline_set_executable(false);
         return KERR_NOTSUP;
     }
 
@@ -3344,6 +3349,9 @@ static void port_x86_64_gpu_present_reinit(void)
 
 int k_port_suspend_restore(void)
 {
+    /* The trampoline is data again after the wake/install path. */
+    port_x86_64_paging_s3_trampoline_set_executable(false);
+
     /*
      * S3 resume loses the hardware state: reinit interrupt controllers,
      * timers and re-read the wall clock from RTC.
