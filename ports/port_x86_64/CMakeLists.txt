@@ -633,6 +633,7 @@ add_libc_program(poll SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
 add_libc_program(mmap SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
                               "${LIBC_USER_DIR}/src/stat.c")
 add_libc_program(big)
+add_libc_program(bigmap SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c" "${LIBC_USER_DIR}/src/time.c" "${LIBC_USER_DIR}/src/stat.c")
 add_libc_program(fbtest SOURCES "${LIBC_USER_DIR}/src/usleep.c"
                                "${LIBC_USER_DIR}/src/unistd_ext.c"
                                "${LIBC_USER_DIR}/src/stat.c")
