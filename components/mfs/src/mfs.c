@@ -5103,8 +5103,8 @@ static int mfs_recover_pending(void)
     }
 
     if (report.fixed != 0u || report.errors != 0u) {
-        kinfo("mfs: the mount repaired the volume, %u change(s), %u left",
-              (unsigned)report.fixed, (unsigned)report.errors);
+        kinfo("mfs: the mount repaired the volume, %u change(s), %u left", (unsigned)report.fixed,
+              (unsigned)report.errors);
     }
 
     return MFS_OK;
