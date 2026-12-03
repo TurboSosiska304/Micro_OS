@@ -77,6 +77,16 @@ void port_x86_64_pci_enable(const struct port_x86_64_pci_device *device, k_u16_t
     (void)bits;
 }
 
+const struct port_x86_64_info *port_x86_64_info(void) __attribute__((weak));
+
+const struct port_x86_64_info *port_x86_64_info(void)
+{
+    static struct port_x86_64_info info;
+
+    memset(&info, 0, sizeof(info));
+    return &info;
+}
+
 bool port_x86_64_pci_find(k_u16_t vendor, k_u16_t device, struct port_x86_64_pci_device *found)
     __attribute__((weak));
 

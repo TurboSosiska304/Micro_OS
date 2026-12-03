@@ -173,6 +173,7 @@ int kshell_register_time(void);
 
 /* Register `gpuring`, the GPU ring simulator contract (G8). */
 int kshell_register_gpuring(void);
+int kshell_register_ringtest(void);
 
 /*
  * A moment of the wall clock as a line of `date` - `YYYY-MM-DD HH:MM:SS` -

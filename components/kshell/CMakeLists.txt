@@ -16,6 +16,7 @@ set(MICRO_OS_KSHELL_SRCS
     "src/kshell_memtest.c"
     "src/kshell_mfetch.c"
     "src/kshell_gpuring.c"
+    "src/kshell_ringtest.c"
     "src/kshell_pipe.c"
 )
 

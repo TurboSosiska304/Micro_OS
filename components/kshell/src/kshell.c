@@ -1408,6 +1408,7 @@ int kshell_init(void)
     rc |= kshell_register_mfetch();
     rc |= kshell_register_time();
     rc |= kshell_register_gpuring();
+    rc |= kshell_register_ringtest();
 
     return rc;
 }
