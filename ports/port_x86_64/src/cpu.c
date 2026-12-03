@@ -354,6 +354,17 @@ static const void *acpi_readable(k_u64_t address)
 }
 
 /*
+ * The readable view of a physical address of the ACPI area: identity-mapped
+ * when the port has the page, or the single 2 MiB window of the top 2 GiB
+ * otherwise. The pointer is valid until the next call - the window is one
+ * page at a time, the same reason the FADT is copied in src/acpi.c.
+ */
+const void *port_x86_64_acpi_readable(k_u64_t address)
+{
+    return acpi_readable(address);
+}
+
+/*
  * The table with a signature, for the parts of the port that are not the
  * processors: the FADT of the power (src/acpi.c). The walk is the one of
  * madt_read() below, written once more rather than folded into it because
