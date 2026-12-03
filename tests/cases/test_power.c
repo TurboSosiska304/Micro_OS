@@ -201,6 +201,16 @@ static void test_power_sleep_not_supported(void)
     KT_CHECK_INT_EQ(k_power_sleep(1), KERR_NOTSUP);
 }
 
+/*
+ * The sleep an uninitialised port cannot take is a refusal, not a page
+ * fault: the host port has no fake S3 wired and must answer KERR_NOTSUP.
+ */
+static void test_power_sleep_uninitialised_port_refused(void)
+{
+    port_host_sleep_set_fake(false);
+    KT_CHECK_INT_EQ(k_power_sleep(10), KERR_NOTSUP);
+}
+
 static void test_power_failed_s5_leaves_machine_alive(void)
 {
     int rc;
@@ -225,5 +235,6 @@ void test_power(void)
     test_power_host_not_supported();
     test_power_sleep_fake();
     test_power_sleep_not_supported();
+    test_power_sleep_uninitialised_port_refused();
     test_power_failed_s5_leaves_machine_alive();
 }
