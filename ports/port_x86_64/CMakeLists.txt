@@ -565,7 +565,6 @@ microos_userland_library(microos_user_gfx3d
     INCLUDES "${GFX3D_DIR}/include"
 )
 
-add_libc_program(cc)
 add_libc_program(echo)
 add_libc_program(mkdir)
 add_libc_program(mv)

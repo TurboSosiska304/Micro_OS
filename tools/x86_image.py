@@ -83,7 +83,6 @@ PROGRAMS = [
     # at once and the smoke test reads the number of each of them.
     "fpu2",
     "cat",
-    "cc",
     "tcc",
     "echo",
     "streams",

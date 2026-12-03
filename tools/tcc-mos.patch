@@ -1,6 +1,6 @@
-diff -ruN '--exclude=.git' tcc-src/config.h tcc-mos/config.h
---- tcc-src/config.h        1970-01-01 03:00:00.000000000 +0300
-+++ tcc-mos/config.h        2026-12-03 16:25:49.641037102 +0300
+diff -ruN '--exclude=.git' tcc-patch-src/config.h tcc-patch-mos/config.h
+--- tcc-patch-src/config.h	1970-01-01 03:00:00.000000000 +0300
++++ tcc-patch-mos/config.h	2026-12-03 17:52:52.245434790 +0300
 @@ -0,0 +1,15 @@
 +#ifndef CONFIG_H
 +#define CONFIG_H
@@ -17,20 +17,49 @@ diff -ruN '--exclude=.git' tcc-src/config.h tcc-mos/config.h
 +#define CONFIG_TCC_SYSINCLUDEPATHS "/usr/include:/usr/lib/tcc/include"
 +#define CONFIG_TCC_ELFINTERP "/lib/ld-musl-x86_64.so.1"
 +#endif
-diff -ruN '--exclude=.git' tcc-src/libtcc.c tcc-mos/libtcc.c
---- tcc-src/libtcc.c        2026-12-03 16:11:24.182227297 +0300
-+++ tcc-mos/libtcc.c        2026-12-03 16:25:55.311774245 +0300
-@@ -989,6 +989,9 @@
+diff -ruN '--exclude=.git' tcc-patch-src/libtcc.c tcc-patch-mos/libtcc.c
+--- tcc-patch-src/libtcc.c	2026-12-03 16:11:24.182227297 +0300
++++ tcc-patch-mos/libtcc.c	2026-12-03 17:52:52.254711491 +0300
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ /*
+  *  TCC - Tiny C Compiler
+  *
+@@ -708,6 +709,11 @@
+ PUB_FUNC int _tcc_error_noabort(const char *fmt, ...)
+ {
+     va_list ap;
++    char _buf[512]; int _n;
++    va_start(ap, fmt);
++    _n = vsnprintf(_buf, sizeof(_buf), fmt, ap);
++    va_end(ap);
++    if (_n > 0) { write(2, "TCCERR: ", 8); write(2, _buf, _n < (int)sizeof(_buf)?_n:(int)sizeof(_buf)-1); write(2, "\n", 1); }
+     va_start(ap, fmt);
+     error1(ERROR_NOABORT, fmt, ap);
+     va_end(ap);
+@@ -718,6 +724,11 @@
+ PUB_FUNC void _tcc_error(const char *fmt, ...)
+ {
+     va_list ap;
++    char _buf[512]; int _n;
++    va_start(ap, fmt);
++    _n = vsnprintf(_buf, sizeof(_buf), fmt, ap);
++    va_end(ap);
++    if (_n > 0) { write(2, "TCCERR: ", 8); write(2, _buf, _n < (int)sizeof(_buf)?_n:(int)sizeof(_buf)-1); write(2, "\n", 1); }
+     va_start(ap, fmt);
+     error1(ERROR_ERROR, fmt, ap);
+     exit(1);
+@@ -989,6 +1000,9 @@
          s->output_format = TCC_OUTPUT_FORMAT_ELF;
          return 0;
      }
 +#ifdef CONFIG_TCC_OUTPUT_MOX
 +    s->output_format = TCC_OUTPUT_FORMAT_MOX;
 +#endif
-
+ 
      if (!s->nostdlib_paths)
          tcc_add_library_path(s, CONFIG_TCC_LIBPATHS);
-@@ -1466,6 +1469,8 @@
+@@ -1466,6 +1480,8 @@
                  s->output_format = TCC_OUTPUT_FORMAT_ELF;
              else if (0==strcmp("binary", o.arg))
                  s->output_format = TCC_OUTPUT_FORMAT_BINARY;
@@ -39,13 +68,13 @@ diff -ruN '--exclude=.git' tcc-src/libtcc.c tcc-mos/libtcc.c
  #if defined TCC_TARGET_COFF
              else if (0==strcmp("coff", o.arg))
                  s->output_format = TCC_OUTPUT_FORMAT_COFF;
-diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
---- tcc-src/tccelf.c        2026-12-03 16:11:24.182960419 +0300
-+++ tcc-mos/tccelf.c        2026-12-03 16:25:26.011620489 +0300
-@@ -3224,11 +3224,166 @@
+diff -ruN '--exclude=.git' tcc-patch-src/tccelf.c tcc-patch-mos/tccelf.c
+--- tcc-patch-src/tccelf.c	2026-12-03 16:11:24.182960419 +0300
++++ tcc-patch-mos/tccelf.c	2026-12-03 18:23:29.055687127 +0300
+@@ -3224,11 +3224,205 @@
      return ret;
  }
-
+ 
 +
 +/* --- Micro OS MOX1 output ----------------------------------------------- */
 +/* A MOX1 image is the format the x86-64 port loads (kernel/exec.h): a
@@ -75,10 +104,6 @@ diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
 +{
 +    int i, ret = -1;
 +    Section *s;
-+    Section *text_sec = text_section;
-+    Section *data_sec = data_section;
-+    Section *rodata_sec = s1->sections[rodata_section->sh_num];
-+    Section *bss_sec = bss_section;
 +    unsigned int base = 0x10000000u; /* PORT_X86_64_USER_BASE */
 +    unsigned int text_addr, text_size, text_aligned;
 +    unsigned int data_addr, data_size, data_aligned;
@@ -97,46 +122,71 @@ diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
 +    version_add(s1);
 +    set_sec_sizes(s1);
 +
-+    /* Simple contiguous layout for MOX1: text at base+header, padded to
-+     * a page boundary (W^X: text is rx, data rw nx), data+rodata after,
-+     * bss after data. */
++    /* Layout: all SHF_ALLOC|SHF_EXECINSTR sections form text (RX),
++     * all SHF_ALLOC|SHF_WRITE !NOBITS + SHF_ALLOC read-only !EXECINSTR
++     * form data (RW, like mkprog puts rodata with data), all SHF_ALLOC
++     * NOBITS SHF_WRITE form bss. */
 +    text_addr = base + MOX_HEADER_SIZE;
-+    text_size = (unsigned int)text_sec->data_offset;
++    text_size = 0;
++    for (i = 1; i < s1->nb_sections; i++) {
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if ((s->sh_flags & SHF_EXECINSTR) == 0) continue;
++        s->sh_addr = text_addr + text_size;
++        text_size += (unsigned int)s->data_offset;
++        text_size = mox_align_up(text_size, 16u);
++    }
 +    text_aligned = mox_align_up(text_size, 16u);
-+    /* text_end must be page-aligned */
 +    if (((text_addr + text_aligned) % MOX_PAGE_SIZE) != 0)
 +        text_aligned = mox_align_up(text_addr + text_aligned, MOX_PAGE_SIZE) - text_addr;
 +
-+    data_size = (unsigned int)data_sec->data_offset;
-+    /* rodata follows data */
-+    if (rodata_sec && rodata_sec->data_offset) {
-+        data_size = (unsigned int)(data_sec->data_offset + rodata_sec->data_offset);
++    data_addr = text_addr + text_aligned;
++    data_size = 0;
++    /* RW data (not NOBITS) first */
++    for (i = 1; i < s1->nb_sections; i++) {
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if (s->sh_flags & SHF_EXECINSTR) continue;
++        if (s->sh_type == SHT_NOBITS) continue;
++        if (!(s->sh_flags & SHF_WRITE)) continue;
++        s->sh_addr = data_addr + data_size;
++        data_size += (unsigned int)s->data_offset;
++        data_size = mox_align_up(data_size, 16u);
++    }
++    /* then read-only alloc (rodata) */
++    for (i = 1; i < s1->nb_sections; i++) {
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if (s->sh_flags & SHF_EXECINSTR) continue;
++        if (s->sh_type == SHT_NOBITS) continue;
++        if (s->sh_flags & SHF_WRITE) continue;
++        s->sh_addr = data_addr + data_size;
++        data_size += (unsigned int)s->data_offset;
++        data_size = mox_align_up(data_size, 16u);
 +    }
 +    data_aligned = mox_align_up(data_size, 16u);
-+    bss_size = (unsigned int)bss_sec->data_offset;
-+    bss_size = mox_align_up(bss_size, 4u);
 +
-+    data_addr = text_addr + text_aligned;
-+    text_sec->sh_addr = text_addr;
-+    data_sec->sh_addr = data_addr;
-+    if (rodata_sec)
-+        rodata_sec->sh_addr = data_addr + data_sec->data_offset;
-+    bss_sec->sh_addr = data_addr + data_aligned;
-+
-+    /* Other allocated sections: place after bss (rare in simple programs). */
-+    {
-+        unsigned int other = bss_sec->sh_addr + bss_size;
-+        for (i = 1; i < s1->nb_sections; i++) {
-+            s = s1->sections[i];
-+            if (s == text_sec || s == data_sec || s == rodata_sec || s == bss_sec)
-+                continue;
-+            if (!(s->sh_flags & SHF_ALLOC))
-+                continue;
-+            other = mox_align_up(other, s->sh_addralign ? (unsigned int)s->sh_addralign : 1u);
-+            s->sh_addr = other;
-+            other += (unsigned int)s->data_offset;
-+        }
++    bss_size = 0;
++    for (i = 1; i < s1->nb_sections; i++) {
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if (!(s->sh_type == SHT_NOBITS)) continue;
++        if (!(s->sh_flags & SHF_WRITE)) continue;
++        s->sh_addr = data_addr + data_aligned + bss_size;
++        bss_size += (unsigned int)s->data_offset;
++        bss_size = mox_align_up(bss_size, 16u);
 +    }
++    /* any other ALLOC NOBITS non-write? rare, put in bss */
++    for (i = 1; i < s1->nb_sections; i++) {
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if (!(s->sh_type == SHT_NOBITS)) continue;
++        if (s->sh_flags & SHF_WRITE) continue;
++        s->sh_addr = data_addr + data_aligned + bss_size;
++        bss_size += (unsigned int)s->data_offset;
++        bss_size = mox_align_up(bss_size, 16u);
++    }
++    bss_size = mox_align_up(bss_size, 4u);
 +
 +    /* Relocate with our addresses. */
 +    relocate_syms(s1, s1->symtab, 0);
@@ -159,8 +209,10 @@ diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
 +                entry_addr = (unsigned int)sym->st_value;
 +        }
 +    }
-+    if (entry_addr < text_addr || entry_addr >= text_addr + text_size) {
-+        tcc_error_noabort("MOX: entry point out of .text");
++    if (entry_addr < text_addr || entry_addr >= text_addr + text_aligned) {
++        char _mb[128];
++        sprintf(_mb, "MOX: entry 0x%x outside text 0x%x..0x%x", entry_addr, text_addr, text_addr + text_aligned);
++        tcc_error_noabort("%s", _mb);
 +        return -1;
 +    }
 +    entry = entry_addr - base;
@@ -179,12 +231,27 @@ diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
 +
 +    text_off = MOX_HEADER_SIZE;
 +    data_off = MOX_HEADER_SIZE + text_aligned;
-+    if (text_sec->data_offset)
-+        memcpy(image + text_off, text_sec->data, text_sec->data_offset);
-+    if (data_sec->data_offset)
-+        memcpy(image + data_off, data_sec->data, data_sec->data_offset);
-+    if (rodata_sec && rodata_sec->data_offset)
-+        memcpy(image + data_off + data_sec->data_offset, rodata_sec->data, rodata_sec->data_offset);
++    /* copy text sections */
++    for (i = 1; i < s1->nb_sections; i++) {
++        unsigned int off;
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if ((s->sh_flags & SHF_EXECINSTR) == 0) continue;
++        off = (unsigned int)s->sh_addr - text_addr;
++        if (s->data_offset && off + (unsigned int)s->data_offset <= text_aligned)
++            memcpy(image + text_off + off, s->data, s->data_offset);
++    }
++    /* copy data+rodata sections */
++    for (i = 1; i < s1->nb_sections; i++) {
++        unsigned int off;
++        s = s1->sections[i];
++        if (!(s->sh_flags & SHF_ALLOC)) continue;
++        if (s->sh_flags & SHF_EXECINSTR) continue;
++        if (s->sh_type == SHT_NOBITS) continue;
++        off = (unsigned int)s->sh_addr - data_addr;
++        if (s->data_offset && off + (unsigned int)s->data_offset <= data_aligned)
++            memcpy(image + data_off + off, s->data, s->data_offset);
++    }
 +
 +    fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0755);
 +    if (fd < 0 || write(fd, image, image_size) != (ssize_t)image_size) {
@@ -194,6 +261,7 @@ diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
 +        return -1;
 +    }
 +    close(fd);
++    chmod(filename, 0755);
 +    tcc_free(image);
 +    ret = 0;
 +    return ret;
@@ -209,26 +277,26 @@ diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
      if (s->output_type == TCC_OUTPUT_OBJ)
          return elf_output_obj(s, filename);
  #ifdef TCC_TARGET_PE
-diff -ruN '--exclude=.git' tcc-src/tcc.h tcc-mos/tcc.h
---- tcc-src/tcc.h        2026-12-03 16:11:24.182960419 +0300
-+++ tcc-mos/tcc.h        2026-12-03 16:23:33.396996187 +0300
+diff -ruN '--exclude=.git' tcc-patch-src/tcc.h tcc-patch-mos/tcc.h
+--- tcc-patch-src/tcc.h	2026-12-03 16:11:24.182960419 +0300
++++ tcc-patch-mos/tcc.h	2026-12-03 17:52:52.246061625 +0300
 @@ -1534,6 +1534,7 @@
-
+ 
  #define TCC_OUTPUT_FORMAT_ELF    0 /* default output format: ELF */
  #define TCC_OUTPUT_FORMAT_BINARY 1 /* binary image output */
 +#define TCC_OUTPUT_FORMAT_MOX    3 /* Micro OS MOX1 image */
  #define TCC_OUTPUT_FORMAT_COFF   2 /* COFF */
  #define TCC_OUTPUT_DYN           TCC_OUTPUT_DLL
-
-diff -ruN '--exclude=.git' tcc-src/x86_64-link.c tcc-mos/x86_64-link.c
---- tcc-src/x86_64-link.c        2026-12-03 16:11:24.193517336 +0300
-+++ tcc-mos/x86_64-link.c        2026-12-03 16:22:45.403737907 +0300
+ 
+diff -ruN '--exclude=.git' tcc-patch-src/x86_64-link.c tcc-patch-mos/x86_64-link.c
+--- tcc-patch-src/x86_64-link.c	2026-12-03 16:11:24.193517336 +0300
++++ tcc-patch-mos/x86_64-link.c	2026-12-03 17:52:52.246287763 +0300
 @@ -12,7 +12,7 @@
-
+ 
  #define R_NUM       R_X86_64_NUM
-
+ 
 -#define ELF_START_ADDR 0x400000
 +#define ELF_START_ADDR 0x10000000
  #define ELF_PAGE_SIZE  0x1000
-
+ 
  #define PCRELATIVE_DLLPLT 1
