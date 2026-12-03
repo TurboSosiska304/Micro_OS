@@ -42,8 +42,12 @@ int main(int argc, char *const argv[], char *const envp[])
             return ULIBC_EXIT_FAILURE;
         }
 
-        printf("gpuring: %u ops x %lu batches in %lu ms, fences ok\n", (unsigned)GPURING_ELEMS, n,
-               (unsigned long)ms);
+        /* The line says whose maths it was: the ring is real, the device is
+         * the simulator of this build, so the numbers come from the CPU. A
+         * number that does not name its source is a lie by omission. */
+        printf("gpuring: %u ops x %lu batches in %lu ms, fences ok "
+               "(simulated device: the cpu did the maths)\n",
+               (unsigned)GPURING_ELEMS, n, (unsigned long)ms);
     }
 
     return ULIBC_EXIT_SUCCESS;
