@@ -231,4 +231,7 @@ void test_gpu_ring(void)
     test_gpu_ring_wrap();
     test_gpu_ring_timeout();
     test_gpu_ring_order();
+
+    /* The lock the ring took lazily does not outlive the test. */
+    k_gpu_ring_shutdown();
 }

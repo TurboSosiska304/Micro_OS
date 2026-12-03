@@ -146,6 +146,9 @@ def stage_tree(stage: str, loader: str, kernel: str, root: str, bootloader: str,
 
     copy_file(loader, os.path.join(stage, "boot", "loader32.elf"))
     copy_file(kernel, os.path.join(stage, "boot", "microos64.bin"))
+    ksmap = os.path.join(os.path.dirname(kernel), "microos64.map")
+    if os.path.isfile(ksmap):
+        copy_file(ksmap, os.path.join(stage, "boot", "microos64.map"))
     copy_file(root, os.path.join(stage, "boot", "root.img"))
 
     if bootloader == "grub":

@@ -1293,12 +1293,16 @@ static void test_buffer_validation(void)
          */
         {
             static const char word[] = "x";
-            char *many[16];
+            /* One word more than the frame holds, and the NULL that ends a
+             * vector: the array must be long enough for both, or the kernel's
+             * walk of the vector reads past it (the sanitizer said so). */
+            char *many[18];
             k_size_t i;
 
-            for (i = 0; i < 16u; i++) {
+            for (i = 0; i < 17u; i++) {
                 many[i] = (char *)word;
             }
+            many[17] = NULL;
 
             KT_CHECK_INT_EQ(ksys_execve("/edge.txt", many), KERR_TOOBIG);
         }

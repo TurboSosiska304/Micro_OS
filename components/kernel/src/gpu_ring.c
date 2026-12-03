@@ -637,3 +637,13 @@ int k_gpu_ring_run_test(k_u32_t batches, k_u32_t *elapsed_ms)
     kmm_free(dst);
     return 0;
 }
+
+/*
+ * The ring of a machine that is going away, or of a test that is done: the
+ * lock the ring took lazily is given back, so a leak checker does not count a
+ * mutex that outlived the thing it protected.
+ */
+void k_gpu_ring_shutdown(void)
+{
+    (void)k_mutex_destroy(&g_ring.lock);
+}
