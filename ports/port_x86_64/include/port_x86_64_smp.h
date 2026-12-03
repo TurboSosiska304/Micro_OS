@@ -83,6 +83,12 @@ k_u32_t port_x86_64_smp_failures(void);
 int port_x86_64_smp_register(void);
 
 /*
+ * Re-bring-up application processors after S3 resume. The BSP is already
+ * back; APs lost their state and must be sent INIT/SIPI again.
+ */
+void port_x86_64_smp_resume(void);
+
+/*
  * The first C of an application processor (src/smp.c). The trampoline of the
  * port jumps here with the number of the core in RDI; it never returns.
  */

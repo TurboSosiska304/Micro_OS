@@ -337,6 +337,15 @@ void port_x86_64_nvme_quiesce(void)
     (void)nvme_wait_ready(false);
 }
 
+void port_x86_64_nvme_reinit(void)
+{
+    if (g_regs == NULL) {
+        return;
+    }
+
+    kwarn("nvme0: S3 resume reinit is not implemented, the controller stays down");
+}
+
 /* --- the submission and the completion of one command --------------------- */
 
 /*

@@ -453,18 +453,20 @@ static bool ap_start(k_u32_t cpu)
 
     ap_phase(cpu, AP_PHASE_TRAMPOLINE, 0u, true);
 
-    block = (k_u8_t *)k_port_alloc(AP_STACK_BYTES, false);
-
+    block = g_ap_stacks[cpu];
     if (block == NULL) {
-        kinfo("x86-64: ap cpu %u apic 0x%x: no 64 KiB stack", (unsigned)cpu, (unsigned)apic_id);
-        ap_phase(cpu, AP_PHASE_PARAMS, 0u, false);
-        return false;
+        block = (k_u8_t *)k_port_alloc(AP_STACK_BYTES, false);
+        if (block == NULL) {
+            kinfo("x86-64: ap cpu %u apic 0x%x: no 64 KiB stack", (unsigned)cpu, (unsigned)apic_id);
+            ap_phase(cpu, AP_PHASE_PARAMS, 0u, false);
+            return false;
+        }
+
+        g_ap_stacks[cpu] = block;
     }
 
     /* A stack that has never been used reads better as zeros in a dump. */
     memset(block, 0, AP_STACK_BYTES);
-
-    g_ap_stacks[cpu] = block;
     g_ap_stack_top[cpu] = ((k_u64_t)(uintptr_t)block + AP_STACK_BYTES) & ~(k_u64_t)15u;
 
     ap_params_write(cpu);
@@ -586,6 +588,66 @@ void port_x86_64_smp_init(void)
 
     g_failures = (available > started) ? available - started : 0u;
     g_checked_in = started;
+}
+
+void port_x86_64_smp_resume(void)
+{
+    k_u32_t available;
+    k_u32_t count;
+    k_u32_t cpu;
+    k_u32_t started = 1;
+
+    if (!g_smp_init_done) {
+        return;
+    }
+
+    available = port_x86_64_cpu_available();
+    count = (available < KERNEL_CPUS_MAX) ? available : KERNEL_CPUS_MAX;
+
+    /* Hold APs at the gate until every accepted core is marked online. */
+    __atomic_store_n(&g_released, false, __ATOMIC_RELEASE);
+
+    for (cpu = 1u; cpu < count; cpu++) {
+        __atomic_store_n(&g_reached[cpu], false, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_online[cpu], false, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_apic_ok[cpu], false, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_timer_ok[cpu], false, __ATOMIC_RELEASE);
+        g_ap_bringup[cpu].apic_id = port_x86_64_cpu_apic_id(cpu);
+        g_ap_bringup[cpu].phase = AP_PHASE_NONE;
+        g_ap_bringup[cpu].seen_id = 0u;
+        g_ap_bringup[cpu].ok = false;
+    }
+
+    if (!port_x86_64_apic_present()) {
+        g_checked_in = 1;
+        g_failures = (available > 1u) ? available - 1u : 0u;
+        __atomic_store_n(&g_released, true, __ATOMIC_RELEASE);
+        return;
+    }
+
+    for (cpu = 1; cpu < count; cpu++) {
+        k_u32_t seen;
+
+        if (!ap_start(cpu)) {
+            continue;
+        }
+
+        seen = __atomic_load_n(&g_ap_bringup[cpu].seen_id, __ATOMIC_ACQUIRE);
+        if (seen != g_ap_bringup[cpu].apic_id) {
+            kinfo("x86-64: ap cpu %u apic 0x%x answered as 0x%x after S3, not accepted",
+                  (unsigned)cpu, (unsigned)g_ap_bringup[cpu].apic_id, (unsigned)seen);
+            ap_phase(cpu, AP_PHASE_ACCEPTED, 0u, false);
+            continue;
+        }
+
+        __atomic_store_n(&g_online[cpu], true, __ATOMIC_RELEASE);
+        ap_phase(cpu, AP_PHASE_ACCEPTED, 0u, true);
+        started++;
+    }
+
+    g_failures = (available > started) ? available - started : 0u;
+    g_checked_in = started;
+    __atomic_store_n(&g_released, true, __ATOMIC_RELEASE);
 }
 
 /*
@@ -1508,6 +1570,7 @@ void port_x86_64_smp_init(void)
 }
 
 void port_x86_64_smp_release(void) {}
+void port_x86_64_smp_resume(void) {}
 
 /* A one-core build sends no IPI, so there is no trampoline to install and no
  * bring-up to replay. The kernel still calls both steps of the boot. */
