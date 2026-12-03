@@ -84,6 +84,7 @@ PROGRAMS = [
     # at once and the smoke test reads the number of each of them.
     "fpu2",
     "cat",
+    "tcc",
     "echo",
     "streams",
     "truncate",
@@ -279,6 +280,16 @@ input:close()
 os.remove("/hello.txt")
 print("lua: os.time", os.time() >= 0)
 print("lua: string", ("abc"):upper(), string.rep("x", 3))
+"""
+
+# The C program of the on-device compiler gate: compiled on MOS by /bin/cc.
+HELLO_C = """#include <stdio.h>
+
+int main(void)
+{
+    puts("Hello, world");
+    return 0;
+}
 """
 
 # The dumper of the test of zstd: the bytes of a file as hexadecimal pairs on
@@ -1077,6 +1088,79 @@ def build_ext2_image(
 # --- the image of the machine -------------------------------------------
 
 
+
+def sdk_entries(worktree: str, build_dir: str) -> list:
+    """The MOS C SDK in /usr: headers, libc.a, crt0.o, program.ld.
+
+    The compiler on the machine (tcc) needs these to compile a program. The
+    headers and the library are the same sources the tree builds; nothing of
+    tcc itself lives here (LGPL, ADR 0025).
+    """
+    wt = os.path.abspath(worktree)
+    sdk_build = os.path.join(build_dir, "cc-sdk")
+    inc = os.path.join(sdk_build, "include")
+    os.makedirs(os.path.join(inc, "kernel"), exist_ok=True)
+    os.makedirs(os.path.join(sdk_build, "obj"), exist_ok=True)
+
+    # Headers: ulibc user headers + kernel ABI headers + prog.h
+    src_inc = os.path.join(wt, "components/libc/user/include")
+    for root, dirs, files in os.walk(src_inc):
+        rel = os.path.relpath(root, src_inc)
+        dst = inc if rel == "." else os.path.join(inc, rel)
+        os.makedirs(dst, exist_ok=True)
+        for f in files:
+            shutil.copy2(os.path.join(root, f), os.path.join(dst, f))
+    for h in ("types.h", "vfs.h", "task.h", "signal.h", "ksys.h", "errno.h", "exec.h"):
+        shutil.copy2(os.path.join(wt, "components/kernel/include/kernel", h),
+                     os.path.join(inc, "kernel", h))
+    shutil.copy2(os.path.join(wt, "ports/port_x86_64/programs/prog.h"), os.path.join(inc, "prog.h"))
+
+    # Build libc.a and crt0.o
+    libc_a = os.path.join(sdk_build, "libc.a")
+    crt0_o = os.path.join(sdk_build, "crt0.o")
+    cmd = [
+        "sh", os.path.join(wt, "tools/sdk/build_libc.sh"),
+        "--src", os.path.join(wt, "components/libc/user/src"),
+        "--include", inc,
+        "--out", libc_a,
+        "--crt0", crt0_o,
+        "--heap", "262144",
+        "--werror",
+        "--objects", os.path.join(sdk_build, "obj"),
+    ]
+    subprocess.check_call(cmd, stdout=subprocess.DEVNULL)
+
+    entries = [
+        tree_dir("/usr"),
+        tree_dir("/usr/include"),
+        tree_dir("/usr/lib"),
+    ]
+    # include files
+    for root, dirs, files in os.walk(inc):
+        rel = os.path.relpath(root, inc)
+        vdir = "/usr/include" if rel == "." else "/usr/include/" + rel.replace(os.sep, "/")
+        if rel != ".":
+            entries.append(tree_dir(vdir))
+        for f in sorted(files):
+            vpath = vdir + "/" + f
+            entries.append(tree_file(vpath, os.path.join(root, f)))
+
+    entries.append(tree_file("/usr/lib/libc.a", libc_a))
+    entries.append(tree_file("/usr/lib/crt0.o", crt0_o))
+    entries.append(tree_file("/usr/lib/program.ld",
+                             os.path.join(wt, "ports/port_x86_64/programs/program.ld")))
+
+    # TCC's own internal headers (LGPL, shipped with the tcc binary package).
+    tcc_inc = os.path.join(build_dir, "tcc-include")
+    if os.path.isdir(tcc_inc):
+        entries.append(tree_dir("/usr/lib/tcc"))
+        entries.append(tree_dir("/usr/lib/tcc/include"))
+        for f in sorted(os.listdir(tcc_inc)):
+            p = os.path.join(tcc_inc, f)
+            if os.path.isfile(p):
+                entries.append(tree_file("/usr/lib/tcc/include/" + f, p))
+    return entries
+
 def build_image(
     image: str,
     build_dir: str = DEFAULT_BUILD,
@@ -1093,6 +1177,7 @@ def build_image(
     ports: str | None = None,
     volume_only: bool = False,
     session: str = "sh",
+    sdk: str | None = None,
 ) -> int:
     """Write the image with the programs of the build and /etc/setting.
 
@@ -1129,6 +1214,9 @@ def build_image(
         tree_dir("/proc"),
         tree_dir("/dev"),
     ]
+
+    if sdk is not None:
+        entries += sdk_entries(sdk, build_dir)
 
     for name in PROGRAMS:
         path = os.path.join(build_dir, f"{name}.mox")
@@ -1231,6 +1319,7 @@ def build_image(
     entries.append(tree_file("/etc/hello.lua", script))
     entries.append(tree_file("/etc/hex.lua", write_hex_lua(build_dir)))
     entries.append(tree_file("/etc/licenses/lua", LUA_LICENSE))
+    entries.append(tree_text("/etc/hello.c", HELLO_C))
 
     # The compression of zstd: a stream the host wrote (the fixture the guest
     # unpacks), the same stream with its tail cut (the refusal of `-t`) and
@@ -1262,6 +1351,9 @@ def build_image(
     # the program of /bin/sqlite3, and the scripts the smoke tests run are
     # files of /etc.
     entries.append(tree_file("/etc/licenses/sqlite", SQLITE_LICENSE))
+    tcc_license = os.path.join(build_dir, "tcc-COPYING")
+    if os.path.isfile(tcc_license):
+        entries.append(tree_file("/etc/licenses/tcc", tcc_license))
 
     for name, text in (
         ("sql-setup.sql", SQL_SETUP),
@@ -1509,6 +1601,11 @@ def main(argv: list) -> int:
         help="the console session of /etc/session: wm starts the desktop, sh "
              "leaves the prompt (default: sh; a release image passes wm)",
     )
+    parser.add_argument(
+        "--sdk",
+        default=None,
+        help="install the MOS C SDK (headers, libc.a, crt0.o, program.ld) from this worktree",
+    )
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args(argv)
 
@@ -1569,6 +1666,7 @@ def main(argv: list) -> int:
         ports,
         args.volume_only,
         args.session,
+        args.sdk,
     )
 
     if rc == 0 and args.volume_only:

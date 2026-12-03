@@ -126,6 +126,8 @@ int rename(const char *from, const char *to);
 int fprintf(FILE *stream, const char *format, ...);
 int vfprintf(FILE *stream, const char *format, va_list args);
 int vprintf(const char *format, va_list args);
+int fputs(const char *s, FILE *stream);
+int puts(const char *s);
 int putchar(int byte);
 int getchar(void);
 void perror(const char *text);

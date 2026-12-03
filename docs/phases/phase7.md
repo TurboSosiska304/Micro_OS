@@ -44,7 +44,7 @@ listed at its end and in [docs/roadmap.md](../roadmap.md).
   not know, sizes that are not multiples of four (the port copies in words, an
   odd size would leave a tear), a text of zero bytes, an end beyond the file,
   an entry in the header or in the data instead of the text, and a bss above a
-  megabyte (`K_EXEC_BSS_MAX`): the zeroed part costs memory and is not in the
+  4 MiB (`K_EXEC_BSS_MAX`): the zeroed part costs memory and is not in the
   file, so the parser is the only place that can put a ceiling on it.
 * **The sum of the sizes is computed in 64 bits.** Two fields of `0xFFFFFFFC`
   pass a 32-bit comparison by wrapping; the test carries exactly that image.

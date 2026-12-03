@@ -408,10 +408,11 @@ X86_ROOT ?= mfs
 X86_ROOT_IMAGE := $(if $(filter ext2,$(X86_ROOT)),$(X86_PROGRAMS_EXT2_IMAGE),$(X86_PROGRAMS_IMAGE))
 
 x86-disk: x86-build build $(PORTS_STAMP)
+	sh tools/build_tcc_mos.sh --wt . --out $(X86_BUILD)/tcc.mox
 	python3 tools/x86_image.py --image $(X86_PROGRAMS_IMAGE) \
-		--build $(X86_BUILD) --mkfs $(X86_MKFS) --ports $(PORTS_DIR)
+		--build $(X86_BUILD) --mkfs $(X86_MKFS) --ports $(PORTS_DIR) --sdk .
 	python3 tools/x86_image.py --image $(X86_PROGRAMS_EXT2_IMAGE) --fs ext2 \
-		--build $(X86_BUILD) --mkfs $(X86_MKFS) --ports $(PORTS_DIR)
+		--build $(X86_BUILD) --mkfs $(X86_MKFS) --ports $(PORTS_DIR) --sdk .
 
 # The gate of a reproducible image: the same inputs, the same bytes. The
 # moments of the MicroFS records come from SOURCE_DATE_EPOCH (the tool has

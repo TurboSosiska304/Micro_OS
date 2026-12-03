@@ -54,6 +54,7 @@ double fmod(double left, double right);
 double modf(double value, double *integer);
 double frexp(double value, int *exponent);
 double ldexp(double value, int exponent);
+long double ldexpl(long double value, int exponent);
 double sqrt(double value);
 double pow(double base, double exponent);
 double exp(double value);

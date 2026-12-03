@@ -324,6 +324,14 @@ double ldexp(double value, int exponent)
     return value * value_of((uint64_t)(1023 + exponent) << 52);
 }
 
+long double ldexpl(long double value, int exponent)
+{
+    /* The wide exponent: on x86-64 long double is 80-bit, but the MOS
+     * userland of this machine uses the same numeric range as double for
+     * the simple conversions a compiler's number parser asks for. */
+    return (long double)ldexp((double)value, exponent);
+}
+
 double sqrt(double value)
 {
     if (value < 0.0) {

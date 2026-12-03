@@ -210,7 +210,7 @@ const K_EXEC_VERSION 2
 const K_EXEC_HEADER_SIZE 32
 const K_EXEC_ARCH_X86_64 0
 const K_EXEC_ARCH_XTENSA 1
-const K_EXEC_BSS_MAX 1048576
+const K_EXEC_BSS_MAX 4194304
 
 # The layout on a 64-bit machine: the host of the tests and the x86-64 port.
 # ksys_arg_t is the width of an argument of a call, a register of the target:
