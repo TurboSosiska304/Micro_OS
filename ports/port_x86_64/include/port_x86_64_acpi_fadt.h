@@ -96,4 +96,28 @@ bool port_x86_64_acpi_pm1_s5_ok(k_u16_t value);
 k_u16_t port_x86_64_acpi_pm1_s3_value(k_u16_t current);
 bool port_x86_64_acpi_pm1_s3_ok(k_u16_t value);
 
+/* The SLP_TYP values read from the \_S5_ package of the DSDT. */
+struct port_x86_64_acpi_s5 {
+    k_u8_t typ_a; /* SLP_TYPa, bits 10-12 of PM1a_CNT */
+    k_u8_t typ_b; /* SLP_TYPb, bits 10-12 of PM1b_CNT */
+    bool has_b;   /* a second element was present */
+};
+
+/*
+ * Find the \_S5_ package in the AML of a DSDT and read the SLP_TYP values.
+ * Returns 0 and fills *out on success, -1 when \_S5_ is absent or the
+ * package cannot be read. Only the first two integer elements are read;
+ * SLP_TYP is 3 bits (0-7) and a larger value is refused.
+ */
+int port_x86_64_acpi_dsdt_s5(const k_u8_t *dsdt, k_u32_t length, struct port_x86_64_acpi_s5 *out);
+
+/*
+ * The word to write to a PM1 control block for S5 with a given SLP_TYP
+ * (0-7, bits 10-12) and SLP_EN (bit 13). Other bits of `current` are kept.
+ */
+k_u16_t port_x86_64_acpi_pm1_s5_value_typ(k_u16_t current, k_u8_t typ);
+
+/* True when `value` names `typ` in SLP_TYP and sets SLP_EN. */
+bool port_x86_64_acpi_pm1_s5_ok_typ(k_u16_t value, k_u8_t typ);
+
 #endif /* MICRO_OS_PORT_X86_64_ACPI_FADT_H */

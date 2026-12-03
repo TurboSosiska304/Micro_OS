@@ -149,3 +149,232 @@ bool port_x86_64_acpi_pm1_s3_ok(k_u16_t value)
     return (value & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) == PORT_X86_64_ACPI_PM1_SLP_TYP_S3 &&
            (value & PORT_X86_64_ACPI_PM1_SLP_EN) != 0u;
 }
+
+k_u16_t port_x86_64_acpi_pm1_s5_value_typ(k_u16_t current, k_u8_t typ)
+{
+    k_u16_t value = (k_u16_t)(current & (k_u16_t) ~(PORT_X86_64_ACPI_PM1_SLP_TYP_MASK |
+                                                    PORT_X86_64_ACPI_PM1_SLP_EN));
+
+    value = (k_u16_t)(value | (k_u16_t)(((k_u16_t)typ & 0x7u) << 10) | PORT_X86_64_ACPI_PM1_SLP_EN);
+    return value;
+}
+
+bool port_x86_64_acpi_pm1_s5_ok_typ(k_u16_t value, k_u8_t typ)
+{
+    k_u16_t want = (k_u16_t)(((k_u16_t)typ & 0x7u) << 10);
+
+    return (value & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) == want &&
+           (value & PORT_X86_64_ACPI_PM1_SLP_EN) != 0u;
+}
+
+/*
+ * The length of an AML PkgLength field. The encoding is the one of ACPI:
+ * bits 6-7 of the first byte name how many bytes follow, and the length is
+ * the value those bytes and the low bits of the first byte form. The total
+ * number of bytes consumed is returned in *consumed (1..4); 0 on a broken
+ * encoding.
+ */
+static k_u32_t aml_pkg_length(const k_u8_t *p, k_u32_t remain, k_u32_t *consumed)
+{
+    k_u8_t lead;
+    k_u32_t follow;
+    k_u32_t length;
+    k_u32_t i;
+
+    if (consumed != NULL) {
+        *consumed = 0u;
+    }
+    if (p == NULL || remain == 0u) {
+        return 0u;
+    }
+
+    lead = p[0];
+    follow = (k_u32_t)((lead >> 6) & 0x3u);
+    if (follow + 1u > remain) {
+        return 0u;
+    }
+
+    if (follow == 0u) {
+        length = (k_u32_t)(lead & 0x3Fu);
+    } else {
+        length = (k_u32_t)(lead & 0x0Fu);
+        for (i = 0u; i < follow; i++) {
+            length |= (k_u32_t)p[1u + i] << (4u + i * 8u);
+        }
+    }
+
+    if (consumed != NULL) {
+        *consumed = follow + 1u;
+    }
+    return length;
+}
+
+/*
+ * One integer element of an AML package: ZeroOp, OneOp, OnesOp, Byte/Word/
+ * DWord/QWord const. Returns 0 and writes *value on success, -1 when the
+ * element is not an integer this parser reads. *consumed is the bytes used.
+ */
+static int aml_pkg_integer(const k_u8_t *p, k_u32_t remain, k_u64_t *value, k_u32_t *consumed)
+{
+    if (consumed != NULL) {
+        *consumed = 0u;
+    }
+    if (p == NULL || remain == 0u || value == NULL) {
+        return -1;
+    }
+
+    switch (p[0]) {
+    case 0x00u: /* ZeroOp */
+        *value = 0u;
+        if (consumed != NULL) {
+            *consumed = 1u;
+        }
+        return 0;
+    case 0x01u: /* OneOp */
+        *value = 1u;
+        if (consumed != NULL) {
+            *consumed = 1u;
+        }
+        return 0;
+    case 0xFFu: /* OnesOp */
+        *value = 0xFFFFFFFFFFFFFFFFull;
+        if (consumed != NULL) {
+            *consumed = 1u;
+        }
+        return 0;
+    case 0x0Au: /* ByteConst */
+        if (remain < 2u) {
+            return -1;
+        }
+        *value = p[1];
+        if (consumed != NULL) {
+            *consumed = 2u;
+        }
+        return 0;
+    case 0x0Bu: /* WordConst */
+        if (remain < 3u) {
+            return -1;
+        }
+        *value = (k_u64_t)p[1] | ((k_u64_t)p[2] << 8);
+        if (consumed != NULL) {
+            *consumed = 3u;
+        }
+        return 0;
+    case 0x0Cu: /* DWordConst */
+        if (remain < 5u) {
+            return -1;
+        }
+        *value =
+            (k_u64_t)p[1] | ((k_u64_t)p[2] << 8) | ((k_u64_t)p[3] << 16) | ((k_u64_t)p[4] << 24);
+        if (consumed != NULL) {
+            *consumed = 5u;
+        }
+        return 0;
+    case 0x0Eu: /* QWordConst */
+        if (remain < 9u) {
+            return -1;
+        }
+        {
+            k_u32_t i;
+            k_u64_t v = 0u;
+
+            for (i = 0u; i < 8u; i++) {
+                v |= (k_u64_t)p[1u + i] << (i * 8u);
+            }
+            *value = v;
+        }
+        if (consumed != NULL) {
+            *consumed = 9u;
+        }
+        return 0;
+    default:
+        return -1;
+    }
+}
+
+int port_x86_64_acpi_dsdt_s5(const k_u8_t *dsdt, k_u32_t length, struct port_x86_64_acpi_s5 *out)
+{
+    static const k_u8_t name[4] = {0x5Fu, 0x53u, 0x35u, 0x5Fu}; /* "_S5_" */
+    k_u32_t i;
+
+    if (out == NULL) {
+        return -1;
+    }
+    out->typ_a = 0u;
+    out->typ_b = 0u;
+    out->has_b = false;
+
+    if (dsdt == NULL || length < 8u) {
+        return -1;
+    }
+
+    for (i = 0u; i + 4u <= length; i++) {
+        k_u32_t name_at;
+        k_u32_t pkg_at;
+        k_u32_t pkg_len_bytes;
+        k_u32_t pkg_len;
+        k_u32_t pkg_end;
+        k_u32_t elem_at;
+        k_u32_t consumed;
+        k_u64_t val_a;
+        k_u64_t val_b;
+
+        if (memcmp(dsdt + i, name, 4u) != 0) {
+            continue;
+        }
+
+        /* The name must be the object of a NameOp: 08 "_S5_" or 08 \ "_S5_". */
+        name_at = i;
+        if (i >= 1u && dsdt[i - 1u] == 0x08u) {
+            /* NameOp NameSeg */
+        } else if (i >= 2u && dsdt[i - 1u] == 0x5Cu && dsdt[i - 2u] == 0x08u) {
+            /* NameOp RootChar NameSeg */
+        } else {
+            continue;
+        }
+
+        pkg_at = name_at + 4u;
+        if (pkg_at >= length || dsdt[pkg_at] != 0x12u) {
+            continue;
+        }
+
+        /* PackageOp PkgLength NumElements ... */
+        if (pkg_at + 2u > length) {
+            continue;
+        }
+        pkg_len = aml_pkg_length(dsdt + pkg_at + 1u, length - (pkg_at + 1u), &pkg_len_bytes);
+        if (pkg_len_bytes == 0u || pkg_len < pkg_len_bytes + 2u) {
+            continue;
+        }
+        pkg_end = pkg_at + 1u + pkg_len;
+        if (pkg_end > length) {
+            pkg_end = length;
+        }
+
+        /* Skip PkgLength and NumElements (one byte). */
+        elem_at = pkg_at + 1u + pkg_len_bytes + 1u;
+        if (elem_at >= pkg_end) {
+            continue;
+        }
+
+        if (aml_pkg_integer(dsdt + elem_at, pkg_end - elem_at, &val_a, &consumed) != 0) {
+            continue;
+        }
+        if (val_a > 7u) {
+            return -1;
+        }
+        out->typ_a = (k_u8_t)val_a;
+
+        elem_at += consumed;
+        if (elem_at < pkg_end &&
+            aml_pkg_integer(dsdt + elem_at, pkg_end - elem_at, &val_b, &consumed) == 0 &&
+            val_b <= 7u) {
+            out->typ_b = (k_u8_t)val_b;
+            out->has_b = true;
+        }
+
+        return 0;
+    }
+
+    return -1;
+}

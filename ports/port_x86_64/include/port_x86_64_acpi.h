@@ -32,6 +32,13 @@
 const void *port_x86_64_acpi_table(const char signature[4], k_u32_t *length);
 
 /*
+ * A readable view of a physical address of the ACPI area. The pointer is
+ * valid until the next call to this function or port_x86_64_acpi_table:
+ * the window is one 2 MiB page at a time.
+ */
+const void *port_x86_64_acpi_readable(k_u64_t address);
+
+/*
  * Switch the machine off with the S5 of ACPI: the FADT names the control
  * block of PM1a (and PM1b when it exists), and the write of SLP_TYPa with
  * SLP_EN is the request. Returns 0 when the write went out, -1 when the

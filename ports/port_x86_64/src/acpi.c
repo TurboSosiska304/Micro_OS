@@ -28,11 +28,11 @@
  * register meant it, and a machine that ignored it is still a machine with
  * a chipset.
  *
- * One thing is deliberately not here: the SLP_TYPa of S5 comes from the
- * DSDT of the machine, an AML program this port does not execute. The
- * value 5 is what every machine the project has met uses - QEMU, Bochs and
- * the laptops of the cleanroom - and a machine that names another one is a
- * line of docs/debts.md, not a reason to leave the port without a soft off.
+ * The SLP_TYPa of S5 comes from the \_S5_ package of the DSDT (ACPI 6.x,
+ * 7.4.2.2). The DSDT is AML, but the \_S5_ object is a small named package
+ * of integers and a minimal scan reads it without an AML interpreter. A
+ * machine whose DSDT has no \_S5_ or a package this parser cannot read keeps
+ * the default 5 and the log names the source.
  */
 #include "port_x86_64.h"
 
@@ -48,6 +48,8 @@
 #define FADT_RESET_REG 0x74u   /* a GAS of 12 bytes */
 #define FADT_RESET_VALUE 0x80u /* the byte the reset register takes */
 #define FADT_LENGTH_RESET 0x81u
+#define FADT_DSDT 0x28u   /* 32-bit physical address of the DSDT */
+#define FADT_X_DSDT 0x8Cu /* 64-bit physical address of the DSDT */
 
 /* The GAS of a reset register: an address space (0 memory, 1 I/O), a width,
  * an offset and an access size, then the address. */
@@ -82,11 +84,17 @@
  * copied here and every reader below reads the copy.
  */
 #define ACPI_FADT_MAX 512u
+#define ACPI_DSDT_MAX 65536u
 
 static k_u8_t g_fadt_copy[ACPI_FADT_MAX];
 static const k_u8_t *g_fadt;
 static k_u32_t g_fadt_length;
 static bool g_fadt_read;
+
+static k_u8_t g_dsdt_copy[ACPI_DSDT_MAX];
+static const k_u8_t *g_dsdt;
+static k_u32_t g_dsdt_length;
+static bool g_dsdt_read;
 
 static k_u64_t read64(const k_u8_t *table, k_u32_t offset)
 {
@@ -129,11 +137,109 @@ static void acpi_delay(void)
     }
 }
 
+/*
+ * Copy `len` bytes from a physical address of the ACPI area into `dst`.
+ * The window behind acpi_readable is one 2 MiB page at a time, so the copy
+ * walks it in chunks that stay inside one window.
+ */
+static bool acpi_copy_phys(k_u64_t phys, k_u8_t *dst, k_u32_t len)
+{
+    k_u32_t done = 0u;
+
+    if (dst == NULL || len == 0u) {
+        return false;
+    }
+
+    while (done < len) {
+        k_u64_t addr = phys + (k_u64_t)done;
+        const k_u8_t *src = (const k_u8_t *)port_x86_64_acpi_readable(addr);
+        k_u64_t page_end;
+        k_u32_t chunk;
+
+        if (src == NULL) {
+            return false;
+        }
+
+        page_end = (addr | 0x1FFFFFull) + 1u;
+        chunk = (k_u32_t)(page_end - addr);
+        if (chunk > len - done) {
+            chunk = len - done;
+        }
+        memcpy(dst + done, src, chunk);
+        done += chunk;
+    }
+
+    return true;
+}
+
+static const k_u8_t *dsdt(void)
+{
+    if (!g_dsdt_read) {
+        k_u64_t addr = 0u;
+        k_u8_t hdr[8];
+        k_u32_t length;
+
+        g_dsdt_read = true;
+        g_dsdt = NULL;
+        g_dsdt_length = 0u;
+
+        if (fadt() == NULL) {
+            return NULL;
+        }
+
+        if (g_fadt[PORT_X86_64_ACPI_FADT_REVISION] >= PORT_X86_64_ACPI_FADT_X_REVISION &&
+            g_fadt_length >= FADT_X_DSDT + 8u) {
+            addr = read64(g_fadt, FADT_X_DSDT);
+        }
+        if (addr == 0u && g_fadt_length >= FADT_DSDT + 4u) {
+            k_u32_t addr32;
+
+            memcpy(&addr32, g_fadt + FADT_DSDT, sizeof(addr32));
+            addr = addr32;
+        }
+        if (addr == 0u) {
+            kinfo("acpi: the FADT has no DSDT, the \\_S5 type falls back to 5");
+            return NULL;
+        }
+
+        if (!acpi_copy_phys(addr, hdr, sizeof(hdr))) {
+            kwarn("acpi: the DSDT at 0x%x is not readable, the \\_S5 type falls back to 5",
+                  (unsigned)addr);
+            return NULL;
+        }
+        if (memcmp(hdr, "DSDT", 4) != 0) {
+            kwarn("acpi: the table at 0x%x is not a DSDT, the \\_S5 type falls back to 5",
+                  (unsigned)addr);
+            return NULL;
+        }
+
+        memcpy(&length, hdr + 4u, sizeof(length));
+        if (length < 36u) {
+            kwarn("acpi: the DSDT at 0x%x is too short, the \\_S5 type falls back to 5",
+                  (unsigned)addr);
+            return NULL;
+        }
+        if (length > ACPI_DSDT_MAX) {
+            length = ACPI_DSDT_MAX;
+        }
+        if (!acpi_copy_phys(addr, g_dsdt_copy, length)) {
+            kwarn("acpi: the DSDT at 0x%x could not be read, the \\_S5 type falls back to 5",
+                  (unsigned)addr);
+            return NULL;
+        }
+
+        g_dsdt = g_dsdt_copy;
+        g_dsdt_length = length;
+        kinfo("acpi: the DSDT is %u bytes", (unsigned)length);
+    }
+
+    return g_dsdt;
+}
+
 int port_x86_64_acpi_off(void)
 {
     k_u16_t pm1a = 0u;
     k_u16_t pm1b;
-    k_u16_t s5;
 
     if (fadt() == NULL) {
         return -1;
@@ -197,30 +303,55 @@ int port_x86_64_acpi_off(void)
         }
     }
 
-    kinfo("acpi: S5 on the port 0x%x", (unsigned)pm1a);
-    if (pm1b != 0u) {
-        kinfo("acpi: PM1b is 0x%x", (unsigned)pm1b);
-    }
-
     /*
-     * The sleep request: SLP_TYP, the sleep type, in bits 10-12 set to
-     * S5 (5), SLP_EN, the sleep enable, in bit 13. The word is checked
-     * before it is written: a request that does not name S5 and does not
-     * enable the sleep is not written at all. The two blocks are written
-     * one after the other; a machine that obeys the first does not reach
-     * the second.
+     * The sleep type of S5 comes from the \_S5_ package of the DSDT (ACPI
+     * 6.x, 7.4.2.2): SLP_TYPa for PM1a, SLP_TYPb for PM1b. A machine that
+     * has no DSDT or a package this parser cannot read keeps the default 5
+     * that every machine the project met used, and the log names the source
+     * so the person at the metal knows what was tried.
      */
-    s5 = port_x86_64_acpi_pm1_s5_value(0u);
+    {
+        struct port_x86_64_acpi_s5 s5pkg;
+        const char *source = "default 5";
+        k_u8_t typ_a = 5u;
+        k_u8_t typ_b = 5u;
+        k_u16_t s5a;
+        k_u16_t s5b;
+        const k_u8_t *dt = dsdt();
 
-    if (!port_x86_64_acpi_pm1_s5_ok(s5)) {
-        kwarn("acpi: the S5 word 0x%x does not name SLP_TYP=5 with SLP_EN", (unsigned)s5);
-        return -1;
-    }
+        if (dt != NULL && port_x86_64_acpi_dsdt_s5(dt, g_dsdt_length, &s5pkg) == 0) {
+            typ_a = s5pkg.typ_a;
+            typ_b = s5pkg.has_b ? s5pkg.typ_b : s5pkg.typ_a;
+            source = "DSDT \\_S5";
+        } else {
+            typ_b = typ_a;
+        }
 
-    port_outw(pm1a, s5);
+        s5a = port_x86_64_acpi_pm1_s5_value_typ(0u, typ_a);
+        s5b = port_x86_64_acpi_pm1_s5_value_typ(0u, typ_b);
 
-    if (pm1b != 0u) {
-        port_outw(pm1b, s5);
+        if (!port_x86_64_acpi_pm1_s5_ok_typ(s5a, typ_a)) {
+            kwarn("acpi: the S5 word 0x%x does not name SLP_TYP=%u with SLP_EN", (unsigned)s5a,
+                  (unsigned)typ_a);
+            return -1;
+        }
+        if (pm1b != 0u && !port_x86_64_acpi_pm1_s5_ok_typ(s5b, typ_b)) {
+            kwarn("acpi: the S5 word 0x%x does not name SLP_TYP=%u with SLP_EN", (unsigned)s5b,
+                  (unsigned)typ_b);
+            return -1;
+        }
+
+        kinfo("acpi: S5: port=0x%x value=0x%x (typ=%u, en=1), %s", (unsigned)pm1a, (unsigned)s5a,
+              (unsigned)typ_a, source);
+        if (pm1b != 0u) {
+            kinfo("acpi: S5: port=0x%x value=0x%x (typ=%u, en=1), %s", (unsigned)pm1b,
+                  (unsigned)s5b, (unsigned)typ_b, source);
+        }
+
+        port_outw(pm1a, s5a);
+        if (pm1b != 0u) {
+            port_outw(pm1b, s5b);
+        }
     }
 
     /* The machine of a firmware that lied about S5 is still here. */
