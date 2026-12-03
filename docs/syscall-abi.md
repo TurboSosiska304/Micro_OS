@@ -164,6 +164,8 @@ chose.
 | 57 | `service` | `name, arg` | 0, or an error |
 | 58 | `sync` | - | 0, or an error |
 | 59 | `install` | `args` | 0, or a negative error |
+| 60 | `suspend` | `seconds` | 0 when the machine woke up, or a negative error |
+| 61 | `gpuring` | `batches` | the elapsed milliseconds, or a negative error |
 
 The numbers 0 to 22 are frozen, 23 to 26 were the next free ones; pipes took
 27 and 28 (ADR 0014), signals the three after them (ADR 0015), the limits of
@@ -200,7 +202,11 @@ runs the disk installer of the machine with an argument string, the same words
 a person would type after `install` in the shell. The engine lives in the port
 and needs the block devices, the partition table and the write gates the
 kernel owns, so a syscall is the honest boundary for a program of ring 3; a
-build without the port answers `ENOSYS`. A call that is not in the table is
+build without the port answers `ENOSYS`. `suspend` took 60: it puts the machine
+to S3 for a number of seconds (1..300); it is EXPERIMENTAL because the resume
+path of the port is not finished. `gpuring` took 61: it runs the GPU ring
+simulator diagnostic for N batches of 100000 elements, verifies the fences and
+returns the elapsed milliseconds. A call that is not in the table is
 `ENOSYS`, never a guess at what it might have meant.
 
 ## The control commands of `ioctl`

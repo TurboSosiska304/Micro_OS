@@ -87,4 +87,12 @@ k_u64_t k_gpu_ring_completed(void);
 /* The number of fences completed so far (the test reads it). */
 k_u32_t k_gpu_ring_completed_count(void);
 
+/*
+ * Run the simulator diagnostic: `batches` batches of 100000 elements through
+ * the ring, each verified and fenced. On success writes the elapsed
+ * milliseconds to *elapsed_ms and returns 0. Returns a negative KERR_* on
+ * failure. Batches must be 1..100000.
+ */
+int k_gpu_ring_run_test(k_u32_t batches, k_u32_t *elapsed_ms);
+
 #endif /* MICRO_OS_KERNEL_GPU_RING_H */

@@ -32,7 +32,7 @@
 # second door of stat, ADR 0013).
 
 # The number of the calls, compared with ksys_count().
-count 60
+count 62
 
 # The table: number name arity result.
 #
@@ -107,6 +107,8 @@ ksys 56 power 2 int
 ksys 57 service 2 int
 ksys 58 sync 0 int
 ksys 59 install 1 int
+ksys 60 suspend 1 int
+ksys 61 gpuring 1 ssize
 
 # The errors (kernel/errno.h). EEXIST and ESRCH share the number -3, which is
 # why there are two names on one line of the header: the frozen table had the

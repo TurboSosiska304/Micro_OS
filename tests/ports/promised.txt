@@ -85,6 +85,9 @@ term /bin
 dmesg /bin
 gpu /bin
 wifi /bin
+acpi /bin
+gpuring /bin
+suspend /bin
 
 # --- the shell of the kernel: the clock and the accounts ----------------
 date shell

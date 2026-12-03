@@ -125,6 +125,10 @@ void sync(void);
 int microos_service(const char *name, const char *arg);
 /* Run the disk installer of the machine. Returns 0 or a negative error. */
 int microos_install(const char *args);
+/* S3 sleep for `seconds` (1..300). EXPERIMENTAL: resume is not finished. */
+int microos_suspend(unsigned int seconds);
+/* GPU ring simulator diagnostic: returns elapsed milliseconds, or -1. */
+long microos_gpuring(unsigned int batches);
 
 /*
  * The calls of the POSIX shape that a portable source expects: a file removed

@@ -13,6 +13,7 @@
 
 #include "kernel/gpu_ring.h"
 
+#include "kernel/kmm.h"
 #include "kernel/lock.h"
 #include "kernel/sched.h"
 #include "kernel/wait.h"
@@ -545,4 +546,94 @@ void k_gpu_ring_complete(k_u64_t fence_id)
         }
         /* Loop to complete up to target in order. */
     }
+}
+
+#define GPU_RING_TEST_ELEMS 100000u
+#define GPU_RING_TEST_MAX_BATCHES 100000u
+
+int k_gpu_ring_run_test(k_u32_t batches, k_u32_t *elapsed_ms)
+{
+    k_i32_t *src = NULL;
+    k_i32_t *dst = NULL;
+    k_u64_t t0;
+    k_u64_t dt;
+    k_u32_t i;
+    k_u32_t b;
+
+    if (elapsed_ms != NULL) {
+        *elapsed_ms = 0u;
+    }
+
+    if (batches == 0u || batches > GPU_RING_TEST_MAX_BATCHES) {
+        return KERR_INVAL;
+    }
+
+    src = (k_i32_t *)kmm_alloc(GPU_RING_TEST_ELEMS * sizeof(k_i32_t), KMM_PRIORITY_SYSTEM);
+    dst = (k_i32_t *)kmm_alloc(GPU_RING_TEST_ELEMS * sizeof(k_i32_t), KMM_PRIORITY_SYSTEM);
+    if (src == NULL || dst == NULL) {
+        if (src != NULL) {
+            kmm_free(src);
+        }
+        if (dst != NULL) {
+            kmm_free(dst);
+        }
+        return KERR_NOMEM;
+    }
+
+    for (i = 0u; i < GPU_RING_TEST_ELEMS; i++) {
+        src[i] = (k_i32_t)(i % 1024u);
+        dst[i] = 0;
+    }
+
+    k_gpu_ring_reset();
+    k_gpu_ring_set_device(k_gpu_ring_sim_device());
+
+    t0 = k_sched_uptime_ms();
+
+    for (b = 0u; b < batches; b++) {
+        struct k_gpu_work work;
+        k_u64_t fence;
+        int rc;
+
+        work.dst = dst;
+        work.src = src;
+        work.count = GPU_RING_TEST_ELEMS;
+        work.a = 3;
+        work.b = 7;
+
+        fence = k_gpu_ring_submit(&work, sizeof(work));
+        if (fence == K_GPU_FENCE_NONE) {
+            kmm_free(src);
+            kmm_free(dst);
+            return KERR_IO;
+        }
+
+        k_gpu_ring_complete(fence);
+        rc = k_gpu_ring_wait(fence, 5000u);
+        if (rc != 0) {
+            kmm_free(src);
+            kmm_free(dst);
+            return rc;
+        }
+    }
+
+    dt = k_sched_uptime_ms() - t0;
+
+    for (i = 0u; i < GPU_RING_TEST_ELEMS; i++) {
+        k_i32_t want = (3 * src[i]) + 7;
+
+        if (dst[i] != want) {
+            kmm_free(src);
+            kmm_free(dst);
+            return KERR_IO;
+        }
+    }
+
+    if (elapsed_ms != NULL) {
+        *elapsed_ms = (k_u32_t)dt;
+    }
+
+    kmm_free(src);
+    kmm_free(dst);
+    return 0;
 }

@@ -82,7 +82,9 @@
 #define KSYS_SERVICE 57       /* service(name, arg) - start or stop a service of the machine */
 #define KSYS_SYNC 58          /* sync() - bring all volumes to the medium */
 #define KSYS_INSTALL 59       /* install(args) - run the disk installer of the machine */
-#define KSYS_COUNT 60         /* the number of the system calls */
+#define KSYS_SUSPEND 60       /* suspend(seconds) - S3 sleep, experimental */
+#define KSYS_GPURING 61       /* gpuring(batches, elapsed_ms) - GPU ring diagnostic */
+#define KSYS_COUNT 62         /* the number of the system calls */
 
 /*
  * The action of KSYS_POWER. The numbers are the ABI of the call and are not
@@ -430,6 +432,18 @@ int ksys_service(const char *name, const char *arg);
  * partition table the kernel owns. Returns 0 on success, or a negative KERR_*.
  */
 int ksys_install(const char *args);
+/*
+ * Sleep the machine to S3 for `seconds` (1..300). EXPERIMENTAL: the resume
+ * path of this port is not finished - the context, the application processors
+ * and the devices are not restored yet - so the machine may not come back.
+ * Returns 0 when the machine woke up, or a negative KERR_*.
+ */
+int ksys_suspend(k_u32_t seconds);
+/*
+ * Drive the GPU ring diagnostic: N batches of 100000 elements, verified and
+ * fenced. Returns the elapsed milliseconds on success, or a negative KERR_*.
+ */
+k_ssize_t ksys_gpuring(k_u32_t batches);
 int ksys_fork(void);
 int ksys_getppid(void);
 k_i32_t ksys_getpgid(k_u32_t pid);

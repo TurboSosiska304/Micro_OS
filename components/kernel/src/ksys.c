@@ -15,6 +15,7 @@
 #include "kernel/port.h"
 #include "kernel/port/exec.h"
 #include "kernel/port_task.h"
+#include "kernel/gpu_ring.h"
 #include "kernel/power.h"
 #include "kernel/sched.h"
 #include "kernel/task.h"
@@ -2001,6 +2002,48 @@ static k_ssize_t sys_install(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_a
     return k_install_run(args);
 }
 
+static k_ssize_t sys_suspend(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
+                             ksys_arg_t a4, ksys_arg_t a5)
+{
+    k_u32_t seconds = (k_u32_t)a0;
+
+    K_UNUSED(a1);
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    if (seconds < 1u || seconds > 300u) {
+        return KERR_INVAL;
+    }
+    if (!k_power_sleep_supported()) {
+        return KERR_NOSYS;
+    }
+
+    return (k_ssize_t)k_power_sleep(seconds);
+}
+
+static k_ssize_t sys_gpuring(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
+                             ksys_arg_t a4, ksys_arg_t a5)
+{
+    k_u32_t batches = (k_u32_t)a0;
+    k_u32_t elapsed_ms = 0u;
+    int rc;
+
+    K_UNUSED(a1);
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    rc = k_gpu_ring_run_test(batches, &elapsed_ms);
+    if (rc != 0) {
+        return (k_ssize_t)rc;
+    }
+
+    return (k_ssize_t)elapsed_ms;
+}
+
 /*
  * The program of the child of a fork. The child starts here, marks itself
  * and then runs the program of the parent. The mark is set before the
@@ -3416,6 +3459,8 @@ void ksys_init(void)
     ksys_register(KSYS_SERVICE, "service", sys_service);
     ksys_register(KSYS_SYNC, "sync", sys_sync);
     ksys_register(KSYS_INSTALL, "install", sys_install);
+    ksys_register(KSYS_SUSPEND, "suspend", sys_suspend);
+    ksys_register(KSYS_GPURING, "gpuring", sys_gpuring);
 }
 
 /* --- the wrappers --- */
@@ -3582,6 +3627,16 @@ int ksys_service(const char *name, const char *arg)
 int ksys_install(const char *args)
 {
     return (int)ksys_call(KSYS_INSTALL, (ksys_arg_t)(uintptr_t)args, 0, 0, 0, 0, 0);
+}
+
+int ksys_suspend(k_u32_t seconds)
+{
+    return (int)ksys_call(KSYS_SUSPEND, (ksys_arg_t)seconds, 0, 0, 0, 0, 0);
+}
+
+k_ssize_t ksys_gpuring(k_u32_t batches)
+{
+    return ksys_call(KSYS_GPURING, (ksys_arg_t)batches, 0, 0, 0, 0, 0);
 }
 
 int ksys_fork(void)
