@@ -323,6 +323,16 @@ log without a filter. The rules that follow from the table:
   release** - a version may ship with one still open. What it must never be is
   invisible: an achievement nobody can see is not an achievement, and a gate
   that cannot fail is not a gate.
+* **A memory defect outside the kernel may become a Rust island.** The rule of
+  the owner (3 December 2026): the kernel stays C - it is the readable, portable
+  centre of the project - but when a memory error lives **outside** it (a
+  program, a parser, a driver) and survives two honest attempts in C, the code
+  may be rewritten or extended in Rust, as an island behind a C ABI with its
+  ADR (0058). What this buys is the class of defect we actually met this week:
+  a write past a frame (`+187`, `+121` bytes), a read past a vector, a NULL
+  dereference, a stack that reached its guard page. What it does not buy is a
+  logic defect - a swapped frame, a wrong `SLP_TYP`, a resume that returns to
+  the wrong place - so the rule is about memory, not about taste.
 * **A hang can be a stale build.** Two lanes lost half a day to `x86-smoke`
   freezing at `rm -r /many` after a one-constant change; on a clean build the
   same code runs 440/440 five times. The rule is older than the lesson: after a
