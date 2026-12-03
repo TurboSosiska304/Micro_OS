@@ -917,11 +917,16 @@ def open_policy_checks(open_build: str) -> list:
         transcript[-300:],
     )
 
-    # A byte changed in a signed image: the checksum fails, the warning says
-    # so, and the policy still boots the bytes that are there.
+    # A byte changed in the stored digest of a signed image: the checksum
+    # fails, the warning says so, and the policy still boots the bytes that
+    # are there. The payload is intact — the check proves the loader's open
+    # policy, not the kernel's resilience to random corruption.
     with open(signed, "rb") as file:
         damaged = bytearray(file.read())
-    damaged[len(damaged) // 2] ^= 0x01
+    # The trailer is the last 120 bytes (MICROOS_SIGN_TRAILER_SIZE); the
+    # SHA-256 digest sits at offset 24 inside it.
+    trailer = len(damaged) - 120
+    damaged[trailer + 24] ^= 0x01
     path = _write_bad_image(bytes(damaged), "open-damaged")
     transcript = run_boot_until(
         loader,
