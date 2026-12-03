@@ -11,6 +11,9 @@
 #include "ktest.h"
 #include "tests/tests.h"
 
+#include <stdio.h>
+#include <string.h>
+
 #include "port_x86_64_acpi_fadt.h"
 
 #define FADT_REV1_LEN 116u /* ACPI 1.0, ends at FLAGS */
@@ -170,4 +173,91 @@ void test_acpi_fadt(void)
     KT_CHECK((s5 & 0x0001u) != 0u); /* SCI_EN preserved */
     KT_CHECK(port_x86_64_acpi_pm1_s5_ok(s5));
     KT_CHECK_INT_EQ((s5 & PORT_X86_64_ACPI_PM1_SLP_TYP_MASK) >> 10, 5u);
+
+    /* --- S5 with a platform SLP_TYP from the DSDT \_S5_ package -------- */
+    {
+        /*
+         * NameOp "_S5_" PackageOp PkgLength(0x06) NumElements(2)
+         *   ByteConst 0x05  ByteConst 0x00
+         * SLP_TYPa=5, SLP_TYPb=0.
+         */
+        static const k_u8_t dsdt_s5[] = {
+            0x08u, 0x5Fu, 0x53u, 0x35u, 0x5Fu, /* NameOp "_S5_" */
+            0x12u, 0x06u, 0x02u,               /* Package(6) count=2 */
+            0x0Au, 0x05u,                      /* ByteConst 5 */
+            0x0Au, 0x00u                       /* ByteConst 0 */
+        };
+        struct port_x86_64_acpi_s5 pkg;
+        char hex[64];
+        k_u16_t v;
+
+        KT_CHECK_INT_EQ(port_x86_64_acpi_dsdt_s5(dsdt_s5, (k_u32_t)sizeof(dsdt_s5), &pkg), 0);
+        KT_CHECK_INT_EQ(pkg.typ_a, 5u);
+        KT_CHECK_INT_EQ(pkg.typ_b, 0u);
+        KT_CHECK(pkg.has_b);
+
+        v = port_x86_64_acpi_pm1_s5_value_typ(0u, pkg.typ_a);
+        KT_CHECK_INT_EQ(v, 0x3400u);
+        KT_CHECK(port_x86_64_acpi_pm1_s5_ok_typ(v, pkg.typ_a));
+        KT_CHECK(!port_x86_64_acpi_pm1_s5_ok_typ(v, 0u));
+
+        /* The log line carries the value in hex. */
+        snprintf(hex, sizeof(hex), "acpi: S5: port=0x%x value=0x%x (typ=%u, en=1), DSDT \\_S5",
+                 (unsigned)0x1804u, (unsigned)v, (unsigned)pkg.typ_a);
+        KT_CHECK(strstr(hex, "port=0x1804") != NULL);
+        KT_CHECK(strstr(hex, "value=0x3400") != NULL);
+        KT_CHECK(strstr(hex, "typ=5") != NULL);
+    }
+
+    /* A \_S5_ package with SLP_TYP=0 (ZeroOp) and no SLP_TYPb. */
+    {
+        static const k_u8_t dsdt_s5_0[] = {
+            0x08u, 0x5Fu, 0x53u, 0x35u, 0x5Fu, /* NameOp "_S5_" */
+            0x12u, 0x04u, 0x01u,               /* Package(4) count=1 */
+            0x00u                              /* ZeroOp */
+        };
+        struct port_x86_64_acpi_s5 pkg;
+        k_u16_t v;
+
+        KT_CHECK_INT_EQ(port_x86_64_acpi_dsdt_s5(dsdt_s5_0, (k_u32_t)sizeof(dsdt_s5_0), &pkg), 0);
+        KT_CHECK_INT_EQ(pkg.typ_a, 0u);
+        KT_CHECK(!pkg.has_b);
+
+        v = port_x86_64_acpi_pm1_s5_value_typ(0u, pkg.typ_a);
+        KT_CHECK_INT_EQ(v, 0x2000u); /* SLP_TYP=0, SLP_EN=1 */
+        KT_CHECK(port_x86_64_acpi_pm1_s5_ok_typ(v, 0u));
+    }
+
+    /* A \_S5_ object under RootChar: 08 5C 5F 53 35 5F ... */
+    {
+        static const k_u8_t dsdt_root[] = {
+            0x08u, 0x5Cu, 0x5Fu, 0x53u, 0x35u, 0x5Fu, /* NameOp \ "_S5_" */
+            0x12u, 0x06u, 0x02u,                      /* Package(6) count=2 */
+            0x0Au, 0x07u,                             /* ByteConst 7 */
+            0x0Au, 0x07u                              /* ByteConst 7 */
+        };
+        struct port_x86_64_acpi_s5 pkg;
+
+        KT_CHECK_INT_EQ(port_x86_64_acpi_dsdt_s5(dsdt_root, (k_u32_t)sizeof(dsdt_root), &pkg), 0);
+        KT_CHECK_INT_EQ(pkg.typ_a, 7u);
+        KT_CHECK_INT_EQ(pkg.typ_b, 7u);
+        KT_CHECK(pkg.has_b);
+    }
+
+    /* No \_S5_ in the DSDT: the caller falls back to the default 5. */
+    {
+        static const k_u8_t dsdt_empty[] = {0x00u, 0x01u, 0x02u, 0x03u};
+        struct port_x86_64_acpi_s5 pkg;
+        k_u16_t v;
+        char hex[64];
+
+        KT_CHECK_INT_EQ(port_x86_64_acpi_dsdt_s5(dsdt_empty, (k_u32_t)sizeof(dsdt_empty), &pkg),
+                        -1);
+        v = port_x86_64_acpi_pm1_s5_value_typ(0u, 5u);
+        KT_CHECK_INT_EQ(v, 0x3400u);
+        snprintf(hex, sizeof(hex), "acpi: S5: port=0x%x value=0x%x (typ=%u, en=1), default 5",
+                 (unsigned)0x1804u, (unsigned)v, 5u);
+        KT_CHECK(strstr(hex, "value=0x3400") != NULL);
+        KT_CHECK(strstr(hex, "default 5") != NULL);
+    }
 }
