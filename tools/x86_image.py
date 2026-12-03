@@ -1221,6 +1221,12 @@ def build_image(
     for name in PROGRAMS:
         path = os.path.join(build_dir, f"{name}.mox")
         if not os.path.isfile(path):
+            # The compiler is the one program a build may lack: its source is
+            # an LGPL package outside the tree, and a machine without it boots
+            # and works without a C compiler. Everything else is ours.
+            if name == "tcc":
+                print(f"the image carries no /bin/tcc: {path} is not built", file=sys.stderr)
+                continue
             print(f"missing {path}: run make x86-build", file=sys.stderr)
             return 2
         entries.append(tree_program(f"/bin/{name}", path))
