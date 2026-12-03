@@ -99,6 +99,25 @@ int gpu_intel_test_map_present(k_u64_t base, k_u32_t width, k_u32_t height, k_u3
 void gpu_intel_test_mock_gtt_clear(void);
 #endif
 
+/*
+ * Render forcewake (Gen9). The dump shows 0xA188==0x00010001 and
+ * 0xA278==0x00010001 on this Kaby Lake-R machine; request is bit 16, ack bit 0.
+ * These are the values the metal gave us, not guessed names.
+ */
+#define GPU_INTEL_FORCEWAKE_RENDER 0xA188u
+#define GPU_INTEL_FORCEWAKE_MEDIA 0xA278u
+#define GPU_INTEL_FORCEWAKE_REQ_BIT 16u
+#define GPU_INTEL_FORCEWAKE_ACK_BIT 0u
+
+/* Raise render forcewake with a bounded wait. *ack_us receives the time it
+ * took to see the ack (0 when already acked). Returns 0 on success, negative
+ * KERR_* on honest refusal (no MMIO, timeout). */
+int gpu_intel_forcewake_render(k_u32_t *ack_us);
+
+/* The metal ring diagnostic: forcewake + (when the path is confirmed) a
+ * batch that writes a scratch value through the GPU. Prints its own lines. */
+int gpu_intel_ringtest(void);
+
 /* Optional subcommands for the shared `gpu` command. */
 int gpu_intel_command(int argc, char **argv);
 

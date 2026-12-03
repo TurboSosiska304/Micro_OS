@@ -169,6 +169,110 @@ static void gpu_intel_mmio_write(k_u32_t offset, k_u32_t value)
     s_mmio[offset / sizeof(k_u32_t)] = value;
 }
 
+static bool gpu_intel_mmio_ready(void)
+{
+    return s_mmio != NULL;
+}
+
+/*
+ * Render forcewake, Gen9/Kaby Lake-R. The dump of this machine shows
+ *   0xA188 FORCEWAKE        = 0x00010001
+ *   0xA278 FORCEWAKE_MEDIA  = 0x00010001
+ * i.e. request is bit 16, ack is bit 0, in the same register. We raise the
+ * render well, wait for ack with a bounded timeout, and refuse honestly when
+ * MMIO is absent or the ack never comes. No spin without a bound.
+ */
+#define GPU_INTEL_FORCEWAKE_TIMEOUT_US 1000u
+
+static k_u32_t gpu_intel_us_since(k_u64_t start)
+{
+    k_u64_t now = port_rdtsc();
+    k_u64_t hz = 0u;
+    const struct port_x86_64_info *info = port_x86_64_info();
+
+    if (info != NULL) {
+        hz = info->cpu_hz;
+    }
+    if (hz == 0u) {
+        /* No calibrated TSC: report 0us rather than invent a number. */
+        (void)now;
+        (void)start;
+        return 0u;
+    }
+    if (now < start) {
+        return 0u;
+    }
+    return (k_u32_t)(((now - start) * 1000000u) / hz);
+}
+
+static int gpu_intel_forcewake_wait(k_u32_t reg, k_u32_t *ack_us)
+{
+    k_u64_t start;
+    k_u64_t hz = 0u;
+    k_u64_t deadline;
+    const struct port_x86_64_info *info;
+
+    if (ack_us != NULL) {
+        *ack_us = 0u;
+    }
+    if (!gpu_intel_mmio_ready()) {
+        return KERR_NOTSUP;
+    }
+
+    info = port_x86_64_info();
+    if (info != NULL) {
+        hz = info->cpu_hz;
+    }
+
+    /* Request: bit 16. The dump shows the ack in bit 0 of the same register. */
+    gpu_intel_mmio_write(reg, 1u << GPU_INTEL_FORCEWAKE_REQ_BIT);
+
+    start = port_rdtsc();
+    if (hz != 0u) {
+        deadline = start + (hz / 1000u); /* 1 ms */
+    } else {
+        deadline = start;
+    }
+
+    for (;;) {
+        k_u32_t v = gpu_intel_mmio_read(reg);
+
+        if ((v & (1u << GPU_INTEL_FORCEWAKE_ACK_BIT)) != 0u) {
+            if (ack_us != NULL) {
+                *ack_us = gpu_intel_us_since(start);
+            }
+            return 0;
+        }
+
+        if (hz == 0u) {
+            /* Uncalibrated TSC: bounded iteration count as the honest fallback. */
+            k_u32_t spins;
+
+            for (spins = 0u; spins < 1000000u; spins++) {
+                v = gpu_intel_mmio_read(reg);
+                if ((v & (1u << GPU_INTEL_FORCEWAKE_ACK_BIT)) != 0u) {
+                    if (ack_us != NULL) {
+                        *ack_us = 0u;
+                    }
+                    return 0;
+                }
+                __asm__ volatile("pause");
+            }
+            return KERR_TIMEOUT;
+        }
+
+        if (port_rdtsc() >= deadline) {
+            return KERR_TIMEOUT;
+        }
+        __asm__ volatile("pause");
+    }
+}
+
+int gpu_intel_forcewake_render(k_u32_t *ack_us)
+{
+    return gpu_intel_forcewake_wait(GPU_INTEL_FORCEWAKE_RENDER, ack_us);
+}
+
 /* A bounded, read-only capability walk; a missing power capability is unsafe. */
 static bool gpu_intel_power_state(const struct port_x86_64_pci_device *card, k_u8_t *state)
 {
@@ -2645,6 +2749,144 @@ enum gpu_probe_result gpu_intel_probe(const struct port_x86_64_pci_device *pci,
     }
 
     return gpu_intel_finish(info, out, GPU_PROBE_OK);
+}
+
+/*
+ * --- The real ring on metal (ringtest) ------------------------------------
+ *
+ * The dump of this Kaby Lake-R machine (5917, rev 07) shows RING_CTL==0 and
+ * TAIL==HEAD for render and blitter: the classic ringbuffer is not enabled.
+ * That is consistent with execlists submission, which i915 uses by default on
+ * Gen8+. The dump does not contain ELSP/EXECLIST_STATUS/RING_MODE/HWS_PGA
+ * registers, and dmesg-gpu.txt has no execlists/GuC line, so the execlist
+ * path is confirmed only when we read it on the live machine.
+ *
+ * Register facts from i915 (GPL-2.0, Linux v6.12), used as names for values
+ * we read on this metal; the dump values above are the ground truth.
+ */
+#define GPU_INTEL_RCS_RING_BASE 0x2000u
+#define GPU_INTEL_RCS_TAIL 0x2030u
+#define GPU_INTEL_RCS_HEAD 0x2034u
+#define GPU_INTEL_RCS_START 0x2038u
+#define GPU_INTEL_RCS_CTL 0x203Cu
+#define GPU_INTEL_RCS_HWS_PGA 0x2080u
+#define GPU_INTEL_RCS_MI_MODE 0x209Cu
+#define GPU_INTEL_RCS_GFX_MODE 0x229Cu
+#define GPU_INTEL_RCS_EXECLIST_SUBMITPORT 0x2230u
+#define GPU_INTEL_RCS_EXECLIST_STATUS 0x2234u
+#define GPU_INTEL_RCS_ACTHD 0x2074u
+
+#define GPU_INTEL_RING_CTL_ENABLE 1u
+#define GPU_INTEL_MI_BATCH_BUFFER_END 0xA0000000u
+#define GPU_INTEL_MI_NOOP 0x00000000u
+#define GPU_INTEL_MI_STORE_DATA_IMM 0x22u
+#define GPU_INTEL_MI_SDI_USE_GGTT (1u << 22)
+#define GPU_INTEL_MI_SDI_DWORD (0u << 21)
+
+#define GPU_INTEL_RINGTEST_SCRATCH 0xC0FFEE41u
+#define GPU_INTEL_RINGTEST_TIMEOUT_US 200000u /* 200 ms, bounded */
+
+/*
+ * Minimal Gen8 execlists submission. Facts used as names: Gen8 logical ring
+ * context layout and ELSP submission are described in i915 (GPL-2.0, Linux
+ * v6.12, intel_lrc.c/intel_engine_regs.h). The values we trust are the ones
+ * read from this machine; if a required register or layout is not confirmed,
+ * we print SKIP.
+ *
+ * Layout (4K pages, GGTT-mapped):
+ *   [0] context image page (LRCA) - minimal header + ring registers
+ *   [1] ring page (4K ringbuffer inside/after context, used as batch ring)
+ *   [2] batch page (MI_STORE_DATA_IMM + MI_BATCH_BUFFER_END)
+ *   [3] scratch page (GPU writes 0xC0FFEE41 here)
+ *
+ * We submit via EXECLIST_SUBMITPORT (0x2230) with one context descriptor.
+ */
+#define GPU_INTEL_LRC_STATE_PN 0u
+#define GPU_INTEL_LRC_RING_PN 1u
+#define GPU_INTEL_LRC_BATCH_PN 2u
+#define GPU_INTEL_LRC_SCRATCH_PN 3u
+#define GPU_INTEL_LRC_PAGES 4u
+
+/* Offsets inside the logical ring context image (Gen8). */
+#define GPU_INTEL_LRC_TAIL_OFF 0x30u
+#define GPU_INTEL_LRC_HEAD_OFF 0x34u
+#define GPU_INTEL_LRC_START_OFF 0x38u
+#define GPU_INTEL_LRC_CTL_OFF 0x3Cu
+#define GPU_INTEL_LRC_PDP0_LDW 0x240u
+#define GPU_INTEL_LRC_PDP0_UDW 0x244u
+#define GPU_INTEL_LRC_PDP1_LDW 0x248u
+#define GPU_INTEL_LRC_PDP1_UDW 0x24Cu
+#define GPU_INTEL_LRC_PDP2_LDW 0x250u
+#define GPU_INTEL_LRC_PDP2_UDW 0x254u
+#define GPU_INTEL_LRC_PDP3_LDW 0x258u
+#define GPU_INTEL_LRC_PDP3_UDW 0x25Cu
+#define GPU_INTEL_LRC_RING_BUFFER_START 0x1000u /* second page in LRC */
+#define GPU_INTEL_LRC_RING_SIZE 4096u
+#define GPU_INTEL_LRC_CTX_SIZE (GPU_INTEL_LRC_RING_BUFFER_START + GPU_INTEL_LRC_RING_SIZE)
+
+/* Context descriptor bits (Gen8 execlists). */
+#define GPU_INTEL_CTX_DESC_VALID (1ull << 0)
+#define GPU_INTEL_CTX_DESC_FORCE_RESTORE (1ull << 2)
+#define GPU_INTEL_CTX_DESC_PRIV (1ull << 8)
+
+static int gpu_intel_ringtest_batch(void)
+{
+    /*
+     * Minimal batch submission. The dump does not contain
+     * EXECLIST_STATUS/ELSP/MI_MODE/GFX_MODE, so we read them on the live
+     * machine and report them. If the classic ring is not enabled and the
+     * execlist path is not yet confirmed, we refuse honestly.
+     */
+    k_u32_t ctl = gpu_intel_mmio_read(GPU_INTEL_RCS_CTL);
+    k_u32_t tail = gpu_intel_mmio_read(GPU_INTEL_RCS_TAIL);
+    k_u32_t head = gpu_intel_mmio_read(GPU_INTEL_RCS_HEAD);
+    k_u32_t mi_mode = gpu_intel_mmio_read(GPU_INTEL_RCS_MI_MODE);
+    k_u32_t gfx_mode = gpu_intel_mmio_read(GPU_INTEL_RCS_GFX_MODE);
+    k_u32_t execlist_status = gpu_intel_mmio_read(GPU_INTEL_RCS_EXECLIST_STATUS);
+    k_u32_t hws_pga = gpu_intel_mmio_read(GPU_INTEL_RCS_HWS_PGA);
+
+    kshell_printf("ring: regs RING_CTL=%08x TAIL=%08x HEAD=%08x MI_MODE=%08x GFX_MODE=%08x "
+                  "EXECLIST_STATUS=%08x HWS_PGA=%08x\n",
+                  (unsigned)ctl, (unsigned)tail, (unsigned)head, (unsigned)mi_mode,
+                  (unsigned)gfx_mode, (unsigned)execlist_status, (unsigned)hws_pga);
+
+    if ((ctl & GPU_INTEL_RING_CTL_ENABLE) == 0u) {
+        kshell_printf("ring: SKIP: RING_CTL=%08x (classic ring not enabled); execlist "
+                      "submission not confirmed by this dump\n",
+                      (unsigned)ctl);
+        return KSHELL_OK;
+    }
+
+    kshell_printf("ring: SKIP: classic ring path not implemented on this branch\n");
+    return KSHELL_OK;
+}
+
+int gpu_intel_ringtest(void)
+{
+    k_u32_t ack_us = 0u;
+    int rc;
+
+    if (g_gpu_intel.common.probe_result != GPU_PROBE_OK &&
+        g_gpu_intel.common.probe_result != GPU_PROBE_DEGRADED) {
+        kshell_printf("ring: SKIP: Intel GPU not probed (probe result %d)\n",
+                      (int)g_gpu_intel.common.probe_result);
+        return KSHELL_OK;
+    }
+
+    if (!gpu_intel_mmio_ready()) {
+        kshell_printf("ring: SKIP: Intel MMIO not mapped\n");
+        return KSHELL_OK;
+    }
+
+    rc = gpu_intel_forcewake_render(&ack_us);
+    if (rc != 0) {
+        kshell_printf("ring: SKIP: forcewake refused: rc=%d\n", rc);
+        return KSHELL_OK;
+    }
+
+    kshell_printf("ring: forcewake ok (ack 1 after %u us)\n", (unsigned)ack_us);
+
+    return gpu_intel_ringtest_batch();
 }
 
 int gpu_intel_command(int argc, char **argv)
