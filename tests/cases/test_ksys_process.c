@@ -708,22 +708,22 @@ static void test_execve(void)
      * program without arguments - the answer of the machine, not a refusal.
      */
     {
-        static char long_word[600];
+        static char long_word[1100];
         char *long_argv[] = {long_word, NULL};
         char *empty_argv[] = {NULL};
-        char *many_argv[10];
+        char *many_argv[18];
         char *long_env[] = {long_word, NULL};
         char *empty_env[] = {NULL};
-        char *many_env[10];
+        char *many_env[18];
         int i;
 
         memset(long_word, 'a', sizeof(long_word) - 1);
         KT_CHECK_INT_EQ(ksys_execve("/prog", long_argv), KERR_TOOBIG);
 
-        for (i = 0; i < 9; i++) {
+        for (i = 0; i < 17; i++) {
             many_argv[i] = (char *)"x";
         }
-        many_argv[9] = NULL;
+        many_argv[17] = NULL;
         KT_CHECK_INT_EQ(ksys_execve("/prog", many_argv), KERR_TOOBIG);
 
         KT_CHECK_INT_EQ(ksys_execve("/prog", empty_argv), KERR_NOSYS);
@@ -739,10 +739,10 @@ static void test_execve(void)
         KT_CHECK_INT_EQ(ksys_execve_env("/prog", argv, NULL), KERR_NOSYS);
         KT_CHECK_INT_EQ(ksys_execve_env("/prog", argv, empty_env), KERR_NOSYS);
 
-        for (i = 0; i < 9; i++) {
+        for (i = 0; i < 17; i++) {
             many_env[i] = (char *)"NAME=value";
         }
-        many_env[9] = NULL;
+        many_env[17] = NULL;
         KT_CHECK_INT_EQ(ksys_execve_env("/prog", argv, many_env), KERR_TOOBIG);
     }
 

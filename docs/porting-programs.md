@@ -445,7 +445,7 @@ The limits are the ones of every image of the port and not of the SDK:
 | Limit | Number | Why |
 |---|---|---|
 | the image | 8 MiB (`K_EXEC_MAX_IMAGE`) | the kernel reads the file into one block of the allocator |
-| the bss | 1 MiB (`K_EXEC_BSS_MAX`) | the arena of `malloc` is a block of the bss |
+| the bss | 4 MiB (`K_EXEC_BSS_MAX`) | the arena of `malloc` is a block of the bss |
 | the arena | 256 KiB (`make sdk SDK_HEAP=`) | the default of `src/malloc.c`; a bigger one is `share/build-libc.sh --heap` |
 | one read or write | 64 KiB (`KSYS_MAX_IO`) | the block of one system call |
 | the window | 96 MiB | `0x10000000`-`0x16000000`, with a stack of 64 KiB and a room of 1 MiB for it at the top, and the heap and the mappings below the room (ADR 0052, ADR 0057) |

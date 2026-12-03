@@ -24,7 +24,7 @@
 /*
  * The image of a program of 4 MiB. The bytes are in the file and not in the
  * bss, because the format of an image caps the zeroed part at
- * K_EXEC_BSS_MAX (1 MiB, a frozen number of the contract): a program of 4 MiB
+ * K_EXEC_BSS_MAX (4 MiB, a frozen number of the contract): a program of 4 MiB
  * is a program whose data is 4 MiB, which is what the plan of 1.6 measures.
  */
 static unsigned char g_big[BIG_BYTES] = {1};

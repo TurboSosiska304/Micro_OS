@@ -1,0 +1,234 @@
+diff -ruN '--exclude=.git' tcc-src/config.h tcc-mos/config.h
+--- tcc-src/config.h        1970-01-01 03:00:00.000000000 +0300
++++ tcc-mos/config.h        2026-12-03 16:25:49.641037102 +0300
+@@ -0,0 +1,15 @@
++#ifndef CONFIG_H
++#define CONFIG_H
++#define TCC_VERSION "0.9.28"
++#define TCC_TARGET_X86_64 1
++#define CONFIG_TCC_STATIC 1
++#define CONFIG_TCC_BACKTRACE 0
++#define CONFIG_TCC_BCHECK 0
++#define CONFIG_TCC_SEMLOCK 0
++#define CONFIG_TCC_OUTPUT_MOX 1
++#define CONFIG_TCC_CROSSPREFIX ""
++#define CONFIG_TCC_CRTPREFIX "/usr/lib"
++#define CONFIG_TCC_LIBPATHS "/usr/lib"
++#define CONFIG_TCC_SYSINCLUDEPATHS "/usr/include:/usr/lib/tcc/include"
++#define CONFIG_TCC_ELFINTERP "/lib/ld-musl-x86_64.so.1"
++#endif
+diff -ruN '--exclude=.git' tcc-src/libtcc.c tcc-mos/libtcc.c
+--- tcc-src/libtcc.c        2026-12-03 16:11:24.182227297 +0300
++++ tcc-mos/libtcc.c        2026-12-03 16:25:55.311774245 +0300
+@@ -989,6 +989,9 @@
+         s->output_format = TCC_OUTPUT_FORMAT_ELF;
+         return 0;
+     }
++#ifdef CONFIG_TCC_OUTPUT_MOX
++    s->output_format = TCC_OUTPUT_FORMAT_MOX;
++#endif
+
+     if (!s->nostdlib_paths)
+         tcc_add_library_path(s, CONFIG_TCC_LIBPATHS);
+@@ -1466,6 +1469,8 @@
+                 s->output_format = TCC_OUTPUT_FORMAT_ELF;
+             else if (0==strcmp("binary", o.arg))
+                 s->output_format = TCC_OUTPUT_FORMAT_BINARY;
++            else if (0==strcmp("mox", o.arg))
++                s->output_format = TCC_OUTPUT_FORMAT_MOX;
+ #if defined TCC_TARGET_COFF
+             else if (0==strcmp("coff", o.arg))
+                 s->output_format = TCC_OUTPUT_FORMAT_COFF;
+diff -ruN '--exclude=.git' tcc-src/tccelf.c tcc-mos/tccelf.c
+--- tcc-src/tccelf.c        2026-12-03 16:11:24.182960419 +0300
++++ tcc-mos/tccelf.c        2026-12-03 16:25:26.011620489 +0300
+@@ -3224,11 +3224,166 @@
+     return ret;
+ }
+
++
++/* --- Micro OS MOX1 output ----------------------------------------------- */
++/* A MOX1 image is the format the x86-64 port loads (kernel/exec.h): a
++ * 32-byte header, the text, the data+rodata and the bss (not in the file).
++ * TCC is built to run on MOS as a compiler, so it produces the image the
++ * kernel can exec directly. */
++#define MOX_MAGIC        0x31584F4Du
++#define MOX_VERSION      2u
++#define MOX_HEADER_SIZE  32u
++#define MOX_ARCH_X86_64  0u
++#define MOX_PAGE_SIZE    4096u
++
++static void mox_write32(unsigned char *p, unsigned int v)
++{
++    p[0] = (unsigned char)(v & 0xff);
++    p[1] = (unsigned char)((v >> 8) & 0xff);
++    p[2] = (unsigned char)((v >> 16) & 0xff);
++    p[3] = (unsigned char)((v >> 24) & 0xff);
++}
++
++static unsigned int mox_align_up(unsigned int v, unsigned int a)
++{
++    return (v + a - 1u) & ~(a - 1u);
++}
++
++static int mox_output_file(TCCState *s1, const char *filename)
++{
++    int i, ret = -1;
++    Section *s;
++    Section *text_sec = text_section;
++    Section *data_sec = data_section;
++    Section *rodata_sec = s1->sections[rodata_section->sh_num];
++    Section *bss_sec = bss_section;
++    unsigned int base = 0x10000000u; /* PORT_X86_64_USER_BASE */
++    unsigned int text_addr, text_size, text_aligned;
++    unsigned int data_addr, data_size, data_aligned;
++    unsigned int bss_size;
++    unsigned int entry, entry_addr;
++    unsigned int image_size, text_off, data_off;
++    unsigned char *image;
++    int fd;
++    ElfW(Sym) *sym;
++    int sym_index;
++
++    /* Resolve and prepare like a static ELF executable. */
++    tcc_add_runtime(s1);
++    resolve_common_syms(s1);
++    build_got_entries(s1, 0);
++    version_add(s1);
++    set_sec_sizes(s1);
++
++    /* Simple contiguous layout for MOX1: text at base+header, padded to
++     * a page boundary (W^X: text is rx, data rw nx), data+rodata after,
++     * bss after data. */
++    text_addr = base + MOX_HEADER_SIZE;
++    text_size = (unsigned int)text_sec->data_offset;
++    text_aligned = mox_align_up(text_size, 16u);
++    /* text_end must be page-aligned */
++    if (((text_addr + text_aligned) % MOX_PAGE_SIZE) != 0)
++        text_aligned = mox_align_up(text_addr + text_aligned, MOX_PAGE_SIZE) - text_addr;
++
++    data_size = (unsigned int)data_sec->data_offset;
++    /* rodata follows data */
++    if (rodata_sec && rodata_sec->data_offset) {
++        data_size = (unsigned int)(data_sec->data_offset + rodata_sec->data_offset);
++    }
++    data_aligned = mox_align_up(data_size, 16u);
++    bss_size = (unsigned int)bss_sec->data_offset;
++    bss_size = mox_align_up(bss_size, 4u);
++
++    data_addr = text_addr + text_aligned;
++    text_sec->sh_addr = text_addr;
++    data_sec->sh_addr = data_addr;
++    if (rodata_sec)
++        rodata_sec->sh_addr = data_addr + data_sec->data_offset;
++    bss_sec->sh_addr = data_addr + data_aligned;
++
++    /* Other allocated sections: place after bss (rare in simple programs). */
++    {
++        unsigned int other = bss_sec->sh_addr + bss_size;
++        for (i = 1; i < s1->nb_sections; i++) {
++            s = s1->sections[i];
++            if (s == text_sec || s == data_sec || s == rodata_sec || s == bss_sec)
++                continue;
++            if (!(s->sh_flags & SHF_ALLOC))
++                continue;
++            other = mox_align_up(other, s->sh_addralign ? (unsigned int)s->sh_addralign : 1u);
++            s->sh_addr = other;
++            other += (unsigned int)s->data_offset;
++        }
++    }
++
++    /* Relocate with our addresses. */
++    relocate_syms(s1, s1->symtab, 0);
++    if (s1->nb_errors)
++        return -1;
++    relocate_sections(s1);
++
++    /* Entry point: _start symbol, or text_addr. */
++    entry_addr = text_addr;
++    sym_index = find_elf_sym(s1->symtab, "_start");
++    if (sym_index) {
++        sym = &((ElfW(Sym) *)s1->symtab->data)[sym_index];
++        if (sym->st_value)
++            entry_addr = (unsigned int)sym->st_value;
++    } else if (s1->elf_entryname) {
++        sym_index = find_elf_sym(s1->symtab, s1->elf_entryname);
++        if (sym_index) {
++            sym = &((ElfW(Sym) *)s1->symtab->data)[sym_index];
++            if (sym->st_value)
++                entry_addr = (unsigned int)sym->st_value;
++        }
++    }
++    if (entry_addr < text_addr || entry_addr >= text_addr + text_size) {
++        tcc_error_noabort("MOX: entry point out of .text");
++        return -1;
++    }
++    entry = entry_addr - base;
++
++    image_size = MOX_HEADER_SIZE + text_aligned + data_aligned;
++    image = tcc_mallocz(image_size);
++
++    mox_write32(image + 0, MOX_MAGIC);
++    mox_write32(image + 4, MOX_VERSION);
++    mox_write32(image + 8, 0);
++    mox_write32(image + 12, entry);
++    mox_write32(image + 16, text_aligned);
++    mox_write32(image + 20, data_aligned);
++    mox_write32(image + 24, bss_size);
++    mox_write32(image + 28, MOX_ARCH_X86_64);
++
++    text_off = MOX_HEADER_SIZE;
++    data_off = MOX_HEADER_SIZE + text_aligned;
++    if (text_sec->data_offset)
++        memcpy(image + text_off, text_sec->data, text_sec->data_offset);
++    if (data_sec->data_offset)
++        memcpy(image + data_off, data_sec->data, data_sec->data_offset);
++    if (rodata_sec && rodata_sec->data_offset)
++        memcpy(image + data_off + data_sec->data_offset, rodata_sec->data, rodata_sec->data_offset);
++
++    fd = open(filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0755);
++    if (fd < 0 || write(fd, image, image_size) != (ssize_t)image_size) {
++        tcc_error_noabort("could not write '%s'", filename);
++        if (fd >= 0) close(fd);
++        tcc_free(image);
++        return -1;
++    }
++    close(fd);
++    tcc_free(image);
++    ret = 0;
++    return ret;
++}
++
+ LIBTCCAPI int tcc_output_file(TCCState *s, const char *filename)
+ {
+     s->nb_errors = 0;
+     if (s->test_coverage)
+         tcc_tcov_add_file(s, filename);
++    if (s->output_format == TCC_OUTPUT_FORMAT_MOX && s->output_type != TCC_OUTPUT_OBJ)
++        return mox_output_file(s, filename);
+     if (s->output_type == TCC_OUTPUT_OBJ)
+         return elf_output_obj(s, filename);
+ #ifdef TCC_TARGET_PE
+diff -ruN '--exclude=.git' tcc-src/tcc.h tcc-mos/tcc.h
+--- tcc-src/tcc.h        2026-12-03 16:11:24.182960419 +0300
++++ tcc-mos/tcc.h        2026-12-03 16:23:33.396996187 +0300
+@@ -1534,6 +1534,7 @@
+
+ #define TCC_OUTPUT_FORMAT_ELF    0 /* default output format: ELF */
+ #define TCC_OUTPUT_FORMAT_BINARY 1 /* binary image output */
++#define TCC_OUTPUT_FORMAT_MOX    3 /* Micro OS MOX1 image */
+ #define TCC_OUTPUT_FORMAT_COFF   2 /* COFF */
+ #define TCC_OUTPUT_DYN           TCC_OUTPUT_DLL
+
+diff -ruN '--exclude=.git' tcc-src/x86_64-link.c tcc-mos/x86_64-link.c
+--- tcc-src/x86_64-link.c        2026-12-03 16:11:24.193517336 +0300
++++ tcc-mos/x86_64-link.c        2026-12-03 16:22:45.403737907 +0300
+@@ -12,7 +12,7 @@
+
+ #define R_NUM       R_X86_64_NUM
+
+-#define ELF_START_ADDR 0x400000
++#define ELF_START_ADDR 0x10000000
+ #define ELF_PAGE_SIZE  0x1000
+
+ #define PCRELATIVE_DLLPLT 1

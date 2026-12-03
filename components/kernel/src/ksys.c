@@ -2833,8 +2833,8 @@ static k_ssize_t sys_chgrp(ksys_arg_t path, ksys_arg_t group, ksys_arg_t a2, ksy
  */
 
 /* The vector of a program, as a line of the shell can make one. */
-#define KSYS_ARGV_MAX 8u
-#define KSYS_ARGV_BYTES 512u
+#define KSYS_ARGV_MAX 16u
+#define KSYS_ARGV_BYTES 1024u
 
 /*
  * Copy the vector at the address `from` and the strings it points at into

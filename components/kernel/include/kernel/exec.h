@@ -84,10 +84,10 @@
 
 /*
  * The zeroed part is not in the file, so nothing limits it but the memory of
- * the machine; a megabyte is far more than a program of this system needs and
- * keeps a corrupt header from asking for all of the RAM.
+ * the machine; four megabytes hold a compiler or a large program's arena and
+ * still keep a corrupt header from asking for all of the RAM.
  */
-#define K_EXEC_BSS_MAX (1024u * 1024u)
+#define K_EXEC_BSS_MAX (4u * 1024u * 1024u)
 
 /*
  * The largest image a call of the system reads and hands to a port. It is a
