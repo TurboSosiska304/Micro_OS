@@ -583,6 +583,24 @@ void port_x86_64_ahci_quiesce(void)
     (void)ahci_wait(g_port, AHCI_P_CMD, AHCI_P_CMD_FR, false);
 }
 
+void port_x86_64_ahci_reinit(void)
+{
+    if (g_hba == NULL || g_port >= AHCI_PORTS) {
+        return;
+    }
+
+    port_x86_64_pci_enable(&g_card, PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER);
+    reg_write(AHCI_GHC, reg_read(AHCI_GHC) | AHCI_GHC_AE);
+    reg_write(AHCI_GHC, reg_read(AHCI_GHC) & ~0x2u);
+
+    if (!ahci_port_start()) {
+        kwarn("ahci0: reinit after S3 failed to restart port %u", (unsigned)g_port);
+        return;
+    }
+
+    kinfo("ahci0: reinit after S3 on port %u", (unsigned)g_port);
+}
+
 /* Ask the drive who it is: the identify data of 256 words, with the count of
  * the sectors of 512 bytes in words 60 and 61 (or 100 to 103 of a drive that
  * speaks LBA48 and is larger than the 28 bits of the old command). */

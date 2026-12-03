@@ -36,6 +36,9 @@
  */
 void port_x86_64_ahci_init(void);
 
+/* Re-enable the AHCI controller after S3 resume (best-effort). */
+void port_x86_64_ahci_reinit(void);
+
 /*
  * The first partition of the disk, which the boot mounts: NULL when the
  * machine has no AHCI disk or the disk has no table this kernel reads.

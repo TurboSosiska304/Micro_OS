@@ -69,4 +69,14 @@ void port_host_power_set_fake(bool on, int fail_rc);
 /* Did the last fake S3 restore run? */
 bool port_host_sleep_restore_called(void);
 
+/* The fake S3 context: saved on suspend_save, verified on restore. */
+k_u64_t port_host_sleep_saved_rip(void);
+k_u64_t port_host_sleep_saved_rsp(void);
+k_u64_t port_host_sleep_saved_rbp(void);
+k_u64_t port_host_sleep_saved_cr3(void);
+k_u64_t port_host_sleep_saved_cr0(void);
+k_u64_t port_host_sleep_saved_cr4(void);
+k_u64_t port_host_sleep_saved_rflags(void);
+bool port_host_sleep_context_restored(void);
+
 #endif /* MICRO_OS_PORT_HOST_H */

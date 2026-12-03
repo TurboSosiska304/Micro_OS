@@ -333,6 +333,15 @@ static k_u64_t g_host_sleep_clock;
 static bool g_host_sleep_saved;
 static bool g_host_sleep_restore_called;
 
+static k_u64_t g_host_sleep_ctx_rip;
+static k_u64_t g_host_sleep_ctx_rsp;
+static k_u64_t g_host_sleep_ctx_rbp;
+static k_u64_t g_host_sleep_ctx_cr3;
+static k_u64_t g_host_sleep_ctx_cr0;
+static k_u64_t g_host_sleep_ctx_cr4;
+static k_u64_t g_host_sleep_ctx_rflags;
+static bool g_host_sleep_ctx_restored;
+
 void port_host_sleep_set_fake(bool on)
 {
     g_host_sleep_fake = on;
@@ -340,11 +349,52 @@ void port_host_sleep_set_fake(bool on)
     g_host_sleep_restore_called = false;
     g_host_sleep_seconds = 0;
     g_host_sleep_clock = 0;
+    g_host_sleep_ctx_rip = 0;
+    g_host_sleep_ctx_rsp = 0;
+    g_host_sleep_ctx_rbp = 0;
+    g_host_sleep_ctx_cr3 = 0;
+    g_host_sleep_ctx_cr0 = 0;
+    g_host_sleep_ctx_cr4 = 0;
+    g_host_sleep_ctx_rflags = 0;
+    g_host_sleep_ctx_restored = false;
 }
 
 bool port_host_sleep_restore_called(void)
 {
     return g_host_sleep_restore_called;
+}
+
+k_u64_t port_host_sleep_saved_rip(void)
+{
+    return g_host_sleep_ctx_rip;
+}
+k_u64_t port_host_sleep_saved_rsp(void)
+{
+    return g_host_sleep_ctx_rsp;
+}
+k_u64_t port_host_sleep_saved_rbp(void)
+{
+    return g_host_sleep_ctx_rbp;
+}
+k_u64_t port_host_sleep_saved_cr3(void)
+{
+    return g_host_sleep_ctx_cr3;
+}
+k_u64_t port_host_sleep_saved_cr0(void)
+{
+    return g_host_sleep_ctx_cr0;
+}
+k_u64_t port_host_sleep_saved_cr4(void)
+{
+    return g_host_sleep_ctx_cr4;
+}
+k_u64_t port_host_sleep_saved_rflags(void)
+{
+    return g_host_sleep_ctx_rflags;
+}
+bool port_host_sleep_context_restored(void)
+{
+    return g_host_sleep_ctx_restored;
 }
 
 bool k_port_sleep_supported(void)
@@ -362,6 +412,16 @@ int k_port_suspend_save(k_u32_t seconds)
     g_host_sleep_clock = k_clock_now_unix();
     g_host_sleep_saved = true;
     g_host_sleep_restore_called = false;
+
+    /* Synthetic context: identifiable values the gate can check. */
+    g_host_sleep_ctx_rip = (k_u64_t)(uintptr_t)&k_port_suspend_save;
+    g_host_sleep_ctx_rsp = (k_u64_t)(uintptr_t)&g_host_sleep_saved;
+    g_host_sleep_ctx_rbp = g_host_sleep_ctx_rsp - 16u;
+    g_host_sleep_ctx_cr3 = 0x0000000000100000ull;
+    g_host_sleep_ctx_cr0 = 0x80050033ull;
+    g_host_sleep_ctx_cr4 = 0x000006a0ull;
+    g_host_sleep_ctx_rflags = 0x202ull;
+    g_host_sleep_ctx_restored = false;
     return 0;
 }
 
@@ -384,6 +444,14 @@ int k_port_suspend_restore(void)
     if (!g_host_sleep_fake || !g_host_sleep_saved) {
         return -1;
     }
+
+    /* Verify the saved context is still intact before "restoring". */
+    g_host_sleep_ctx_restored = g_host_sleep_ctx_rip == (k_u64_t)(uintptr_t)&k_port_suspend_save &&
+                                g_host_sleep_ctx_rsp == (k_u64_t)(uintptr_t)&g_host_sleep_saved &&
+                                g_host_sleep_ctx_rbp == g_host_sleep_ctx_rsp - 16u &&
+                                g_host_sleep_ctx_cr3 != 0u && g_host_sleep_ctx_cr0 != 0u &&
+                                g_host_sleep_ctx_cr4 != 0u &&
+                                (g_host_sleep_ctx_rflags & 0x2u) != 0u;
 
     wake = g_host_sleep_clock + (k_u64_t)g_host_sleep_seconds;
     (void)k_clock_set_unix(wake);

@@ -3104,50 +3104,112 @@ static k_u16_t acpi_read_pm1_en(k_u16_t en)
     return port_inw(en);
 }
 
-#define S3_WAKE_CODE_PHYS 0x9100u
-#define S3_WAKE_DATA_PHYS 0x9200u
+#define S3_WAKE_CODE_PHYS 0x9000u
+#define S3_WAKE_CTX_PHYS 0xA000u
+#define S3_CTX_MAGIC 0x53335245u /* "S3RE" */
 
-static const k_u8_t g_s3_wake_trampoline[] = {
-    0xfau, 0xfcu, 0x31u, 0xc0u, 0x8eu, 0xd8u, 0x8eu, 0xc0u, 0x8eu, 0xd0u, 0x8eu, 0xe0u, 0x8eu,
-    0xe8u, 0xe4u, 0x92u, 0x0cu, 0x02u, 0xe6u, 0x92u, 0x66u, 0x0fu, 0x01u, 0x16u, 0xc8u, 0x91u,
-    0x0fu, 0x20u, 0xc0u, 0x66u, 0x83u, 0xc8u, 0x01u, 0x0fu, 0x22u, 0xc0u, 0x66u, 0xeau, 0x2cu,
-    0x91u, 0x00u, 0x00u, 0x08u, 0x00u, 0x66u, 0xb8u, 0x10u, 0x00u, 0x8eu, 0xd8u, 0x8eu, 0xc0u,
-    0x8eu, 0xd0u, 0x8eu, 0xe0u, 0x8eu, 0xe8u, 0x0fu, 0x20u, 0xe0u, 0x0du, 0x20u, 0x06u, 0x00u,
-    0x00u, 0x0fu, 0x22u, 0xe0u, 0xb9u, 0x80u, 0x00u, 0x00u, 0xc0u, 0x0fu, 0x32u, 0x0du, 0x00u,
-    0x09u, 0x00u, 0x00u, 0x0fu, 0x30u, 0xa1u, 0x00u, 0x92u, 0x00u, 0x00u, 0x0fu, 0x22u, 0xd8u,
-    0x0fu, 0x20u, 0xc0u, 0x0du, 0x21u, 0x00u, 0x00u, 0x80u, 0x0fu, 0x22u, 0xc0u, 0xeau, 0x6du,
-    0x91u, 0x00u, 0x00u, 0x18u, 0x00u, 0x66u, 0xb8u, 0x20u, 0x00u, 0x8eu, 0xd8u, 0x8eu, 0xc0u,
-    0x8eu, 0xd0u, 0x66u, 0x31u, 0xc0u, 0x8eu, 0xe0u, 0x8eu, 0xe8u, 0x48u, 0xb8u, 0x08u, 0x92u,
-    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x48u, 0x8bu, 0x20u, 0x48u, 0xb8u, 0x10u, 0x92u,
-    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x48u, 0x8bu, 0x00u, 0xffu, 0xe0u, 0x2eu, 0x48u,
-    0x8du, 0x74u, 0x26u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0xffu,
-    0xffu, 0x00u, 0x00u, 0x00u, 0x9au, 0xcfu, 0x00u, 0xffu, 0xffu, 0x00u, 0x00u, 0x00u, 0x92u,
-    0xcfu, 0x00u, 0xffu, 0xffu, 0x00u, 0x00u, 0x00u, 0x9au, 0xafu, 0x00u, 0xffu, 0xffu, 0x00u,
-    0x00u, 0x00u, 0x92u, 0xcfu, 0x00u, 0x27u, 0x00u, 0xa0u, 0x91u, 0x00u, 0x00u,
-};
+#define S3_BREADCRUMB_16 0x1u
+#define S3_BREADCRUMB_32 0x2u
+#define S3_BREADCRUMB_64 0x4u
+#define S3_BREADCRUMB_JMP 0x8u
 
-static volatile k_u32_t g_s3_woke;
+struct s3_resume_ctx {
+    k_u64_t cr3;         /* 0x00 */
+    k_u64_t rsp;         /* 0x08 */
+    k_u64_t rip;         /* 0x10 */
+    k_u64_t rbp;         /* 0x18 */
+    k_u64_t rbx;         /* 0x20 */
+    k_u64_t r12;         /* 0x28 */
+    k_u64_t r13;         /* 0x30 */
+    k_u64_t r14;         /* 0x38 */
+    k_u64_t r15;         /* 0x40 */
+    k_u64_t rflags;      /* 0x48 */
+    k_u64_t cr0;         /* 0x50 */
+    k_u64_t cr4;         /* 0x58 */
+    k_u16_t gdt_limit;   /* 0x60 */
+    k_u64_t gdt_base;    /* 0x62 */
+    k_u16_t idt_limit;   /* 0x6a */
+    k_u64_t idt_base;    /* 0x6c */
+    k_u16_t cs;          /* 0x74 */
+    k_u16_t ds;          /* 0x76 */
+    k_u16_t es;          /* 0x78 */
+    k_u16_t ss;          /* 0x7a */
+    k_u16_t fs;          /* 0x7c */
+    k_u16_t gs;          /* 0x7e */
+    k_u64_t efer;        /* 0x80 */
+    k_u64_t star;        /* 0x88 */
+    k_u64_t lstar;       /* 0x90 */
+    k_u64_t sfmask;      /* 0x98 */
+    k_u64_t fs_base;     /* 0xa0 */
+    k_u64_t gs_base;     /* 0xa8 */
+    k_u64_t kg_base;     /* 0xb0 */
+    k_u32_t magic;       /* 0xb8 */
+    k_u32_t breadcrumbs; /* 0xbc */
+} __attribute__((packed));
 
-static void s3_wake_resume_c(void)
+extern const k_u8_t port_x86_64_s3_trampoline_image[];
+extern const k_u8_t port_x86_64_s3_trampoline_image_end[];
+extern int port_x86_64_s3_save(void);
+
+static volatile struct s3_resume_ctx *s3_ctx(void)
 {
-    g_s3_woke = 1u;
-    k_port_suspend_restore();
+    return (volatile struct s3_resume_ctx *)(uintptr_t)S3_WAKE_CTX_PHYS;
 }
 
-static void s3_prepare_wake(void *resume_rip, void *resume_rsp)
+static void s3_save_cpu_state(void)
 {
-    /* Param block at S3_WAKE_DATA_PHYS: CR3, RSP, RIP. */
-    volatile k_u64_t *params = (volatile k_u64_t *)(uintptr_t)S3_WAKE_DATA_PHYS;
-    k_u64_t cr3;
+    volatile struct s3_resume_ctx *ctx = s3_ctx();
+    k_u8_t gdtr[10];
+    k_u8_t idtr[10];
+    k_u16_t sel;
 
-    __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
-    params[0] = cr3;
-    params[1] = (k_u64_t)(uintptr_t)resume_rsp;
-    params[2] = (k_u64_t)(uintptr_t)resume_rip;
+    __asm__ volatile("sgdt %0" : "=m"(gdtr));
+    __asm__ volatile("sidt %0" : "=m"(idtr));
+    __builtin_memcpy((void *)&ctx->gdt_limit, gdtr, 2);
+    __builtin_memcpy((void *)&ctx->gdt_base, gdtr + 2, 8);
+    __builtin_memcpy((void *)&ctx->idt_limit, idtr, 2);
+    __builtin_memcpy((void *)&ctx->idt_base, idtr + 2, 8);
 
-    __builtin_memcpy((void *)(uintptr_t)S3_WAKE_CODE_PHYS, g_s3_wake_trampoline,
-                     sizeof(g_s3_wake_trampoline));
+    __asm__ volatile("mov %%cr0, %0" : "=r"(ctx->cr0));
+    __asm__ volatile("mov %%cr3, %0" : "=r"(ctx->cr3));
+    __asm__ volatile("mov %%cr4, %0" : "=r"(ctx->cr4));
 
+    __asm__ volatile("mov %%cs, %0" : "=r"(sel));
+    ctx->cs = sel;
+    __asm__ volatile("mov %%ds, %0" : "=r"(sel));
+    ctx->ds = sel;
+    __asm__ volatile("mov %%es, %0" : "=r"(sel));
+    ctx->es = sel;
+    __asm__ volatile("mov %%ss, %0" : "=r"(sel));
+    ctx->ss = sel;
+    __asm__ volatile("mov %%fs, %0" : "=r"(sel));
+    ctx->fs = sel;
+    __asm__ volatile("mov %%gs, %0" : "=r"(sel));
+    ctx->gs = sel;
+
+    ctx->efer = port_rdmsr(0xC0000080u);
+    ctx->star = port_rdmsr(0xC0000081u);
+    ctx->lstar = port_rdmsr(0xC0000082u);
+    ctx->sfmask = port_rdmsr(0xC0000084u);
+    ctx->fs_base = port_rdmsr(0xC0000100u);
+    ctx->gs_base = port_rdmsr(0xC0000101u);
+    ctx->kg_base = port_rdmsr(0xC0000102u);
+
+    ctx->magic = S3_CTX_MAGIC;
+    ctx->breadcrumbs = 0u;
+}
+
+static void s3_install_trampoline(void)
+{
+    k_size_t bytes =
+        (k_size_t)(port_x86_64_s3_trampoline_image_end - port_x86_64_s3_trampoline_image);
+
+    if (bytes == 0u || bytes > 4096u) {
+        kwarn("x86-64: s3 trampoline image size %u is wrong", (unsigned)bytes);
+        return;
+    }
+
+    __builtin_memcpy((void *)(uintptr_t)S3_WAKE_CODE_PHYS, port_x86_64_s3_trampoline_image, bytes);
     (void)port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS);
 }
 
@@ -3160,15 +3222,23 @@ int k_port_suspend_enter(k_u32_t seconds)
     k_u16_t s3;
     k_u16_t en;
     k_u32_t spin;
-    void *rsp = NULL;
+    int resumed;
 
     if (pm1a == 0u) {
         return -1;
     }
 
-    g_s3_woke = 0u;
-    __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
-    s3_prepare_wake((void *)(uintptr_t)s3_wake_resume_c, rsp);
+    s3_save_cpu_state();
+    s3_install_trampoline();
+
+    resumed = port_x86_64_s3_save();
+    if (resumed != 0) {
+        /*
+         * Trampoline resumed here with RAX=1. Hardware state was restored
+         * by the trampoline and suspend_restore() is called by k_power_sleep.
+         */
+        return 0;
+    }
 
     cmos_alarm_program(seconds);
 
@@ -3208,7 +3278,7 @@ int k_port_suspend_enter(k_u32_t seconds)
 
     for (spin = 0; spin < 200000000u; spin++) {
         __asm__ volatile("hlt");
-        if (g_s3_woke != 0u) {
+        if ((s3_ctx()->breadcrumbs & S3_BREADCRUMB_JMP) != 0u) {
             break;
         }
         if ((spin & 0xFFFFFu) == 0u) {
@@ -3217,6 +3287,16 @@ int k_port_suspend_enter(k_u32_t seconds)
     }
 
     return 0;
+}
+
+static void port_x86_64_gpu_present_reinit(void)
+{
+    /*
+     * The display plane lost its state on S3. A full GPU reinit is
+     * device-specific; we report it honestly. The console framebuffer
+     * may still be mapped but the scanout needs a device rebind.
+     */
+    kinfo("x86-64: S3 resume: GPU plane/NIC reinit is best-effort (not fully wired)");
 }
 
 int k_port_suspend_restore(void)
@@ -3242,6 +3322,19 @@ int k_port_suspend_restore(void)
     }
 
     cmos_clock_seed();
+
+    /* Bring APs back: S3 loses their state. */
+    port_x86_64_smp_resume();
+
+    /*
+     * MMIO devices lose state on S3. Re-probe AHCI/NVMe so the block
+     * layer can find the controller again; GPU plane and NIC reinit are
+     * best-effort and reported if not possible.
+     */
+    port_x86_64_ahci_reinit();
+    port_x86_64_nvme_reinit();
+    port_x86_64_gpu_present_reinit();
+
     return 0;
 }
 

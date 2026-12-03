@@ -195,12 +195,19 @@ static k_u64_t g_kernel_image_pt[KERNEL_IMAGE_TABLES][TABLE_ENTRIES]
  * read-only, the parameter page 8 is writable and NX like the rest of the
  * data, and the boot's W^X audit still finds no page that is both writable
  * and executable.
+ *
+ * The S3 resume trampoline at 0x9000 (src/s3_trampoline.S) is the same kind
+ * of code: the processor starts in real mode at the FACS waking vector and
+ * executes this page after paging is on. Its context lives at 0xA000 and
+ * stays writable NX.
  */
 static k_u64_t g_kernel_low_pt[TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
 
 /* The page of the AP trampoline; the page of its parameters (8) keeps the
  * writable NX protection of the data it is. */
 #define AP_TRAMPOLINE_PAGE 7u
+/* The S3 resume trampoline and its context page. */
+#define S3_TRAMPOLINE_PAGE 9u
 
 extern char __text_start[];
 extern char __text_end[];
@@ -999,9 +1006,10 @@ void port_x86_64_paging_init(void)
     for (index = 0; index < TABLE_ENTRIES; index++) {
         k_u64_t flags = PTE_PRESENT | PTE_WRITABLE | PTE_NX;
 
-        if (index == AP_TRAMPOLINE_PAGE) {
-            /* Code the AP runs after paging is on: readable, executable and
-             * never writable, so W^X holds for the kernel's own map too. */
+        if (index == AP_TRAMPOLINE_PAGE || index == S3_TRAMPOLINE_PAGE) {
+            /* Code the AP or S3 resume trampoline runs after paging is on:
+             * readable, executable and never writable, so W^X holds for the
+             * kernel's own map too. */
             flags = PTE_PRESENT;
         }
 

@@ -1706,6 +1706,19 @@ set_source_files_properties(
     PROPERTIES OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/ap_trampoline.bin"
 )
 
+# The S3 resume trampoline: the CPU wakes in real mode at the FACS waking
+# vector and this blob raises it to 64-bit and returns to the saved context.
+set(S3_TRAMPOLINE_BIN "${CMAKE_BINARY_DIR}/s3_trampoline.bin")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/s3_trampoline_image.S.in"
+    "${CMAKE_BINARY_DIR}/s3_trampoline_image.S"
+    @ONLY
+)
+set_source_files_properties(
+    "${CMAKE_BINARY_DIR}/s3_trampoline_image.S"
+    PROPERTIES OBJECT_DEPENDS "${CMAKE_BINARY_DIR}/s3_trampoline.bin"
+)
+
 add_executable(microos64
 
     ${KERNEL_SOURCES}
@@ -1725,6 +1738,7 @@ add_executable(microos64
     ${TELNET_SOURCES}
     src/boot64.S
     "${CMAKE_BINARY_DIR}/ap_trampoline_image.S"
+    "${CMAKE_BINARY_DIR}/s3_trampoline_image.S"
     src/kmain.c
     src/port_x86_64.c
     src/console.c
@@ -1779,6 +1793,7 @@ add_executable(microos64
     src/tls_platform.c
     src/interrupts.S
     src/switch.S
+    src/s3_resume.S
 )
 
 target_include_directories(microos64 PRIVATE
@@ -1996,6 +2011,33 @@ add_custom_command(
 # The kernel compiles the blob above; make sure the binary exists first.
 add_custom_target(ap_trampoline_image DEPENDS "${CMAKE_BINARY_DIR}/ap_trampoline.bin")
 add_dependencies(microos64 ap_trampoline_image)
+
+# The S3 resume trampoline: a flat binary linked at 0x9000, the FACS waking
+# vector. The CPU starts in real mode after S3 and this code raises it to
+# 64-bit and restores the saved context.
+add_custom_command(
+    OUTPUT "${CMAKE_BINARY_DIR}/s3_trampoline.o"
+    COMMAND as --32 -o "${CMAKE_BINARY_DIR}/s3_trampoline.o"
+            "${CMAKE_CURRENT_SOURCE_DIR}/s3_trampoline.S"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/s3_trampoline.S"
+    COMMENT "assembling the S3 resume trampoline"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${CMAKE_BINARY_DIR}/s3_trampoline.bin"
+    COMMAND ld -m elf_i386 -T "${CMAKE_CURRENT_SOURCE_DIR}/s3_trampoline.ld"
+            -o "${CMAKE_BINARY_DIR}/s3_trampoline.elf" "${CMAKE_BINARY_DIR}/s3_trampoline.o"
+    COMMAND objcopy -O binary "${CMAKE_BINARY_DIR}/s3_trampoline.elf"
+            "${CMAKE_BINARY_DIR}/s3_trampoline.bin"
+    DEPENDS "${CMAKE_BINARY_DIR}/s3_trampoline.o"
+            "${CMAKE_CURRENT_SOURCE_DIR}/s3_trampoline.ld"
+    COMMENT "linking the S3 resume trampoline at 0x9000"
+    VERBATIM
+)
+
+add_custom_target(s3_trampoline_image DEPENDS "${CMAKE_BINARY_DIR}/s3_trampoline.bin")
+add_dependencies(microos64 s3_trampoline_image)
 
 add_custom_command(
     OUTPUT "${CMAKE_BINARY_DIR}/loader32.o"

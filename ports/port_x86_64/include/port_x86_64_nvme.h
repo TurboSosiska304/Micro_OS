@@ -37,6 +37,9 @@
  */
 void port_x86_64_nvme_init(void);
 
+/* Re-enable the NVMe controller after S3 resume (best-effort). */
+void port_x86_64_nvme_reinit(void);
+
 /*
  * The first partition of the disk, which the boot mounts: NULL when the
  * machine has no NVMe disk or the disk has no table this kernel reads.
