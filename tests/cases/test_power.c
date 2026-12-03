@@ -175,6 +175,16 @@ static void test_power_sleep_fake(void)
     KT_CHECK_INT_EQ(rc, 0);
     KT_CHECK(port_host_sleep_restore_called());
 
+    /* Host gate: the context was saved and restored (fields checked). */
+    KT_CHECK(port_host_sleep_context_restored());
+    KT_CHECK(port_host_sleep_saved_rip() != 0u);
+    KT_CHECK(port_host_sleep_saved_rsp() != 0u);
+    KT_CHECK(port_host_sleep_saved_rbp() != 0u);
+    KT_CHECK(port_host_sleep_saved_cr3() != 0u);
+    KT_CHECK(port_host_sleep_saved_cr0() != 0u);
+    KT_CHECK(port_host_sleep_saved_cr4() != 0u);
+    KT_CHECK((port_host_sleep_saved_rflags() & 0x2u) != 0u);
+
     after = k_clock_now_unix();
     KT_CHECK(after >= before + 10u);
 
