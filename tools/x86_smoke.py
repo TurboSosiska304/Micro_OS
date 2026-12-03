@@ -1451,6 +1451,11 @@ def check(output: str) -> list:
     # --- the boot
     for line in EXPECTED:
         expect(line, line in output)
+    expect(
+        "x86-64: the kernel map has no W^X violation",
+        "the map is not W^X" not in output,
+        str(output.count("the map is not W^X")),
+    )
 
     # --- the program of the boot
     # The line in the middle is not written by the kernel: it comes out of the

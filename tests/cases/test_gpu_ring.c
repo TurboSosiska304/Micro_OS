@@ -227,11 +227,19 @@ static void test_gpu_ring_order(void)
 
 void test_gpu_ring(void)
 {
-    test_gpu_ring_1000();
-    test_gpu_ring_wrap();
-    test_gpu_ring_timeout();
-    test_gpu_ring_order();
+    /* Start clean: a leftover handle from a previous run leaks under ASAN. */
+    (void)k_gpu_ring_shutdown();
 
+    test_gpu_ring_1000();
+    KT_CHECK_INT_EQ(k_gpu_ring_shutdown(), 0);
+
+    test_gpu_ring_wrap();
+    KT_CHECK_INT_EQ(k_gpu_ring_shutdown(), 0);
+
+    test_gpu_ring_timeout();
+    KT_CHECK_INT_EQ(k_gpu_ring_shutdown(), 0);
+
+    test_gpu_ring_order();
     /* The lock the ring took lazily does not outlive the test. */
-    k_gpu_ring_shutdown();
+    KT_CHECK_INT_EQ(k_gpu_ring_shutdown(), 0);
 }

@@ -82,7 +82,7 @@ int k_gpu_ring_wait(k_u64_t fence_id, k_u32_t timeout_ms);
 void k_gpu_ring_complete(k_u64_t fence_id);
 
 /* Give back what the ring took: a test at its end, a machine at its shutdown. */
-void k_gpu_ring_shutdown(void);
+int k_gpu_ring_shutdown(void);
 
 /* The last fence id that has completed (all <= this are done). */
 k_u64_t k_gpu_ring_completed(void);

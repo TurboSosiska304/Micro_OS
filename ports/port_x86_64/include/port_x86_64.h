@@ -381,6 +381,9 @@ void port_x86_64_paging_init(void);
  */
 void port_x86_64_paging_init_cpu(void);
 
+/* Toggle the S3 trampoline page (0x9000) between W+NX and R+X. */
+void port_x86_64_paging_s3_trampoline_set_executable(bool executable);
+
 k_u64_t port_x86_64_kernel_cr3(void);
 
 /*

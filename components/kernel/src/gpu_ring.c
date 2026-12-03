@@ -92,7 +92,10 @@ static void gpu_ring_set_default_locked(void)
 static void gpu_ring_ensure_init_locked(void)
 {
     if (!g_ring.inited) {
-        g_ring.lock = (k_mutex_t)K_MUTEX_INITIALIZER;
+        /* Never overwrite a live handle: corruption of inited would leak it. */
+        if (g_ring.lock.handle == NULL) {
+            g_ring.lock = (k_mutex_t)K_MUTEX_INITIALIZER;
+        }
         gpu_ring_set_default_locked();
         g_ring.head = 0u;
         g_ring.tail = 0u;
@@ -643,7 +646,27 @@ int k_gpu_ring_run_test(k_u32_t batches, k_u32_t *elapsed_ms)
  * lock the ring took lazily is given back, so a leak checker does not count a
  * mutex that outlived the thing it protected.
  */
-void k_gpu_ring_shutdown(void)
+int k_gpu_ring_shutdown(void)
 {
-    (void)k_mutex_destroy(&g_ring.lock);
+    int rc;
+
+    gpu_ring_lock();
+    g_ring.head = 0u;
+    g_ring.tail = 0u;
+    g_ring.used = 0u;
+    g_ring.next_fence = 1u;
+    g_ring.completed = 0u;
+    g_ring.completed_count = 0u;
+    g_ring.executing_fence = K_GPU_FENCE_NONE;
+    g_ring.executing = false;
+    g_ring.dev = NULL;
+    gpu_ring_set_default_locked();
+    gpu_ring_unlock();
+
+    rc = k_mutex_destroy(&g_ring.lock);
+    if (rc == 0) {
+        g_ring.inited = false;
+        g_ring.lock = (k_mutex_t)K_MUTEX_INITIALIZER;
+    }
+    return rc;
 }
