@@ -747,6 +747,29 @@ const char *port_x86_64_acpi_format(char *buf, k_size_t size)
             }
             n += snprintf(buf + n, size - (k_size_t)n, "acpi: S5 port=0x%x (selected, %s)\n",
                           (unsigned)port, why);
+
+            /*
+             * What the machine would be switched off with, printed here and
+             * not only on the way out: a person can read it before the machine
+             * leaves, and a wrong type is a number on the screen instead of a
+             * line lost in the last second of a serial log.
+             */
+            {
+                struct port_x86_64_acpi_s5 pkg;
+                const char *src = "default 5";
+                k_u8_t typ = 5u;
+                k_u16_t word;
+                const k_u8_t *dt = dsdt();
+
+                if (dt != NULL && port_x86_64_acpi_dsdt_s5(dt, g_dsdt_length, &pkg) == 0) {
+                    typ = pkg.typ_a;
+                    src = "DSDT \\_S5";
+                }
+                word = port_x86_64_acpi_pm1_s5_value_typ(0u, typ);
+                n += snprintf(buf + n, size - (k_size_t)n,
+                              "acpi: S5 write: value=0x%x (typ=%u, en=1), %s\n", (unsigned)word,
+                              (unsigned)typ, src);
+            }
         } else {
             n += snprintf(buf + n, size - (k_size_t)n, "acpi: S5 port refused: st=%d addr=0x%llx\n",
                           st, (unsigned long long)address);
