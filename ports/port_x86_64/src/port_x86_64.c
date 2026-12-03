@@ -3156,12 +3156,17 @@ static volatile struct s3_resume_ctx *s3_ctx(void)
     return (volatile struct s3_resume_ctx *)(uintptr_t)S3_WAKE_CTX_PHYS;
 }
 
-static void s3_save_cpu_state(void)
+static int s3_save_cpu_state(void)
 {
     volatile struct s3_resume_ctx *ctx = s3_ctx();
     k_u8_t gdtr[10];
     k_u8_t idtr[10];
     k_u16_t sel;
+
+    if (ctx == NULL) {
+        kerror("x86-64: S3 context pointer is NULL, S3 is not available");
+        return KERR_INVAL;
+    }
 
     __asm__ volatile("sgdt %0" : "=m"(gdtr));
     __asm__ volatile("sidt %0" : "=m"(idtr));
@@ -3197,20 +3202,35 @@ static void s3_save_cpu_state(void)
 
     ctx->magic = S3_CTX_MAGIC;
     ctx->breadcrumbs = 0u;
+
+    return 0;
 }
 
-static void s3_install_trampoline(void)
+static int s3_install_trampoline(void)
 {
-    k_size_t bytes =
-        (k_size_t)(port_x86_64_s3_trampoline_image_end - port_x86_64_s3_trampoline_image);
+    k_size_t bytes;
+
+    if ((uintptr_t)port_x86_64_s3_trampoline_image == 0u ||
+        (uintptr_t)port_x86_64_s3_trampoline_image_end == 0u) {
+        kerror("x86-64: S3 trampoline image pointer is NULL, S3 is not available");
+        return KERR_INVAL;
+    }
+
+    bytes = (k_size_t)(port_x86_64_s3_trampoline_image_end - port_x86_64_s3_trampoline_image);
 
     if (bytes == 0u || bytes > 4096u) {
-        kwarn("x86-64: s3 trampoline image size %u is wrong", (unsigned)bytes);
-        return;
+        kerror("x86-64: S3 trampoline image size %u is wrong, S3 is not available",
+               (unsigned)bytes);
+        return KERR_INVAL;
     }
 
     __builtin_memcpy((void *)(uintptr_t)S3_WAKE_CODE_PHYS, port_x86_64_s3_trampoline_image, bytes);
-    (void)port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS);
+    if (port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS) != 0) {
+        kerror("x86-64: S3 waking vector is not set, S3 is not available");
+        return KERR_NOTSUP;
+    }
+
+    return 0;
 }
 
 int k_port_suspend_enter(k_u32_t seconds)
@@ -3223,13 +3243,29 @@ int k_port_suspend_enter(k_u32_t seconds)
     k_u16_t en;
     k_u32_t spin;
     int resumed;
+    int rc;
+    volatile struct s3_resume_ctx *ctx;
 
     if (pm1a == 0u) {
-        return -1;
+        kerror("x86-64: S5/S3 is not available here, the machine stays on");
+        return KERR_NOTSUP;
     }
 
-    s3_save_cpu_state();
-    s3_install_trampoline();
+    ctx = s3_ctx();
+    if (ctx == NULL) {
+        kerror("x86-64: S3 context pointer is NULL, S3 is not available");
+        return KERR_INVAL;
+    }
+
+    rc = s3_save_cpu_state();
+    if (rc != 0) {
+        return rc;
+    }
+
+    rc = s3_install_trampoline();
+    if (rc != 0) {
+        return rc;
+    }
 
     resumed = port_x86_64_s3_save();
     if (resumed != 0) {
@@ -3260,7 +3296,8 @@ int k_port_suspend_enter(k_u32_t seconds)
 
     s3 = port_x86_64_acpi_pm1_s3_value(port_inw(pm1a));
     if (!port_x86_64_acpi_pm1_s3_ok(s3)) {
-        return -1;
+        kerror("x86-64: S5/S3 is not available here, the machine stays on");
+        return KERR_NOTSUP;
     }
 
     /*
@@ -3278,7 +3315,11 @@ int k_port_suspend_enter(k_u32_t seconds)
 
     for (spin = 0; spin < 200000000u; spin++) {
         __asm__ volatile("hlt");
-        if ((s3_ctx()->breadcrumbs & S3_BREADCRUMB_JMP) != 0u) {
+        if (ctx == NULL) {
+            kerror("x86-64: S3 context pointer is NULL, S3 is not available");
+            return KERR_INVAL;
+        }
+        if ((ctx->breadcrumbs & S3_BREADCRUMB_JMP) != 0u) {
             break;
         }
         if ((spin & 0xFFFFFu) == 0u) {
