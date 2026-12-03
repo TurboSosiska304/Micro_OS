@@ -96,7 +96,11 @@ PROGRAMS = [
     "rm",
     "rmdir",
     "pwd",
+    "tree",
     "chmod",
+    "chown",
+    "chgrp",
+    "stat",
     "reboot",
     "spawn",
     "sh",
@@ -117,12 +121,15 @@ PROGRAMS = [
     "sleep",
     "kill",
     "free",
+    "ulimit",
     "clear",
     "sync",
     "shutdown",
     "mount",
     "umount",
     "df",
+    "lsblk",
+    "fsck",
     "poweroff",
     "halt",
     "reboot",
@@ -194,7 +201,7 @@ KILO_LICENSE = "tests/ports/kilo/LICENSE"
 # the name of its mode. The port does not patch the release for it: `zstdcli.c`
 # reads the name it was entered with and takes the mode of a known one
 # (`zstdcat` unpacks to standard output).
-SECOND_NAMES = {"zstdcat": "zstd"}
+SECOND_NAMES = {"zstdcat": "zstd", "date": "time"}
 
 # The stream of the test of zlib: a fixed text, a fixed moment and the level
 # of compression of the tool. The smoke test compares the bytes `zcat` writes

@@ -99,6 +99,8 @@ int lstat(const char *path, struct stat *info);
 int fstat(int fd, struct stat *info);
 int fstatat(int directory, const char *path, struct stat *info, int flags);
 int chmod(const char *path, mode_t mode);
+int chown(const char *path, uid_t owner, gid_t group);
+int chgrp(const char *path, gid_t group);
 mode_t umask(mode_t mask);
 int mkdir(const char *path, ...);
 

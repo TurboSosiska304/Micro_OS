@@ -569,6 +569,9 @@ add_libc_program(echo)
 add_libc_program(mkdir)
 add_libc_program(mv)
 add_libc_program(pwd)
+add_libc_program(tree SOURCES "${LIBC_USER_DIR}/src/dirent.c"
+                             "${LIBC_USER_DIR}/src/stat.c"
+                             "${LIBC_USER_DIR}/src/malloc.c")
 # Diagnostics as files: the kernel shell is gone, so a ring 3 shell reads the
 # same facts out of /proc instead of calling a builtin.
 add_libc_program(dmesg)
@@ -593,18 +596,30 @@ add_libc_program(sleep SOURCES "${LIBC_USER_DIR}/src/unistd_ext.c"
 add_libc_program(kill SOURCES "${LIBC_USER_DIR}/src/stdlib.c"
                             "${LIBC_USER_DIR}/src/malloc.c")
 add_libc_program(free)
+add_libc_program(ulimit SOURCES "${LIBC_USER_DIR}/src/resource.c"
+                               "${LIBC_USER_DIR}/src/stdlib.c"
+                               "${LIBC_USER_DIR}/src/malloc.c")
 add_libc_program(clear)
 add_libc_program(sync)
 add_libc_program(shutdown)
 add_libc_program(mount)
 add_libc_program(umount)
 add_libc_program(df)
+add_libc_program(lsblk)
+add_libc_program(fsck)
 add_libc_program(installer SOURCES "${LIBC_USER_DIR}/src/file.c"
                                   "${LIBC_USER_DIR}/src/stdlib.c"
                                   "${LIBC_USER_DIR}/src/malloc.c")
 add_libc_program(chmod SOURCES "${LIBC_USER_DIR}/src/stat.c"
                              "${LIBC_USER_DIR}/src/file.c"
                              "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(chown SOURCES "${LIBC_USER_DIR}/src/stat.c"
+                               "${LIBC_USER_DIR}/src/stdlib.c"
+                               "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(chgrp SOURCES "${LIBC_USER_DIR}/src/stat.c"
+                               "${LIBC_USER_DIR}/src/stdlib.c"
+                               "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(stat SOURCES "${LIBC_USER_DIR}/src/stat.c")
 add_libc_program(reboot SOURCES "${LIBC_USER_DIR}/src/file.c"
                                "${LIBC_USER_DIR}/src/malloc.c")
 add_libc_program(poweroff SOURCES "${LIBC_USER_DIR}/src/file.c"

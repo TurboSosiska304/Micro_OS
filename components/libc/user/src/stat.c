@@ -144,3 +144,43 @@ int chmod(const char *path, mode_t mode)
     return (int)__ulibc_result(__ulibc_syscall6(KSYS_CHMOD, (long)(unsigned long)resolved,
                                                 (long)(mode & 07777u), 0, 0, 0, 0));
 }
+
+int chown(const char *path, uid_t owner, gid_t group)
+{
+    const char *resolved = __ulibc_path(path);
+    long rc;
+
+    if (resolved == NULL) {
+        return -1;
+    }
+
+    if (owner != (uid_t)-1) {
+        rc = __ulibc_result(
+            __ulibc_syscall6(KSYS_CHOWN, (long)(unsigned long)resolved, (long)owner, 0, 0, 0, 0));
+        if (rc < 0) {
+            return -1;
+        }
+    }
+
+    if (group != (gid_t)-1) {
+        rc = __ulibc_result(
+            __ulibc_syscall6(KSYS_CHGRP, (long)(unsigned long)resolved, (long)group, 0, 0, 0, 0));
+        if (rc < 0) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
+int chgrp(const char *path, gid_t group)
+{
+    const char *resolved = __ulibc_path(path);
+
+    if (resolved == NULL) {
+        return -1;
+    }
+
+    return (int)__ulibc_result(
+        __ulibc_syscall6(KSYS_CHGRP, (long)(unsigned long)resolved, (long)group, 0, 0, 0, 0));
+}
