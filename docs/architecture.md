@@ -105,7 +105,7 @@ We honestly call this **Linux-like**, not Linux. On the board there is no
 MMU: the separation of user and kernel space is logical, system calls are
 ordinary function calls with a uniform ABI, and the boundary is kept by
 discipline. The x86-64 port has an MMU and uses it: a program gets page tables
-of its own, a 96 MiB window at 256 MiB, a guard page under its stack and ring
+of its own, a 192 MiB window at 256 MiB, a guard page under its stack and ring
 3, and the kernel is supervisor-only and out of its reach. A fault of a
 program is reported and the program is taken down; the shell that ran it is
 alive. A program is a task of the scheduler with a CR3 of its own, and `fork()`

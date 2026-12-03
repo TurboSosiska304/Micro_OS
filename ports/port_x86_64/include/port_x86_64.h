@@ -863,7 +863,7 @@ k_u64_t port_x86_64_dma_phys(const void *buffer);
  * identity map of the kernel, which is how the kernel writes an image the
  * program will read.
  *
- * 2.0 makes the window 96 MiB: a program of 64 MiB is the one the fork of
+ * 2.0 makes the window 192 MiB: a program of 64 MiB is the one the fork of
  * `make fork-smoke` copies on write (ADR 0057), and the image, the heap, the
  * mappings and the room of the stack have to fit beside it. The arena below
  * it is the same size, and it sits at 64 MiB where the kernel heap (which
@@ -877,7 +877,7 @@ k_u64_t port_x86_64_dma_phys(const void *buffer);
  * there, and src/blockdev_module.c refuses one that does.
  */
 #define PORT_X86_64_USER_BASE 0x10000000u  /* 256 MiB */
-#define PORT_X86_64_USER_LIMIT 0x16000000u /* 352 MiB */
+#define PORT_X86_64_USER_LIMIT 0x1C000000u /* 448 MiB */
 #define PORT_X86_64_USER_PHYS 0x04000000u  /* 64 MiB */
 
 /* The bytes of the arena: the window, which is the same size, is mapped onto
