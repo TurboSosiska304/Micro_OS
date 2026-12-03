@@ -121,6 +121,8 @@ int poweroff(void);
 int halt(void);
 /* Bring the data of every volume to the medium. */
 void sync(void);
+/* Bring the data and the metadata of a descriptor to the medium. */
+int fsync(int fd);
 /* Start or stop a service of the machine (httpd, telnet, ntp). */
 int microos_service(const char *name, const char *arg);
 /* Run the disk installer of the machine. Returns 0 or a negative error. */

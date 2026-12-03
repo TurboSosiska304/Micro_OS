@@ -120,6 +120,7 @@ int reboot_hard(void);
 int poweroff(void);
 int halt(void);
 void sync(void);
+int fsync(int fd);
 unsigned sleep(unsigned seconds);
 int usleep(unsigned microseconds);
 

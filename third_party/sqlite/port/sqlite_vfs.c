@@ -17,9 +17,9 @@
  *  - the clock is `uptime`, the milliseconds since the boot: xCurrentTime
  *    and xCurrentTimeInt64 answer the moment of the boot and not a wall
  *    clock, which the machine does not have (docs/debts.md);
- *  - there is no fsync in the ABI and no truncate. xSync is a no-op because
- *    MicroFS hands every write to the medium in the call; xTruncate copies
- *    the first bytes of the file to a temporary name and renames it over the
+ *  - fsync brings a descriptor to the medium through the kernel's
+ *    `KSYS_FSYNC` and MicroFS' own journal. xTruncate copies the first
+ *    bytes of the file to a temporary name and renames it over the
  *    original, which is the same bytes and one more pass over the file
  *    (docs/debts.md);
  *  - there is no mmap and no shared memory: SQLITE_OMIT_WAL is set and the
@@ -302,23 +302,20 @@ static int mx_truncate(sqlite3_file *file, sqlite3_int64 size)
 
 static int mx_sync(sqlite3_file *file, int flags)
 {
-    (void)file;
+    struct mx_file *mine = (struct mx_file *)file;
+
     (void)flags;
 
     /*
-     * MicroFS writes a block to the medium in the call and the ABI has no
-     * flush; the host test asks its own library for one so that the test is
-     * the same promise the SQLite of a Unix-like system makes.
+     * A hot journal must reach the medium before SQLite writes the pages it
+     * protects, and the database must reach it before the journal is dropped.
+     * MicroFS journals metadata and dev_syncs at commit, but the data blocks
+     * of a file are written home without a device barrier until fsync; the
+     * syscall brings both the file and the device's cache to the medium.
      */
-#ifdef SQLITE_PORT_HOST
-    {
-        struct mx_file *mine = (struct mx_file *)file;
-
-        if (fsync(mine->fd) != 0) {
-            return SQLITE_IOERR_FSYNC;
-        }
+    if (fsync(mine->fd) != 0) {
+        return SQLITE_IOERR_FSYNC;
     }
-#endif
 
     return SQLITE_OK;
 }
