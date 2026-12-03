@@ -830,7 +830,8 @@ int main(int argc, char *const argv[], char *const envp[])
 
         child_reap();
         grid_paint();
-        (void)uiprog_flush(&g_screen);
+        /* The frame is in the surface buffer; commit the damage to the wm. */
+        (void)ui_surface_commit(uiprog_window(&g_screen), NULL);
 
         /* A terminal waits for a program and for a person at once: the wait is
          * a short one, so the output of the command is a line of the window and
