@@ -410,6 +410,13 @@ struct mfs_file {
      * crash left pending publishes nothing.
      */
     bool pending;
+    /*
+     * The file is a draft that was never published: a newly created file
+     * before its first close or fsync. A published file that is written to
+     * again becomes dirty but is not a draft - a crash keeps the file with
+     * its last published inode, not discards it (SQLite hot journal).
+     */
+    bool draft;
 };
 
 /* The information about the filesystem. */

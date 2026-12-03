@@ -564,9 +564,14 @@ SQL_READ = (
 # driver of the smoke test to take the machine down. The next boot rolls the
 # journal back and reads the rows of the setup again.
 SQL_TXN = (
+    "PRAGMA cache_size=1;\n"
     "BEGIN;\n"
     "UPDATE items SET price = 99.0 WHERE id = 1;\n"
     "INSERT INTO items(name, price, data) VALUES('extra', 42.0, x'ee');\n"
+    "CREATE TABLE spill(id INTEGER PRIMARY KEY, blob BLOB);\n"
+    "INSERT INTO spill(blob) SELECT randomblob(512) FROM ("
+    "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<64)"
+    " SELECT x FROM n);\n"
     "SELECT 'MIDTRANSACTION';\n"
     "WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x + 1 FROM c WHERE x < 20000000)"
     " SELECT sum(x) FROM c;\n"

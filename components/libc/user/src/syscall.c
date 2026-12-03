@@ -474,6 +474,11 @@ void sync(void)
     (void)__ulibc_syscall6(KSYS_SYNC, 0, 0, 0, 0, 0, 0);
 }
 
+int fsync(int fd)
+{
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_FSYNC, (long)fd, 0, 0, 0, 0, 0));
+}
+
 int microos_service(const char *name, const char *arg)
 {
     return (int)__ulibc_result(

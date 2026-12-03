@@ -3311,6 +3311,7 @@ static int mfs_fsync_locked(struct mfs_file *file)
         }
         file->dirty = false;
         file->pending = false;
+        file->draft = false;
     }
 
     rc = mfs_sync_locked();
@@ -3779,6 +3780,7 @@ static int mfs_open_locked(const char *path, int flags, struct mfs_file *out)
     out->first_block = inode.first_block;
     out->size = inode.size;
     out->pending = pending || ((inode.flags & MFS_INODE_PENDING) != 0u);
+    out->draft = out->pending;
     /*
      * A file that was opened with "append" starts at its end: everything
      * written to it is added to what is already there.
@@ -3991,11 +3993,14 @@ static int mfs_write_locked(struct mfs_file *file, const void *buf, k_size_t siz
     }
 
     /*
-     * The first write of a descriptor makes the object a draft: the record
-     * carries the flag until the close publishes the file, and a cut in the
-     * middle of the write leaves no file at all (ADR 0047).
+     * The first write to a newly created, never-published file makes it a
+     * draft: the inode carries PENDING until close or fsync publishes it,
+     * and a cut before that leaves no file at all (ADR 0047). A write to a
+     * file that was already published keeps the file; a crash may leave its
+     * data torn, but the name and the inode survive so the journal of SQLite
+     * can roll the pages back.
      */
-    if (!file->pending) {
+    if (!file->pending && file->draft) {
         rc = inode_mark_pending(file->inode);
         if (rc != MFS_OK) {
             return rc;
@@ -4145,6 +4150,7 @@ static int mfs_close_locked(struct mfs_file *file)
         }
         file->dirty = false;
         file->pending = false;
+        file->draft = false;
     }
 
     /* The blocks of the file have been taken, the map has to know it. */
@@ -5080,27 +5086,9 @@ static int mfs_recover_pending(void)
 {
     struct mfs_private view;
     struct mfs_check_report report;
-    k_u32_t index;
     int rc;
 
     if (g.sb.version < MFS_VERSION_JOURNAL) {
-        return MFS_OK;
-    }
-
-    for (index = 1; index <= g.inode_capacity; index++) {
-        struct mfs_inode inode;
-
-        if (inode_read_lenient(index, &inode) != MFS_OK) {
-            break;
-        }
-
-        if ((inode.flags & (MFS_INODE_USED | MFS_INODE_PENDING)) ==
-            (MFS_INODE_USED | MFS_INODE_PENDING)) {
-            break;
-        }
-    }
-
-    if (index > g.inode_capacity) {
         return MFS_OK;
     }
 
@@ -5110,12 +5098,14 @@ static int mfs_recover_pending(void)
 
     rc = mfs_repair_locked(&view, &report);
     if (rc != MFS_OK) {
-        kerror("mfs: the mount could not discard the unfinished write (%s)", mfs_strerror(rc));
+        kerror("mfs: the mount could not repair the volume (%s)", mfs_strerror(rc));
         return rc;
     }
 
-    kinfo("mfs: the mount discarded an unfinished write, %u change(s), %u left",
-          (unsigned)report.fixed, (unsigned)report.errors);
+    if (report.fixed != 0u || report.errors != 0u) {
+        kinfo("mfs: the mount repaired the volume, %u change(s), %u left",
+              (unsigned)report.fixed, (unsigned)report.errors);
+    }
 
     return MFS_OK;
 }
