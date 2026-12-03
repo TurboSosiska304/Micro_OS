@@ -64,6 +64,7 @@ PROGRAMS = [
     "poll",
     "mmap",
     "big",
+    "bigmap",
     "fbtest",
     # The GPU lanes of docs/plan-gpu.md: the 3D scene of gfx3d rendered and
     # presented through /dev/fb0, and a JPEG decoded into the present path.

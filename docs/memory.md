@@ -323,3 +323,17 @@ The mount refuses a volume whose header is damaged or whose geometry does
 not match the device, and it keeps the data: it formats only a medium whose
 header block *and* first block are blank, so a partition that grew or moved
 is not mistaken for a fresh one.
+
+## 9. The window of a user program (x86-64 port)
+
+A program on the x86-64 port runs in a fixed virtual window at
+`0x10000000..0x1C000000` (192 MiB, `PORT_X86_64_USER_BASE` /
+`PORT_X86_64_USER_LIMIT` in `ports/port_x86_64/include/port_x86_64.h`),
+backed by a fixed physical arena at 64 MiB (same VA-PA offset as the original
+96 MiB window). The stack, guard page and signal restorer stay at the top of
+the window; `USER_TOP` is the ceiling for heap and `mmap`.
+
+The window is larger than the old 96 MiB (2.0/ADR 0057) but still a fixed
+arena: physical pages are reserved for the window, not demand-paged. A full
+demand-paged PMM was deferred after reboot-hang regressions during bring-up;
+192 MiB is the safe measured step.

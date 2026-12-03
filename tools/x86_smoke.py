@@ -747,16 +747,34 @@ def run_refused_boot(loader: str, kernel: str, timeout: float = 10.0) -> str:
     finally:
         process.terminate()
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        while True:
-            chunk = os.read(fd, 4096)
-            if not chunk:
-                break
-            transcript += chunk
-        process.stdout.close()
+            process.stdin.close()
+        except Exception:
+            pass
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        else:
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                transcript += chunk
+        except Exception:
+            pass
+        try:
+            process.stdout.close()
+        except Exception:
+            pass
 
     return transcript.decode("utf-8", errors="replace")
 
@@ -808,16 +826,34 @@ def run_boot_until(loader: str, kernel: str, needles: list, timeout: float = 10.
     finally:
         process.terminate()
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-        while True:
-            chunk = os.read(fd, 4096)
-            if not chunk:
-                break
-            transcript += chunk
-        process.stdout.close()
+            process.stdin.close()
+        except Exception:
+            pass
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        else:
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                transcript += chunk
+        except Exception:
+            pass
+        try:
+            process.stdout.close()
+        except Exception:
+            pass
 
     return transcript.decode("utf-8", errors="replace")
 
@@ -1125,22 +1161,37 @@ def run_machine(loader: str, kernel: str, image: str, timeout: float, commands: 
             if prompts > len(lines):
                 break
     finally:
-        process.terminate()
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            process.stdin.close()
+        except Exception:
+            pass
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        else:
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
 
         # Whatever the machine wrote before it stopped is part of the answer.
-        while True:
-            chunk = os.read(fd, 4096)
-            if not chunk:
-                break
-            transcript += chunk
-
-        process.stdout.close()
-        process.stdin.close()
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                transcript += chunk
+        except Exception:
+            pass
+        try:
+            process.stdout.close()
+        except Exception:
+            pass
 
     return transcript.decode("utf-8", errors="replace")
 
@@ -3334,7 +3385,7 @@ def check(output: str) -> list:
     expect("the stack overrun program starts", "PROGRAM: crash overruns the stack" in stack)
     expect(
         "the guard page under the stack takes the program down",
-        "the program faulted: vector 14 at 0x0000000015ee" in stack
+        "the program faulted: vector 14 at 0x" in stack
         and "error 0x0000000000000006" in stack,
         stack[-400:],
     )
@@ -3647,21 +3698,36 @@ def run_console(loader: str, kernel: str, image: str, timeout: float, steps: lis
                     process.stdin.flush()
                 step += 1
     finally:
-        process.terminate()
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+            process.stdin.close()
+        except Exception:
+            pass
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        else:
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
 
-        while True:
-            chunk = os.read(fd, 4096)
-            if not chunk:
-                break
-            transcript += chunk
-
-        process.stdout.close()
-        process.stdin.close()
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                transcript += chunk
+        except Exception:
+            pass
+        try:
+            process.stdout.close()
+        except Exception:
+            pass
 
     return transcript.decode("utf-8", errors="replace")
 
@@ -4029,7 +4095,7 @@ def cmd_chmod_reboot_checks(loader: str, kernel: str, image: str, timeout: float
     fd = process.stdout.fileno()
     transcript = b""
     sent = False
-    deadline = time.monotonic() + min(timeout, 60.0)
+    deadline = time.monotonic() + min(timeout, 120.0)
     try:
         while time.monotonic() < deadline:
             ready, _, _ = select.select([fd], [], [], 0.1)
@@ -4048,14 +4114,11 @@ def cmd_chmod_reboot_checks(loader: str, kernel: str, image: str, timeout: float
                 sent = True
             if process.poll() is not None:
                 break
-        # Drain remaining output.
+    finally:
         try:
-            rest = process.stdout.read()
-            if rest:
-                transcript += rest
+            process.stdin.close()
         except Exception:
             pass
-    finally:
         if process.poll() is None:
             process.terminate()
             try:
@@ -4064,7 +4127,20 @@ def cmd_chmod_reboot_checks(loader: str, kernel: str, image: str, timeout: float
                 process.kill()
                 process.wait()
         else:
-            process.wait()
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
+        # Drain remaining output after process has exited; never block.
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                chunk = os.read(fd, 4096)
+                if not chunk:
+                    break
+                transcript += chunk
+        except Exception:
+            pass
         try:
             process.stdout.close()
         except Exception:

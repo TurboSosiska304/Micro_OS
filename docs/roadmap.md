@@ -175,7 +175,7 @@ written when the project was an operating system for one board; the numbers
       checks the link address against the ELF (ADR 0007, "The higher half:
       taken")
 * [x] The copy of a process (2.0, ADR 0057): the window of the programs is
-      96 MiB at 256 MiB over a 96 MiB arena, the ceiling of the memory of a
+      192 MiB at 256 MiB over a 192 MiB fixed arena, the ceiling of the memory of a
       task is the port's (`k_port_memory_limit()`, contract 1.15), a fork
       copies the tables of the parent and shares its frames - one critical
       section, one CR3 flush, no byte of a page copied - and the child's files
