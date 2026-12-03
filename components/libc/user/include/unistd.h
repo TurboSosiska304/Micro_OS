@@ -65,6 +65,8 @@ off_t lseek(int fd, off_t offset, int whence);
  */
 ssize_t pread(int fd, void *buffer, size_t count, off_t offset);
 int unlink(const char *path);
+int chown(const char *path, uid_t owner, gid_t group);
+int chgrp(const char *path, gid_t group);
 
 /*
  * The canonical name of a path, and the call of a tree this system does not

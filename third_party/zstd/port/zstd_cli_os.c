@@ -151,16 +151,6 @@ long sysconf(int name)
     return 1;
 }
 
-int chown(const char *path, uid_t owner, gid_t group)
-{
-    (void)path;
-    (void)owner;
-    (void)group;
-
-    /* The one owner of the system (ADR 0005): a copy keeps the owner it was
-     * made with, and the call is the success of that. */
-    return 0;
-}
 
 int fchown(int fd, uid_t owner, gid_t group)
 {
