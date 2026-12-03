@@ -574,6 +574,11 @@ add_libc_program(pwd)
 add_libc_program(dmesg)
 add_libc_program(gpu)
 add_libc_program(wifi)
+add_libc_program(acpi)
+add_libc_program(gpuring SOURCES "${LIBC_USER_DIR}/src/stdlib.c"
+                               "${LIBC_USER_DIR}/src/malloc.c")
+add_libc_program(suspend SOURCES "${LIBC_USER_DIR}/src/stdlib.c"
+                                "${LIBC_USER_DIR}/src/malloc.c")
 add_libc_program(mfetch SOURCES "${LIBC_USER_DIR}/src/time.c")
 add_libc_program(time SOURCES "${LIBC_USER_DIR}/src/time.c")
 add_libc_program(service)

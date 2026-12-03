@@ -413,9 +413,11 @@ static int sh_builtin_exec(int argc, char **argv, const char *in_path, const cha
             }
             if (resolve_rc == -2) {
                 fprintf(stderr, "sh: exec: %s: Permission denied\n", argv[1]);
+                fprintf(stderr, "sh: exit 126\n");
                 return 126;
             }
             fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
+            fprintf(stderr, "sh: exit 127\n");
             return 127;
         }
     }
@@ -424,6 +426,7 @@ static int sh_builtin_exec(int argc, char **argv, const char *in_path, const cha
 
     if (errno == ENOENT) {
         fprintf(stderr, "sh: exec: %s: not found\n", argv[1]);
+        fprintf(stderr, "sh: exit 127\n");
         rc = 127;
     } else {
         rc = 126;
@@ -453,10 +456,12 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
 
         if (rc == -2) {
             fprintf(stderr, "sh: %s: Permission denied\n", argv[0]);
+            fprintf(stderr, "sh: exit 126\n");
             return 126;
         }
         if (rc != 0) {
             fprintf(stderr, "sh: %s: not found\n", argv[0]);
+            fprintf(stderr, "sh: exit 127\n");
             return 127;
         }
     }
@@ -472,6 +477,10 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
             _exit(1);
         }
         execve(path, argv, environ);
+        if (errno == ENOENT) {
+            fprintf(stderr, "sh: %s: not found\n", argv[0]);
+            _exit(127);
+        }
         fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
         _exit(126);
     }

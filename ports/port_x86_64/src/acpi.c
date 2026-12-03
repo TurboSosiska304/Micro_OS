@@ -36,6 +36,7 @@
  */
 #include "port_x86_64.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "kernel/log.h"
@@ -514,4 +515,121 @@ int port_x86_64_acpi_dump(void)
     }
 
     return 0;
+}
+
+static int format_gas(char *buf, k_size_t size, int n, const char *name, k_u32_t offset)
+{
+    k_u8_t space;
+    k_u8_t bit_width;
+    k_u8_t bit_offset;
+    k_u8_t access;
+    k_u64_t address;
+
+    if (buf == NULL || size == 0u || (k_size_t)n >= size) {
+        return n;
+    }
+
+    if (g_fadt == NULL || g_fadt_length < offset + PORT_X86_64_ACPI_GAS_LEN) {
+        return n + snprintf(buf + n, size - (k_size_t)n, "%s: absent\n", name);
+    }
+
+    space = g_fadt[offset];
+    bit_width = g_fadt[offset + 1u];
+    bit_offset = g_fadt[offset + 2u];
+    access = g_fadt[offset + 3u];
+    address = read64(g_fadt, offset + 4u);
+    return n + snprintf(buf + n, size - (k_size_t)n,
+                        "%s: space=%u width=%u bit=%u access=%u addr=0x%llx\n", name,
+                        (unsigned)space, (unsigned)bit_width, (unsigned)bit_offset,
+                        (unsigned)access, (unsigned long long)address);
+}
+
+const char *port_x86_64_acpi_format(char *buf, k_size_t size)
+{
+    k_u32_t sci_int = 0u;
+    k_u32_t pm1a_evt = 0u;
+    k_u32_t pm1b_evt = 0u;
+    k_u32_t pm1a_cnt = 0u;
+    k_u32_t pm1b_cnt = 0u;
+    k_u16_t port = 0u;
+    k_u64_t address = 0u;
+    int st;
+    int n = 0;
+
+    if (buf == NULL || size == 0u) {
+        return "";
+    }
+    buf[0] = '\0';
+
+    if (fadt() == NULL) {
+        snprintf(buf, size, "acpi: no FADT\n");
+        return buf;
+    }
+
+    n += snprintf(buf + n, size - (k_size_t)n, "acpi: FADT revision=%u length=%u\n",
+                  (unsigned)g_fadt[PORT_X86_64_ACPI_FADT_REVISION], (unsigned)g_fadt_length);
+
+    if (g_fadt_length >= 0x30u) {
+        k_u16_t sci = 0u;
+        memcpy(&sci, g_fadt + 0x2Eu, sizeof(sci));
+        sci_int = sci;
+    }
+    if (g_fadt_length >= PORT_X86_64_ACPI_FADT_PM1A_EVT_BLK + 4u) {
+        memcpy(&pm1a_evt, g_fadt + PORT_X86_64_ACPI_FADT_PM1A_EVT_BLK, sizeof(pm1a_evt));
+    }
+    if (g_fadt_length >= PORT_X86_64_ACPI_FADT_PM1B_EVT_BLK + 4u) {
+        memcpy(&pm1b_evt, g_fadt + PORT_X86_64_ACPI_FADT_PM1B_EVT_BLK, sizeof(pm1b_evt));
+    }
+    if (g_fadt_length >= PORT_X86_64_ACPI_FADT_PM1A_CNT_BLK + 4u) {
+        memcpy(&pm1a_cnt, g_fadt + PORT_X86_64_ACPI_FADT_PM1A_CNT_BLK, sizeof(pm1a_cnt));
+    }
+    if (g_fadt_length >= PORT_X86_64_ACPI_FADT_PM1B_CNT_BLK + 4u) {
+        memcpy(&pm1b_cnt, g_fadt + PORT_X86_64_ACPI_FADT_PM1B_CNT_BLK, sizeof(pm1b_cnt));
+    }
+
+    n += snprintf(buf + n, size - (k_size_t)n, "acpi: PM1a_EVT_BLK=0x%x PM1b_EVT_BLK=0x%x\n",
+                  (unsigned)pm1a_evt, (unsigned)pm1b_evt);
+    n += snprintf(buf + n, size - (k_size_t)n,
+                  "acpi: PM1a_CNT_BLK=0x%x (FADT 0x40) PM1b_CNT_BLK=0x%x (FADT 0x44)\n",
+                  (unsigned)pm1a_cnt, (unsigned)pm1b_cnt);
+    n += snprintf(buf + n, size - (k_size_t)n, "acpi: SCI_INT=%u\n", (unsigned)(sci_int & 0xFFFFu));
+
+    n = format_gas(buf, size, n, "acpi: X_PM1a_CNT_BLK", PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK);
+    n = format_gas(buf, size, n, "acpi: X_PM1b_CNT_BLK", PORT_X86_64_ACPI_FADT_X_PM1B_CNT_BLK);
+
+    {
+        k_u8_t gas_space = 0u;
+        k_u64_t gas_addr = 0u;
+        bool has_gas =
+            g_fadt[PORT_X86_64_ACPI_FADT_REVISION] >= PORT_X86_64_ACPI_FADT_X_REVISION &&
+            g_fadt_length >= PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK + PORT_X86_64_ACPI_GAS_LEN;
+        if (has_gas) {
+            gas_space = g_fadt[PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK];
+            gas_addr = read64(g_fadt, PORT_X86_64_ACPI_FADT_X_PM1A_CNT_BLK + 4u);
+        }
+        st = port_x86_64_acpi_fadt_pm1_cnt_port(g_fadt, g_fadt_length, false, &port, &address);
+        if (st == PORT_X86_64_ACPI_PM1_OK) {
+            const char *why = "PM1a_CNT_BLK (0x40)";
+            if (has_gas && gas_space == PORT_X86_64_ACPI_GAS_SPACE_IO && gas_addr != 0u &&
+                gas_addr <= 0xFFFFu && (k_u16_t)gas_addr == port) {
+                why = "X_PM1a_CNT_BLK GAS";
+            }
+            n += snprintf(buf + n, size - (k_size_t)n, "acpi: S5 port=0x%x (selected, %s)\n",
+                          (unsigned)port, why);
+        } else {
+            n += snprintf(buf + n, size - (k_size_t)n, "acpi: S5 port refused: st=%d addr=0x%llx\n",
+                          st, (unsigned long long)address);
+        }
+    }
+
+    st = port_x86_64_acpi_fadt_pm1_cnt_port(g_fadt, g_fadt_length, true, &port, &address);
+    if (st == PORT_X86_64_ACPI_PM1_OK) {
+        n += snprintf(buf + n, size - (k_size_t)n, "acpi: PM1b port=0x%x\n", (unsigned)port);
+    } else if (st != PORT_X86_64_ACPI_PM1_ABSENT) {
+        n += snprintf(buf + n, size - (k_size_t)n, "acpi: PM1b refused: st=%d addr=0x%llx\n", st,
+                      (unsigned long long)address);
+    }
+
+    (void)n;
+    return buf;
 }

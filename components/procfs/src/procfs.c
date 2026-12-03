@@ -14,6 +14,7 @@
  *   /proc/modules     the state of the modules
  *   /proc/kmsg        the ring of the log of the kernel, the newest last
  *   /proc/gpu         the display controller the port found
+ *   /proc/acpi        the ACPI FADT the power path trusts
  *   /proc/wifi        the wireless radio the port found
  *   /proc/net         the network modules that are present
  *   /proc/self/       the task that reads the file
@@ -45,6 +46,7 @@
  * there is nothing to report. A weak reference keeps the procfs portable.
  */
 extern const char *port_x86_64_gpu_format(char *buf, k_size_t size) __attribute__((weak));
+extern const char *port_x86_64_acpi_format(char *buf, k_size_t size) __attribute__((weak));
 extern const char *port_x86_64_wifi_format(char *buf, k_size_t size) __attribute__((weak));
 extern const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size) __attribute__((weak));
 
@@ -354,6 +356,17 @@ static int read_gpu(char *buf, k_size_t size, k_u32_t pid)
     return snprintf(buf, size, "gpu: no display driver\n");
 }
 
+static int read_acpi(char *buf, k_size_t size, k_u32_t pid)
+{
+    K_UNUSED(pid);
+
+    if (port_x86_64_acpi_format != NULL) {
+        return (int)strlen(port_x86_64_acpi_format(buf, size));
+    }
+
+    return snprintf(buf, size, "acpi: not available on this machine\n");
+}
+
 static int read_wifi(char *buf, k_size_t size, k_u32_t pid)
 {
     K_UNUSED(pid);
@@ -419,13 +432,11 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_root_files[] = {
-    {"version", read_version},   {"uptime", read_uptime},
-    {"stat", read_stat},         {"cpuinfo", read_cpuinfo},
-    {"meminfo", read_meminfo},   {"tasks", read_tasks},
-    {"modules", read_modules},   {"kmsg", read_kmsg},
-    {"blockdev", read_blockdev}, {"sessions", read_sessions},
-    {"mounts", read_mounts},     {"gpu", read_gpu},
-    {"wifi", read_wifi},         {"wifi_trace", read_wifi_trace},
+    {"version", read_version},   {"uptime", read_uptime},   {"stat", read_stat},
+    {"cpuinfo", read_cpuinfo},   {"meminfo", read_meminfo}, {"tasks", read_tasks},
+    {"modules", read_modules},   {"kmsg", read_kmsg},       {"blockdev", read_blockdev},
+    {"sessions", read_sessions}, {"mounts", read_mounts},   {"gpu", read_gpu},
+    {"acpi", read_acpi},         {"wifi", read_wifi},       {"wifi_trace", read_wifi_trace},
     {"net", read_net},
 };
 

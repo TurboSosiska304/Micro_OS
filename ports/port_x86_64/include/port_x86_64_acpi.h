@@ -63,6 +63,12 @@ const char *port_x86_64_acpi_name(void);
  */
 int port_x86_64_acpi_dump(void);
 
+/*
+ * Format the same FADT fields into a buffer for /proc/acpi and userland
+ * diagnostics. Returns buf, or an empty string when buf is NULL/empty.
+ */
+const char *port_x86_64_acpi_format(char *buf, k_size_t size);
+
 /* PM1 control/event ports for S3. 0 means absent. */
 k_u16_t port_x86_64_acpi_pm1a_cnt(void);
 k_u16_t port_x86_64_acpi_pm1b_cnt(void);

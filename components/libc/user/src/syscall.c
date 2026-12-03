@@ -486,6 +486,16 @@ int microos_install(const char *args)
         __ulibc_syscall6(KSYS_INSTALL, (long)(uintptr_t)args, 0, 0, 0, 0, 0));
 }
 
+int microos_suspend(unsigned int seconds)
+{
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_SUSPEND, (long)seconds, 0, 0, 0, 0, 0));
+}
+
+long microos_gpuring(unsigned int batches)
+{
+    return __ulibc_result(__ulibc_syscall6(KSYS_GPURING, (long)batches, 0, 0, 0, 0, 0));
+}
+
 int execve(const char *path, char *const argv[], char *const envp[])
 {
     const char *resolved = resolve_path(path);
