@@ -3156,12 +3156,17 @@ static volatile struct s3_resume_ctx *s3_ctx(void)
     return (volatile struct s3_resume_ctx *)(uintptr_t)S3_WAKE_CTX_PHYS;
 }
 
-static void s3_save_cpu_state(void)
+static int s3_save_cpu_state(void)
 {
     volatile struct s3_resume_ctx *ctx = s3_ctx();
     k_u8_t gdtr[10];
     k_u8_t idtr[10];
     k_u16_t sel;
+
+    if (ctx == NULL) {
+        kerror("x86-64: S3 context pointer is NULL, S3 is not available");
+        return KERR_INVAL;
+    }
 
     __asm__ volatile("sgdt %0" : "=m"(gdtr));
     __asm__ volatile("sidt %0" : "=m"(idtr));
@@ -3197,20 +3202,38 @@ static void s3_save_cpu_state(void)
 
     ctx->magic = S3_CTX_MAGIC;
     ctx->breadcrumbs = 0u;
+
+    return 0;
 }
 
-static void s3_install_trampoline(void)
+static int s3_install_trampoline(void)
 {
-    k_size_t bytes =
+    k_size_t bytes;
+
+    /* The image is an array of the link, so it is never NULL; an empty one is
+     * the thing to refuse. */
+    if ((const k_u8_t *)&port_x86_64_s3_trampoline_image_end[0] <=
+        (const k_u8_t *)&port_x86_64_s3_trampoline_image[0]) {
+        kerror("x86-64: the S3 trampoline image is empty, S3 is not available");
+        return KERR_INVAL;
+    }
+
+    bytes =
         (k_size_t)(port_x86_64_s3_trampoline_image_end - port_x86_64_s3_trampoline_image);
 
     if (bytes == 0u || bytes > 4096u) {
-        kwarn("x86-64: s3 trampoline image size %u is wrong", (unsigned)bytes);
-        return;
+        kerror("x86-64: S3 trampoline image size %u is wrong, S3 is not available",
+               (unsigned)bytes);
+        return KERR_INVAL;
     }
 
     __builtin_memcpy((void *)(uintptr_t)S3_WAKE_CODE_PHYS, port_x86_64_s3_trampoline_image, bytes);
-    (void)port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS);
+    if (port_x86_64_acpi_set_waking_vector(S3_WAKE_CODE_PHYS, S3_WAKE_CODE_PHYS) != 0) {
+        kerror("x86-64: S3 waking vector is not set, S3 is not available");
+        return KERR_NOTSUP;
+    }
+
+    return 0;
 }
 
 int k_port_suspend_enter(k_u32_t seconds)

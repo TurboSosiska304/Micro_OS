@@ -41,7 +41,11 @@ int main(int argc, char *const argv[], char *const envp[])
     printf("suspend: EXPERIMENTAL, resume is not finished\n");
 
     if (microos_suspend((unsigned int)seconds) != 0) {
-        printf("suspend: the machine did not sleep: %s\n", strerror(errno));
+        if (errno == ENOSYS || errno == ENOTSUP) {
+            printf("suspend: S5/S3 is not available here\n");
+        } else {
+            printf("suspend: the machine did not sleep: %s\n", strerror(errno));
+        }
         return ULIBC_EXIT_FAILURE;
     }
 
