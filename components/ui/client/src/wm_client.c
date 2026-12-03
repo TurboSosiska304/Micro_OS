@@ -12,6 +12,8 @@
 
 #include <string.h>
 
+#include "kernel/fb.h"
+
 /* The pipe carries the struct itself: the number of bytes of the contract is
  * the size of the message the two sides compile. */
 _Static_assert(sizeof(struct wm_message) == WM_MESSAGE_BYTES,
@@ -284,6 +286,92 @@ int wm_client_flush(struct wm_client *client)
     client->frames++;
 
     return 1;
+}
+
+int ui_surface_create(ui_surface *surface, struct wm_link *link)
+{
+    return wm_client_attach(surface, link);
+}
+
+int ui_surface_commit(ui_surface *surface, const struct ui_rect *damage)
+{
+    if (surface == NULL) {
+        return -1;
+    }
+
+    if (damage != NULL) {
+        client_damage(surface, damage);
+    }
+
+    return wm_client_flush(surface);
+}
+
+static k_u32_t ui_blit_xrgb8888(k_u16_t color)
+{
+    k_u32_t r = (k_u32_t)((color >> 11) & 0x1Fu);
+    k_u32_t g = (k_u32_t)((color >> 5) & 0x3Fu);
+    k_u32_t b = (k_u32_t)(color & 0x1Fu);
+
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return (r << 16) | (g << 8) | b;
+}
+
+int ui_blit_frame(ui_surface *dst, const struct ui_rect *dst_rect, const ui_surface *src,
+                  const struct ui_rect *src_rect)
+{
+    int row;
+    int w;
+    int h;
+    int src_pitch;
+    int dst_pitch;
+
+    if (dst == NULL || src == NULL || dst_rect == NULL || src_rect == NULL || dst->pixels == NULL ||
+        src->pixels == NULL) {
+        return -1;
+    }
+
+    w = dst_rect->w < src_rect->w ? dst_rect->w : src_rect->w;
+    h = dst_rect->h < src_rect->h ? dst_rect->h : src_rect->h;
+    if (w <= 0 || h <= 0) {
+        return 0;
+    }
+
+    src_pitch = src->pitch > 0 ? src->pitch : src->width;
+    dst_pitch = dst->pitch > 0 ? dst->pitch : dst->width;
+
+    /* The compositor copies only what changed. Today this is a CPU copy; the
+     * ring backend will turn the same call into a GPU blit batch followed by a
+     * fence (k_gpu_ring_submit/k_gpu_ring_wait), selected by the device the
+     * same way present is. */
+    if (dst->format == FB_FORMAT_XRGB8888) {
+        for (row = 0; row < h; row++) {
+            const k_u16_t *s = src->pixels + (k_size_t)(src_rect->y + row) * (k_size_t)src_pitch +
+                               (k_size_t)src_rect->x;
+            k_u32_t *d = (k_u32_t *)(void *)dst->pixels +
+                         (k_size_t)(dst_rect->y + row) * (k_size_t)dst_pitch +
+                         (k_size_t)dst_rect->x;
+            int col;
+
+            for (col = 0; col < w; col++) {
+                d[col] = ui_blit_xrgb8888(s[col]);
+            }
+        }
+
+        return 0;
+    }
+
+    for (row = 0; row < h; row++) {
+        const k_u16_t *s = src->pixels + (k_size_t)(src_rect->y + row) * (k_size_t)src_pitch +
+                           (k_size_t)src_rect->x;
+        k_u16_t *d = dst->pixels + (k_size_t)(dst_rect->y + row) * (k_size_t)dst_pitch +
+                     (k_size_t)dst_rect->x;
+
+        memcpy(d, s, (size_t)w * sizeof(k_u16_t));
+    }
+
+    return 0;
 }
 
 int wm_client_set_title(struct wm_client *client, const char *title)

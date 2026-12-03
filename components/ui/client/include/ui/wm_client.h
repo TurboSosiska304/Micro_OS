@@ -50,7 +50,13 @@ struct wm_link {
 
 /* The client of one window. The buffer is the link's and the pixels are its
  * pointer; the target is what `ui/draw.h` draws into and the damage is the
- * bounding box of what changed since the last flush. */
+ * bounding box of what changed since the last flush.
+ *
+ * A window owns a surface: a buffer of RGB565 pixels of its own, in the memory
+ * the server gave it (WM_FD_BUFFER, MAP_SHARED). The client draws into that
+ * buffer and commits the rectangle that changed; the server composites the
+ * visible windows from their buffers and never reads a pixel the client did
+ * not commit. The surface API below is the name of that contract. */
 struct wm_client {
     struct wm_link *link;
     struct ui_target target;
@@ -70,12 +76,25 @@ struct wm_client {
     unsigned events; /* the events received from the server */
 };
 
+/* The surface of a window is the client: one buffer, one damage box, one
+ * commit. The name makes the contract explicit for a program that thinks in
+ * surfaces rather than in windows. */
+typedef struct wm_client ui_surface;
+
 /*
  * The window the server gave this program: the hello of the pipe, the buffer
  * through the link, the geometry. The answer is 0, or a negative number of
  * the ABI when the hello did not arrive or the buffer did not map.
  */
 int wm_client_attach(struct wm_client *client, struct wm_link *link);
+
+/*
+ * ui_surface_create - bind a surface to the window the server gave this
+ * program. The hello is read, the buffer (WxH, RGB565) is mapped through the
+ * link, and the surface is ready for drawing. The answer is 0, or a negative
+ * number of the ABI when the server did not give a window.
+ */
+int ui_surface_create(ui_surface *surface, struct wm_link *link);
 
 /*
  * The two calls of the target: a rectangle of one colour and a rectangle of
@@ -96,6 +115,16 @@ int wm_client_clear(struct wm_client *client, k_u16_t color);
  * messages sent (0 or 1) and a negative number of the ABI on failure.
  */
 int wm_client_flush(struct wm_client *client);
+
+/*
+ * ui_surface_commit - make the rectangle of the surface visible to the
+ * compositor. The bytes of the buffer are synced, then one WM_MSG_DAMAGE is
+ * sent with `damage` (clipped to the surface; NULL means the damage
+ * accumulated since the last commit). Nothing is sent when nothing changed.
+ * The answer is the number of messages sent (0 or 1), or a negative number of
+ * the ABI on failure.
+ */
+int ui_surface_commit(ui_surface *surface, const struct ui_rect *damage);
 
 /* The text of the title bar, and the button of the panel. */
 int wm_client_set_title(struct wm_client *client, const char *title);
