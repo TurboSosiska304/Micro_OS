@@ -73,8 +73,7 @@
 #define V_APMG_CLK_DMA_RQT 0x00000200u
 #define V_APMG_PS_MSK_PWR_SRC 0x03000000u
 #define V_APMG_PS_VAL_PWR_SRC_VMAIN 0x00000000u
-#define V_APMG_PS_VAL_PWR_SRC_VAUX 0x01000000u
-#define V_APMG_PS_VAL_PWR_SRC_FORCE 0x08000000u
+#define V_APMG_PS_VAL_PWR_SRC_VAUX 0x02000000u
 
 /* The port's CLOCK_READY_MS budget, in microseconds: 50 ms. */
 #define V_CLOCK_BUDGET_US (50u * 1000u)
@@ -121,6 +120,14 @@ struct virtual_8265 {
     /* Drop this many APMG PRPH writes: the door answers but the word never
      * lands, so the readback must fail before MAC_ACCESS_REQ. */
     k_u32_t apmg_writes_dropped;
+    /* A real 8265 read back a word outside the power-source field on metal.
+     * iwlwifi does not gate on that readback, so the bring-up must not either:
+     * this flag models the register ignoring writes and keeps the value. */
+    bool apmg_ps_stuck;
+    /* The APMG words in the order the bring-up wrote them; iwlwifi writes
+     * CLK_EN, PCIDEV_STT, RTC_INT_STT and only then APMG_PS_CTRL. */
+    k_u32_t apmg_order[8];
+    k_u32_t apmg_order_count;
     k_u64_t now_ms;
     /* A microsecond clock for the waits of the bring-up: every poll of a
      * register costs five of them, so W3's number is not a constant. */
@@ -189,9 +196,9 @@ static void v_reset(struct virtual_8265 *v)
     v->csr[V_CSR_EEPROM_REG / 4u] = 0x00000003u;
     v->csr[V_CSR_EEPROM_GP / 4u] = 0x00000007u;
     v->csr[V_CSR_OTP_GP_REG / 4u] = IWL8265_OTP_GP_DEVICE_SELECT;
-    /* Metal showed the source field as 0x03000000 (reserved) until the driver
-     * wrote a valid VMAIN/VAUX into bits 24-25. Keep that default so an
-     * off-by-two write (bits 26-27) does not look like VMAIN. */
+    /* The reserved value the metal returned before the source was written:
+     * 0x03000000 is not VMAIN, so a test that reads it back without a write
+     * cannot pass by accident. The bring-up writes VMAIN over it. */
     v->apmg_ps = V_APMG_PS_MSK_PWR_SRC;
     /* A card out of a reset is in D0U: no clock, no door, no identity. */
     v->door_needs_init = true;
@@ -404,31 +411,22 @@ static bool v_apmg_drop_write(struct virtual_8265 *v)
 
 static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
 {
+    if (off == V_APMG_CLK_EN_REG || off == V_APMG_CLK_CTRL_REG || off == V_APMG_PCIDEV_STT_REG ||
+        off == V_APMG_RTC_INT_STT_REG || off == V_APMG_PS_CTRL_REG) {
+        if (v->apmg_order_count < 8u) {
+            v->apmg_order[v->apmg_order_count++] = off;
+        }
+    }
     switch (off) {
     case V_PRPH_RELEASE_CPU_RESET: /* same address as APMG_PS_CTRL_REG (0x300C) */
         if (v_apmg_drop_write(v)) {
             break;
         }
-        {
-            /* The real register holds the power source in bits 24-25 and FORCE in
-             * bit 27. A write that puts the source in bits 26-27 (the old
-             * off-by-two bug) leaves the field at its reserved default, so the
-             * bring-up readback fails just as it did on metal. */
-            k_u32_t src = value & V_APMG_PS_MSK_PWR_SRC;
-            bool old_off_by_two = (value & 0x04000000u) != 0u;
-            bool valid_src =
-                src == V_APMG_PS_VAL_PWR_SRC_VMAIN || src == V_APMG_PS_VAL_PWR_SRC_VAUX;
-
-            if (valid_src && !old_off_by_two) {
-                v->apmg_ps = (v->apmg_ps & ~(V_APMG_PS_MSK_PWR_SRC | V_APMG_PS_VAL_PWR_SRC_FORCE)) |
-                             (value & (V_APMG_PS_MSK_PWR_SRC | V_APMG_PS_VAL_PWR_SRC_FORCE));
-            } else if (!old_off_by_two) {
-                /* Invalid source encoding (e.g. 0x03000000 preserved from a bad
-                 * read-modify-write): keep the reserved default. */
-                v->apmg_ps = (v->apmg_ps & ~V_APMG_PS_VAL_PWR_SRC_FORCE) |
-                             (value & V_APMG_PS_VAL_PWR_SRC_FORCE);
-            }
-            /* old_off_by_two: bits 24-25 stay at the reserved default. */
+        /* A plain read/write register: VMAIN and VAUX are the only values
+         * iwl-prph.h names, but the model keeps whatever was written. The
+         * bring-up reads the word back for the log, it does not gate on it. */
+        if (!v->apmg_ps_stuck) {
+            v->apmg_ps = value;
         }
         v->prph_release = value;
         break;
@@ -939,8 +937,7 @@ static void test_virtual_door_ignores_d0u(void)
     ktest_begin("wifi: the virtual 8265 refuses the PRPH door while the MAC is in D0U");
 
     v_reset(&v);
-    test_prph_write(&io, V_APMG_PS_CTRL_REG,
-                    V_APMG_PS_VAL_PWR_SRC_VMAIN | V_APMG_PS_VAL_PWR_SRC_FORCE);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VMAIN);
     back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
     KT_CHECK_INT_EQ(back, 0u);
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 1u);
@@ -949,8 +946,7 @@ static void test_virtual_door_ignores_d0u(void)
     /* INIT_DONE opens the door; the same write now lands and reads back. */
     v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
     v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG,
-                    V_APMG_PS_VAL_PWR_SRC_VAUX | V_APMG_PS_VAL_PWR_SRC_FORCE);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VAUX);
     back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
     KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VAUX);
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 1u);
@@ -1000,6 +996,13 @@ static void test_virtual_apmg_config(void)
     KT_CHECK((v.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
     KT_CHECK((v.apmg_clk_en & V_APMG_CLK_DMA_RQT) != 0u);
     KT_CHECK_INT_EQ(brought.apmg_clk_en, v.apmg_clk_en);
+    /* The order of iwl_pcie_apm_init(): clock, L1, RF-kill, and the power
+     * source last (iwl_pcie_set_pwr() after apm_init() returns). */
+    KT_CHECK_INT_EQ(v.apmg_order_count, 4u);
+    KT_CHECK_INT_EQ(v.apmg_order[0], V_APMG_CLK_EN_REG);
+    KT_CHECK_INT_EQ(v.apmg_order[1], V_APMG_PCIDEV_STT_REG);
+    KT_CHECK_INT_EQ(v.apmg_order[2], V_APMG_RTC_INT_STT_REG);
+    KT_CHECK_INT_EQ(v.apmg_order[3], V_APMG_PS_CTRL_REG);
 }
 
 static void test_virtual_apmg_source_bits(void)
@@ -1008,36 +1011,24 @@ static void test_virtual_apmg_source_bits(void)
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
     k_u32_t back;
 
-    ktest_begin("wifi: the APMG power source lives in bits 24-25, not 26-27");
+    ktest_begin("wifi: the APMG power source is VMAIN 0 and VAUX 0x02000000");
 
-    /* Correct encoding: VMAIN in bits 24-25, FORCE in bit 27. */
+    /* iwl-prph.h, v6.12: the field is bits 24-25; VAUX is bit 25, not bit 24
+     * and not a "force" bit. */
     v_reset(&v);
     v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
     v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG,
-                    V_APMG_PS_VAL_PWR_SRC_VMAIN | V_APMG_PS_VAL_PWR_SRC_FORCE);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VMAIN);
     back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
     KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VMAIN);
 
-    /* Correct encoding: VAUX in bits 24-25, FORCE in bit 27. */
     v_reset(&v);
     v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
     v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG,
-                    V_APMG_PS_VAL_PWR_SRC_VAUX | V_APMG_PS_VAL_PWR_SRC_FORCE);
+    test_prph_write(&io, V_APMG_PS_CTRL_REG, V_APMG_PS_VAL_PWR_SRC_VAUX);
     back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
     KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_VAL_PWR_SRC_VAUX);
-
-    /* Old off-by-two encoding (bits 26-27): the hardware source field stays at
-     * its reserved default 0x03000000, so the bring-up must fail on readback. */
-    v_reset(&v);
-    v.csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_INIT_DONE;
-    v.init_done = true;
-    test_prph_write(&io, V_APMG_PS_CTRL_REG, 0x0c000010u);
-    back = test_prph_read(&io, V_APMG_PS_CTRL_REG);
-    KT_CHECK_INT_EQ(back & V_APMG_PS_MSK_PWR_SRC, V_APMG_PS_MSK_PWR_SRC);
-    KT_CHECK((back & V_APMG_PS_MSK_PWR_SRC) != V_APMG_PS_VAL_PWR_SRC_VMAIN);
-    KT_CHECK((back & V_APMG_PS_MSK_PWR_SRC) != V_APMG_PS_VAL_PWR_SRC_VAUX);
+    KT_CHECK_INT_EQ(V_APMG_PS_VAL_PWR_SRC_VAUX, 0x02000000u);
 }
 
 static void test_virtual_mac_stays_in_d0u(void)
@@ -1094,11 +1085,33 @@ static void test_virtual_apmg_write_retry(void)
     ktest_begin("wifi: a PRPH door that settles on the second write is not a dead card");
 
     v_reset(&v);
-    v.apmg_writes_dropped = 1u;
+    /* The first APMG word is now the DMA clock (Linux's order); the second
+     * drop is the first L1_ACT_DIS write, so the STT retry is what recovers. */
+    v.apmg_writes_dropped = 2u;
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.apmg_ps & V_APMG_PS_MSK_PWR_SRC) == V_APMG_PS_VAL_PWR_SRC_VMAIN);
+}
+
+static void test_virtual_apmg_ps_reserved_continues(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
+
+    ktest_begin("wifi: a power-source readback outside the field does not stop bring-up");
+
+    /* The laptop's 8265 answered 0x03000004 on metal. Linux writes VMAIN and
+     * never reads the word, so the driver must log the number and continue to
+     * the reset instead of turning a status word into a failed step. */
+    v_reset(&v);
+    v.apmg_ps_stuck = true;
+    v.apmg_ps = 0x03000004u;
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APMG) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
+    KT_CHECK_INT_EQ(brought.apmg_ps, 0x03000004u);
 }
 
 /*
@@ -1180,6 +1193,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_mac_stays_in_d0u();
     test_virtual_apmg_write_dropped();
     test_virtual_apmg_write_retry();
+    test_virtual_apmg_ps_reserved_continues();
     test_virtual_alive_numbers();
     test_state_machine_names();
 }

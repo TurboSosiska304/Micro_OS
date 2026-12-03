@@ -149,13 +149,18 @@ static inline k_u32_t iwl8265_decode_hw_step(k_u32_t hw_rev)
 #define IWL8265_APMG_CLK_VAL_DMA_CLK_RQT 0x00000200u
 #define IWL8265_APMG_CLK_VAL_BSM_CLK_RQT 0x00000800u
 
-/* Power source selection in APMG_PS_CTRL_REG. Bits 24-25 hold the source
- * (iwl-prph.h, Linux v6.12: MSK 0x03000000, VMAIN 0x00000000, VAUX
- * 0x01000000); bit 27 forces the source the driver wrote. */
+/* Power source selection in APMG_PS_CTRL_REG. iwl-prph.h (Linux v6.12)
+ * names exactly two values: VMAIN 0x00000000 and VAUX 0x02000000 under the
+ * 0x03000000 mask. There is no "force" bit in this register; iwlwifi writes
+ * the source once in iwl_pcie_set_pwr() and never reads it back. */
 #define IWL8265_APMG_PS_CTRL_MSK_PWR_SRC 0x03000000u
 #define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VMAIN 0x00000000u
-#define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX 0x01000000u
-#define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_FORCE 0x08000000u
+#define IWL8265_APMG_PS_CTRL_VAL_PWR_SRC_VAUX 0x02000000u
+/* Status bits of the same word (iwl-prph.h): a reset request and the
+ * early-power-off workaround. The source field is the only part the driver
+ * owns; these are logged, never written by the power step. */
+#define IWL8265_APMG_PS_CTRL_VAL_RESET_REQ 0x04000000u
+#define IWL8265_APMG_PS_CTRL_EARLY_PWR_OFF_RESET_DIS 0x00400000u
 
 /* APMG state bits: keep the link away from L1-active, clear the RF-kill latch. */
 #define IWL8265_APMG_PCIDEV_STT_VAL_L1_ACT_DIS 0x00000800u
