@@ -48,7 +48,11 @@ The wire format is `struct wm_message` (`ui/wm_protocol.h`), fixed size, one
 message per write. The client API is `ui_surface_create` / `ui_surface_commit`
 over the existing channel (`ui/wm_client.h`); `wm_client_flush` is the same
 commit. The compositor is `wm.c`: damage list, z-order scene paint, per-surface
-buffer read, single present.
+buffer read, single present. Every compositor copy goes through one seam,
+`ui_blit_frame(dst, dst_rect, src, src_rect)`: today it is a CPU copy; the
+second implementation is a GPU ring batch followed by a fence
+(`k_gpu_ring_submit` → `k_gpu_ring_wait`), and the choice of implementation is a
+property of the device, the way `present` is.
 
 ## The desk starts with the machine
 

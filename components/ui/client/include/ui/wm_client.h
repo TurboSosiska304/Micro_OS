@@ -63,6 +63,8 @@ struct wm_client {
     k_u16_t *pixels;
     int width;
     int height;
+    int pitch;               /* pixels per row; 0 means width */
+    int format;              /* FB_FORMAT_*; 0 means RGB565 */
     struct ui_rect geometry; /* the window in the picture of the screen */
     char title[WM_TITLE_MAX];
     struct ui_rect damage;
@@ -125,6 +127,17 @@ int wm_client_flush(struct wm_client *client);
  * the ABI on failure.
  */
 int ui_surface_commit(ui_surface *surface, const struct ui_rect *damage);
+
+/*
+ * ui_blit_frame - the single seam of the compositor: copy `src_rect` from
+ * `src` into `dst_rect` of `dst` (RGB565 surfaces, same pixel format). Today
+ * this is one CPU copy; the second implementation is a GPU ring batch followed
+ * by a fence (k_gpu_ring_submit -> k_gpu_ring_wait), and the choice is a
+ * property of the device the way present is. Every compositor copy goes
+ * through this function so the ring can replace memcpy without touching wm.c.
+ */
+int ui_blit_frame(ui_surface *dst, const struct ui_rect *dst_rect, const ui_surface *src,
+                  const struct ui_rect *src_rect);
 
 /* The text of the title bar, and the button of the panel. */
 int wm_client_set_title(struct wm_client *client, const char *title);

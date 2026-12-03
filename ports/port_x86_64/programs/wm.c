@@ -221,6 +221,9 @@ struct wm_frames {
     unsigned present_calls;
     unsigned long long present_tsc_ns;
     unsigned long long slowest_present_tsc_ns;
+    unsigned long long compose_tsc_ns;
+    unsigned long long slowest_compose_tsc_ns;
+    unsigned long long last_compose_tsc_ns;
 
     /* The largest rectangle painted since the start, by area. */
     int largest_w;
@@ -232,6 +235,7 @@ struct wm_frames {
     unsigned since_frames;
     unsigned long since_pixels;
     unsigned long since_slowest_ms;
+    unsigned long long since_compose_tsc_ns;
     int since_largest_w;
     int since_largest_h;
 };
@@ -676,6 +680,16 @@ static const struct wm_app *app_of_id(int id)
     return NULL;
 }
 
+static void screen_surface(ui_surface *surface)
+{
+    memset(surface, 0, sizeof(*surface));
+    surface->pixels = g_screen.backbuffer;
+    surface->width = (int)g_screen.info.width;
+    surface->height = (int)g_screen.info.height;
+    surface->pitch = (int)g_screen.info.pitch;
+    surface->format = (int)g_screen.info.format;
+}
+
 /* The buffer of a window, from the file the client maps: the rectangle
  * (x, y, w, h) of the window into the picture at the point of the screen.
  *
@@ -689,7 +703,6 @@ static void app_pixels(const struct wm_app *app, int x, int y, int w, int h, int
                        int screen_y)
 {
     size_t window_row = (size_t)app->rect.w * FB_PIXEL_BYTES;
-    size_t row_bytes = (size_t)w * FB_PIXEL_BYTES;
     size_t block = (size_t)sizeof(g_pixels);
     int rows = (int)(block / window_row);
     int row;
@@ -698,20 +711,15 @@ static void app_pixels(const struct wm_app *app, int x, int y, int w, int h, int
         return;
     }
 
-    /* A strip is whole rows of the file - the buffer is the window's width and
-     * not the width of the part of it that is visible - and the visible part
-     * of every row, the first one included, is moved to the front of the block
-     * before the blit. A strip that read only the visible columns would read
-     * the rows of the file as if they touched, and a strip that skipped the
-     * first row left it at the column 0 of the row instead of the column x:
-     * the old place of the pointer in the bar of a title showed the first
-     * letters of the title, a fragment a cursor wide. */
     for (row = 0; row < h; row += rows) {
         int take = h - row < rows ? h - row : rows;
         size_t bytes = (size_t)take * window_row;
         long offset = (long)((size_t)(y + row) * (size_t)app->rect.w) * (long)FB_PIXEL_BYTES;
         size_t got = 0;
-        int line;
+        ui_surface dst;
+        ui_surface src;
+        struct ui_rect dst_rect;
+        struct ui_rect src_rect;
 
         if (lseek(app->buffer, offset, ULIBC_SEEK_SET) != offset) {
             return;
@@ -727,13 +735,24 @@ static void app_pixels(const struct wm_app *app, int x, int y, int w, int h, int
             got += (size_t)part;
         }
 
-        for (line = 0; line < take; line++) {
-            memmove((char *)g_pixels + (size_t)line * row_bytes,
-                    (char *)g_pixels + (size_t)line * window_row + (size_t)x * FB_PIXEL_BYTES,
-                    row_bytes);
-        }
+        screen_surface(&dst);
+        memset(&src, 0, sizeof(src));
+        src.pixels = g_pixels;
+        src.width = app->rect.w;
+        src.height = take;
+        src.pitch = app->rect.w;
+        src.format = FB_FORMAT_RGB565;
 
-        (void)uiprog_blit(&g_screen, screen_x, screen_y + row, w, take, g_pixels);
+        dst_rect.x = screen_x;
+        dst_rect.y = screen_y + row;
+        dst_rect.w = w;
+        dst_rect.h = take;
+        src_rect.x = x;
+        src_rect.y = 0;
+        src_rect.w = w;
+        src_rect.h = take;
+
+        (void)ui_blit_frame(&dst, &dst_rect, &src, &src_rect);
     }
 }
 
@@ -1196,6 +1215,8 @@ static void flush_pending(bool force)
     unsigned long long present_elapsed;
     unsigned long long draw_started;
     unsigned long long draw_elapsed;
+    unsigned long long compose_started;
+    unsigned long long compose_elapsed = 0;
     struct ui_rect restored;
     struct ui_rect cursor;
     bool restored_valid = false;
@@ -1241,6 +1262,7 @@ static void flush_pending(bool force)
         cursor_restore();
     }
 
+    compose_started = tsc_now();
     for (index = 0; index < g_damage_count; index++) {
         struct ui_rect *rect = &g_damage[index];
 
@@ -1260,6 +1282,7 @@ static void flush_pending(bool force)
             g_frames.since_largest_h = rect->h;
         }
     }
+    compose_elapsed = tsc_to_ns(tsc_now() - compose_started);
 
     cursor_save();
     cursor_paint();
@@ -1343,6 +1366,12 @@ static void flush_pending(bool force)
     g_frames.frames++;
     g_frames.since_frames++;
     g_frames.since_pixels += painted;
+    g_frames.compose_tsc_ns += compose_elapsed;
+    g_frames.since_compose_tsc_ns += compose_elapsed;
+    g_frames.last_compose_tsc_ns = compose_elapsed;
+    if (compose_elapsed > g_frames.slowest_compose_tsc_ns) {
+        g_frames.slowest_compose_tsc_ns = compose_elapsed;
+    }
 
     if (elapsed > g_frames.since_slowest_ms) {
         g_frames.since_slowest_ms = elapsed;
@@ -1370,12 +1399,13 @@ static void flush_pending(bool force)
  * answer of the compositor to "does a key cost a screen?" (docs/desktop.md). */
 static void meter_report(void)
 {
-    char line[192];
+    char line[224];
+    unsigned long compose_ms = (unsigned long)(g_frames.since_compose_tsc_ns / 1000000ull);
     int length = snprintf(line, sizeof(line),
                           "wm: the meter: %u frames, %lu px, the largest %dx%d, %lu ms at the "
-                          "worst\n",
+                          "worst, compose %lu ms\n",
                           g_frames.since_frames, g_frames.since_pixels, g_frames.since_largest_w,
-                          g_frames.since_largest_h, g_frames.since_slowest_ms);
+                          g_frames.since_largest_h, g_frames.since_slowest_ms, compose_ms);
 
     if (length > 0) {
         (void)write(ULIBC_STDOUT, line, (size_t)length);
@@ -1384,6 +1414,7 @@ static void meter_report(void)
     g_frames.since_frames = 0u;
     g_frames.since_pixels = 0ul;
     g_frames.since_slowest_ms = 0ul;
+    g_frames.since_compose_tsc_ns = 0ull;
     g_frames.since_largest_w = 0;
     g_frames.since_largest_h = 0;
 }
@@ -1429,6 +1460,18 @@ static void frames_report(void)
         length = snprintf(
             line, sizeof(line), "wm: present: %u calls, %llu ns total, %llu ns at the worst\n",
             g_frames.present_calls, g_frames.present_tsc_ns, g_frames.slowest_present_tsc_ns);
+
+        if (length > 0) {
+            (void)write(ULIBC_STDOUT, line, (size_t)length);
+        }
+    }
+
+    if (g_frames.frames != 0u) {
+        unsigned long long avg = g_frames.compose_tsc_ns / (unsigned long long)g_frames.frames;
+        length = snprintf(line, sizeof(line),
+                          "wm: compose: %llu ns avg, %llu ns worst, %llu ns last (%lu ms avg)\n",
+                          avg, g_frames.slowest_compose_tsc_ns, g_frames.last_compose_tsc_ns,
+                          (unsigned long)(avg / 1000000ull));
 
         if (length > 0) {
             (void)write(ULIBC_STDOUT, line, (size_t)length);
