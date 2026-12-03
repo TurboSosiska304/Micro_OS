@@ -22,6 +22,34 @@ its frame is measured (ADR 0054):
   descriptors and a mapping, exactly as `uiprog.c` bound a program to
   `/dev/fb0` before.
 
+## The surface protocol
+
+A window owns its picture. The protocol is minimal and it is the only way a
+client draws:
+
+* **Create.** The server gives a window three descriptors (events, requests,
+  buffer) and a hello message with the rectangle and the title. The client
+  creates a **surface**: it maps the buffer as `MAP_SHARED` and gets a `WxH`
+  array of RGB565 pixels (`ui_surface_create`). The buffer is the window's;
+  no other program writes it.
+* **Draw.** The client draws into its own surface buffer - fills, blits, text -
+  and never into the screen. Drawing grows the damage rectangle of the surface.
+* **Commit.** The client commits the damage (`ui_surface_commit`): the buffer
+  bytes are made visible (`msync`) and one `WM_MSG_DAMAGE` carries the
+  rectangle that changed. A frame with no damage sends nothing.
+* **Composite.** The wm composites: for each damage rectangle it paints the
+  wallpaper, then copies the visible part of every window's surface buffer in
+  z-order, then the panel and the pointer, and presents the result. A window
+  that is covered is not read where it is covered; a window that moves or
+  closes damages its old area so what was under it is repainted from the
+  surfaces below.
+
+The wire format is `struct wm_message` (`ui/wm_protocol.h`), fixed size, one
+message per write. The client API is `ui_surface_create` / `ui_surface_commit`
+over the existing channel (`ui/wm_client.h`); `wm_client_flush` is the same
+commit. The compositor is `wm.c`: damage list, z-order scene paint, per-surface
+buffer read, single present.
+
 ## The desk starts with the machine
 
 The console session of the port (`session_run()`, ADR 0044) reads
