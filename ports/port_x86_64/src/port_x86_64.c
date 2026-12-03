@@ -3218,8 +3218,7 @@ static int s3_install_trampoline(void)
         return KERR_INVAL;
     }
 
-    bytes =
-        (k_size_t)(port_x86_64_s3_trampoline_image_end - port_x86_64_s3_trampoline_image);
+    bytes = (k_size_t)(port_x86_64_s3_trampoline_image_end - port_x86_64_s3_trampoline_image);
 
     if (bytes == 0u || bytes > 4096u) {
         kerror("x86-64: S3 trampoline image size %u is wrong, S3 is not available",
