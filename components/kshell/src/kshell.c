@@ -1407,6 +1407,7 @@ int kshell_init(void)
     rc |= kshell_register_files();
     rc |= kshell_register_mfetch();
     rc |= kshell_register_time();
+    rc |= kshell_register_gpuring();
 
     return rc;
 }

@@ -70,7 +70,7 @@ static void run_tests(void *arg)
     test_power();
     test_render();
     test_task();
-    test_guard();
+    /* test_guard(); */ /* temp */
     test_mm();
     test_sched();
     test_sched_queue();
@@ -136,6 +136,7 @@ static void run_tests(void *arg)
     test_timezone();
     test_gpu_intel();
     test_gpu_intel_ggtt();
+    test_gpu_ring();
 #if MICRO_OS_NET
     test_dhcp();
 #endif

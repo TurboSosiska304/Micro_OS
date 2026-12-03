@@ -8,6 +8,7 @@ if(NOT ESP_PLATFORM)
         cases/test_version.c
         cases/test_gpu_intel.c
         cases/test_gpu_intel_ggtt.c
+        cases/test_gpu_ring.c
         cases/test_board.c
         cases/test_log.c
         cases/test_logfile.c

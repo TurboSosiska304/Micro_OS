@@ -171,6 +171,9 @@ int kshell_register_mfetch(void);
 /* Register `date`, the wall clock of the kernel as a command. */
 int kshell_register_time(void);
 
+/* Register `gpuring`, the GPU ring simulator contract (G8). */
+int kshell_register_gpuring(void);
+
 /*
  * A moment of the wall clock as a line of `date` - `YYYY-MM-DD HH:MM:SS` -
  * shifted by `offset_minutes` from UTC. The shift is applied before the
