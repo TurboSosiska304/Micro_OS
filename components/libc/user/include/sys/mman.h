@@ -42,4 +42,9 @@ int munmap(void *addr, size_t len);
  * files. A private mapping has nothing to write. */
 int msync(void *addr, size_t len);
 
+/* Change the protection of a range. MOS has no mprotect syscall; the stub
+ * answers success so that a portable program compiles and runs when it does
+ * not depend on the protection change. */
+int mprotect(void *addr, size_t len, int prot);
+
 #endif /* MICRO_OS_ULIBC_SYS_MMAN_H */

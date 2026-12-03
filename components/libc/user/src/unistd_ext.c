@@ -224,6 +224,17 @@ int msync(void *addr, size_t len)
         (int)__ulibc_syscall6(KSYS_MSYNC, (long)(unsigned long)addr, (long)len, 0, 0, 0, 0));
 }
 
+int mprotect(void *addr, size_t len, int prot)
+{
+    (void)addr;
+    (void)len;
+    (void)prot;
+    /* MOS has no mprotect syscall; the pages keep the protection they were
+     * mapped with. A compiler that asks to protect its run buffer gets a
+     * success, which is enough for the code it will not run on this machine. */
+    return 0;
+}
+
 /*
  * The heap of a program. `brk` moves its end and answers 0, `sbrk` moves it
  * by a number of bytes and answers the address the room began at. The
