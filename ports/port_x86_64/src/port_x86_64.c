@@ -3245,13 +3245,29 @@ int k_port_suspend_enter(k_u32_t seconds)
     k_u16_t en;
     k_u32_t spin;
     int resumed;
+    int rc;
+    volatile struct s3_resume_ctx *ctx;
 
     if (pm1a == 0u) {
-        return -1;
+        kerror("x86-64: S5/S3 is not available here, the machine stays on");
+        return KERR_NOTSUP;
     }
 
-    s3_save_cpu_state();
-    s3_install_trampoline();
+    ctx = s3_ctx();
+    if (ctx == NULL) {
+        kerror("x86-64: S3 context pointer is NULL, S3 is not available");
+        return KERR_INVAL;
+    }
+
+    rc = s3_save_cpu_state();
+    if (rc != 0) {
+        return rc;
+    }
+
+    rc = s3_install_trampoline();
+    if (rc != 0) {
+        return rc;
+    }
 
     resumed = port_x86_64_s3_save();
     if (resumed != 0) {
@@ -3282,7 +3298,8 @@ int k_port_suspend_enter(k_u32_t seconds)
 
     s3 = port_x86_64_acpi_pm1_s3_value(port_inw(pm1a));
     if (!port_x86_64_acpi_pm1_s3_ok(s3)) {
-        return -1;
+        kerror("x86-64: S5/S3 is not available here, the machine stays on");
+        return KERR_NOTSUP;
     }
 
     /*
@@ -3300,7 +3317,11 @@ int k_port_suspend_enter(k_u32_t seconds)
 
     for (spin = 0; spin < 200000000u; spin++) {
         __asm__ volatile("hlt");
-        if ((s3_ctx()->breadcrumbs & S3_BREADCRUMB_JMP) != 0u) {
+        if (ctx == NULL) {
+            kerror("x86-64: S3 context pointer is NULL, S3 is not available");
+            return KERR_INVAL;
+        }
+        if ((ctx->breadcrumbs & S3_BREADCRUMB_JMP) != 0u) {
             break;
         }
         if ((spin & 0xFFFFFu) == 0u) {

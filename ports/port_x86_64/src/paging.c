@@ -1006,11 +1006,18 @@ void port_x86_64_paging_init(void)
     for (index = 0; index < TABLE_ENTRIES; index++) {
         k_u64_t flags = PTE_PRESENT | PTE_WRITABLE | PTE_NX;
 
-        if (index == AP_TRAMPOLINE_PAGE || index == S3_TRAMPOLINE_PAGE) {
-            /* Code the AP or S3 resume trampoline runs after paging is on:
-             * readable, executable and never writable, so W^X holds for the
-             * kernel's own map too. */
+        if (index == AP_TRAMPOLINE_PAGE) {
+            /* Code the AP trampoline runs after paging is on: readable,
+             * executable and never writable, so W^X holds for the kernel's
+             * own map too. */
             flags = PTE_PRESENT;
+        } else if (index == S3_TRAMPOLINE_PAGE) {
+            /*
+             * The S3 trampoline is installed at suspend time (after paging is
+             * on), so the page must be writable for the copy and executable for
+             * the real-mode resume jump. The context page 10 stays writable NX.
+             */
+            flags = PTE_PRESENT | PTE_WRITABLE;
         }
 
         g_kernel_low_pt[index] = ((k_u64_t)index << PAGE_SHIFT) | flags;
