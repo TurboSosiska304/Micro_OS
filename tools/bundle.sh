@@ -382,6 +382,7 @@ x86_bundle() {
     cp -f "$ROOT/third_party/awk/LICENSE" "$STAGE/LICENSE.awk"
     # UnZip is /bin/unzip of the same image, under the Info-ZIP license.
     cp -f "$ROOT/third_party/unzip/LICENSE" "$STAGE/LICENSE.unzip"
+cp -f "$ROOT/third_party/less/LICENSE" "$STAGE/LICENSE.less"
     cp -f "$ROOT/third_party/mbedtls/LICENSE" "$STAGE/LICENSE.mbedtls"
     if [ -f "$X86_SRC/microos64.sig" ] && [ -f "$X86_SRC/signing.pub" ]; then
         cp -f "$X86_SRC/microos64.sig" "$STAGE/microos64.sig"
@@ -483,7 +484,7 @@ sources has the note, the version, the generated parser and the port layer
 of a pipe answer a sentence and the failure of the call (`docs/debts.md`).
 
 `/bin/unzip` of the disk image is Info-ZIP UnZip 6.0 (Info-ZIP license);
-`LICENSE.unzip` is its license and `third_party/unzip` of the sources has the
+`LICENSE.unzip` and `LICENSE.less` are their licenses and `third_party/unzip` and `third_party/less` of the sources have the
 note, the version and the port layer (`port/unzip_port.h`, `port/unzip_os.c`).
 
 `/bin/cat`, `/bin/grep`, `/bin/ls` and the rest of the ten commands are
@@ -518,7 +519,7 @@ DOC
 
     STAGE_FILES=(loader32.elf microos64.bin run.sh README.md LICENSE.spleen LICENSE.zlib
                  LICENSE.pcre2 LICENSE.lua LICENSE.zstd LICENSE.sbase LICENSE.bc
-                 LICENSE.file LICENSE.sqlite LICENSE.tjpgd LICENSE.awk LICENSE.unzip)
+                 LICENSE.file LICENSE.sqlite LICENSE.tjpgd LICENSE.awk LICENSE.unzip LICENSE.less)
     if [ -f "$STAGE/x86-all.img" ]; then
         STAGE_FILES+=(x86-all.img)
     fi

@@ -452,6 +452,7 @@ def write_dc_script(build_dir: str) -> str:
     return write_text_fixture(build_dir, "dc.dc", DC_SCRIPT)
 AWK_LICENSE = os.path.join(ROOT, "third_party", "awk", "LICENSE")
 UNZIP_LICENSE = os.path.join(ROOT, "third_party", "unzip", "LICENSE")
+LESS_LICENSE = os.path.join(ROOT, "third_party", "less", "LICENSE")
 
 
 def write_hello_lua(build_dir: str) -> str:
@@ -1292,7 +1293,7 @@ def build_image(
         entries.append(tree_program(f"/bin/{second}", path))
 
     for license_file in (ZLIB_LICENSE, LUA_LICENSE, SBASE_LICENSE, BC_LICENSE, ZSTD_LICENSE,
-                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, UNZIP_LICENSE, IWL8265_FW_LICENSE,
+                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, UNZIP_LICENSE, LESS_LICENSE, IWL8265_FW_LICENSE,
                          TJPGD_LICENSE):
         if not os.path.isfile(license_file):
             print(f"missing {license_file}", file=sys.stderr)
@@ -1392,6 +1393,7 @@ def build_image(
     entries.append(tree_file("/etc/hello.awk", awk_script))
     entries.append(tree_file("/etc/licenses/awk", AWK_LICENSE))
     entries.append(tree_file("/etc/licenses/unzip", UNZIP_LICENSE))
+    entries.append(tree_file("/etc/licenses/less", LESS_LICENSE))
 
     entries.append(tree_text("/etc/setting", SETTING))
 
