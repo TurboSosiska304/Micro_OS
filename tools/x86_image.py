@@ -178,6 +178,10 @@ PROGRAMS = [
     # The extractor of a zip archive (Info-ZIP 6.0): stored and deflate,
     # the gate of the first ported archiver.
     "unzip",
+    # The pager of a person (less 668): the terminal base of the library is
+    # our own termcap over the ANSI console, and the source of less carries
+    # not one change of ours.
+    "less",
     # The first interface of the machine (ADR 0028): a program of the library
     # that draws in /dev/fb0 and reads /dev/input0. The editor and the file
     # manager of ADR 0030 are the programs above it.
