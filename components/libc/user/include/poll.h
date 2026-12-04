@@ -24,6 +24,9 @@ struct pollfd {
 #define POLLIN KSYS_POLLIN
 #define POLLOUT KSYS_POLLOUT
 #define POLLERR KSYS_POLLERR
+#define POLLHUP 0x0010
+#define POLLNVAL 0x0020
+#define POLLPRI 0x0002
 
 /* Wait for one of the descriptors: the count of the ready entries, 0 when the
  * timeout passed, -1 with `errno` when a signal cut the wait or the list is

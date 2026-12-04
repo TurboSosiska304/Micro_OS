@@ -162,7 +162,13 @@ int cfsetospeed(struct termios *settings, speed_t speed);
 #define TCIFLUSH 0
 #define TCOFLUSH 1
 #define TCIOFLUSH 2
+#define TCOOFF 0
+#define TCOON 1
+#define TCIOFF 2
+#define TCION 3
 int tcflush(int fd, int queue);
 int tcdrain(int fd);
+int tcflow(int fd, int action);
+int tcsendbreak(int fd, int duration);
 
 #endif /* MICRO_OS_LIBC_USER_TERMIOS_H */

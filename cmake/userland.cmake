@@ -38,6 +38,7 @@ set(MICROOS_LIBC_USER_SOURCES
     "${MICROOS_LIBC_USER_DIR}/src/errno.c"
     "${MICROOS_LIBC_USER_DIR}/src/atexit.c"
     "${MICROOS_LIBC_USER_DIR}/src/path.c"
+    "${MICROOS_LIBC_USER_DIR}/src/signal.c"
 )
 
 # The headers the runtime and the program include. A custom command does not
@@ -82,6 +83,7 @@ set(MICROOS_LIBC_USER_HEADERS
     "${MICROOS_LIBC_USER_DIR}/include/stdint.h"
     "${MICROOS_LIBC_USER_DIR}/include/strings.h"
     "${MICROOS_LIBC_USER_DIR}/include/termios.h"
+    "${MICROOS_LIBC_USER_DIR}/include/termcap.h"
     # The headers of the library that are its own and not a part of the
     # interface a program includes: the state of a stream, the seam of the
     # formatter with the number with a point, and the calls its files share.
