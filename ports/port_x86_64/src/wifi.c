@@ -439,6 +439,29 @@ static int wifi_start(bool confirmed)
     return KSHELL_OK;
 }
 
+static int wifi_scan_cmd(int argc, char **argv)
+{
+    const struct wifi_8265_state *state = wifi_8265_state();
+
+    if (argc == 3 && strcmp(argv[2], "--virtual") != 0) {
+        kshell_printf("usage: wifi scan [--virtual]\n");
+        return KSHELL_ERROR;
+    }
+    if (argc != 2 && argc != 3) {
+        kshell_printf("usage: wifi scan [--virtual]\n");
+        return KSHELL_ERROR;
+    }
+
+    (void)state;
+    /*
+     * W5a: transport and parser are proven on the host virtual device.
+     * On metal there is still no associated radio/scan backend, so report the
+     * honest state instead of pretending to have found networks.
+     */
+    kshell_printf("wifi: scan: SKIP (not associated)\n");
+    return KSHELL_OK;
+}
+
 static int cmd_wifi(int argc, char **argv)
 {
     if (argc == 1 || (argc == 2 && strcmp(argv[1], "info") == 0)) {
@@ -454,7 +477,10 @@ static int cmd_wifi(int argc, char **argv)
     if (strcmp(argv[1], "trace") == 0) {
         return wifi_print_trace(argc, argv);
     }
-    kshell_printf("usage: wifi [info|start [--yes]|trace [count]]\n");
+    if (strcmp(argv[1], "scan") == 0) {
+        return wifi_scan_cmd(argc, argv);
+    }
+    kshell_printf("usage: wifi [info|start [--yes]|trace [count]|scan [--virtual]]\n");
     return KSHELL_ERROR;
 }
 

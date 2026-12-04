@@ -142,6 +142,24 @@ static bool wifi_8265_window_has(k_u32_t offset)
            (offset & 3u) == 0u;
 }
 
+static bool wifi_8265_trace_is_tx(k_u32_t offset)
+{
+    /* FH TX queue registers: TFDIB_CTRL0/1 (0x1900..) and TCSR/BUF_STATUS
+     * (0x1D00..). SRVC_SRAM_ADDR (0x19C8) is also part of the FCS/HCmd DMA
+     * door. Classifying them as tx-r/tx-w makes host-command traffic visible
+     * in the trace counter without changing CSR semantics. */
+    if (offset == 0x19C8u) {
+        return true;
+    }
+    if (offset >= 0x1900u && offset < 0x1980u) {
+        return true;
+    }
+    if (offset >= 0x1D00u && offset < 0x1F00u) {
+        return true;
+    }
+    return false;
+}
+
 k_u32_t iwl8265_csr_read(k_u32_t offset)
 {
     k_u32_t value;
@@ -154,7 +172,9 @@ k_u32_t iwl8265_csr_read(k_u32_t offset)
     /* A bounded wait polls this same read thousands of times; its log line
      * carries the final value, so the ring keeps the accesses around it. */
     if (!g_trace_quiet && !wifi_8265_trace_door(offset)) {
-        wifi_8265_trace_record(WIFI_8265_TRACE_CSR_READ, offset, 0u, value, 0u);
+        enum wifi_8265_trace_kind kind =
+            wifi_8265_trace_is_tx(offset) ? WIFI_8265_TRACE_TX_R : WIFI_8265_TRACE_CSR_READ;
+        wifi_8265_trace_record(kind, offset, 0u, value, 0u);
     }
     return value;
 }
@@ -167,7 +187,9 @@ void iwl8265_csr_write(k_u32_t offset, k_u32_t value)
 
     g_regs[offset / 4u] = value;
     if (!wifi_8265_trace_door(offset)) {
-        wifi_8265_trace_record(WIFI_8265_TRACE_CSR_WRITE, offset, value, 0u, 0u);
+        enum wifi_8265_trace_kind kind =
+            wifi_8265_trace_is_tx(offset) ? WIFI_8265_TRACE_TX_W : WIFI_8265_TRACE_CSR_WRITE;
+        wifi_8265_trace_record(kind, offset, value, 0u, 0u);
     }
 }
 
@@ -370,6 +392,10 @@ static const char *wifi_8265_trace_kind_name(k_u8_t kind)
         return "prph-w";
     case WIFI_8265_TRACE_PAUSE:
         return "pause";
+    case WIFI_8265_TRACE_TX_R:
+        return "tx-r";
+    case WIFI_8265_TRACE_TX_W:
+        return "tx-w";
     default:
         return "?";
     }
@@ -395,7 +421,8 @@ const char *wifi_8265_trace_line(k_u32_t index, char *buf, k_size_t size)
      * reader can see how many accesses the wrapped window left behind. */
     written = rec.kind == (k_u8_t)WIFI_8265_TRACE_CSR_WRITE ||
               rec.kind == (k_u8_t)WIFI_8265_TRACE_HBUS_WRITE ||
-              rec.kind == (k_u8_t)WIFI_8265_TRACE_PRPH_WRITE;
+              rec.kind == (k_u8_t)WIFI_8265_TRACE_PRPH_WRITE ||
+              rec.kind == (k_u8_t)WIFI_8265_TRACE_TX_W;
     value = written ? rec.wrote : rec.read_back;
     arrow = written ? "<-" : "->";
     seq = g_trace_done - g_trace_kept + index + 1u;

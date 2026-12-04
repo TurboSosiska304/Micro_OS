@@ -223,6 +223,8 @@ enum wifi_8265_trace_kind {
     WIFI_8265_TRACE_PRPH_READ,
     WIFI_8265_TRACE_PRPH_WRITE,
     WIFI_8265_TRACE_PAUSE, /* wrote: wanted us, read_back: measured us */
+    WIFI_8265_TRACE_TX_R,  /* host-command TX ring read */
+    WIFI_8265_TRACE_TX_W,  /* host-command TX ring write */
 };
 
 struct wifi_8265_trace_rec {
