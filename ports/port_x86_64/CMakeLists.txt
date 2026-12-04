@@ -783,7 +783,12 @@ add_libc_program(photo SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tj
                                "${LIBC_USER_DIR}/src/stat.c"
                                "${LIBC_USER_DIR}/src/malloc.c"
                                "${LIBC_USER_DIR}/src/file.c"
-                  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tjpgd")
+                               "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/client/src/wm_protocol.c"
+                               "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/client/src/wm_client.c"
+                               "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/src/draw.c"
+                  INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/tjpgd"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/include"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/client/include")
 
 # The G5 lane of the GPU plan (docs/plan-gpu.md): a 3D scene rendered by the
 # gfx3d rasterizer and presented through /dev/fb0. The gate is `make x86-3d-smoke`.
@@ -795,8 +800,13 @@ add_libc_program(demo3d
         "${LIBC_USER_DIR}/src/file.c"
         "${LIBC_USER_DIR}/src/malloc.c"
         "${PROGRAM_DIR}/compiler_rt.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/client/src/wm_protocol.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/client/src/wm_client.c"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/src/draw.c"
     LIBRARIES microos_user_gfx3d
     INCLUDES "${GFX3D_DIR}/include"
+             "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/include"
+             "${CMAKE_CURRENT_SOURCE_DIR}/../../components/ui/client/include"
 )
 
 # The keyboard as events (ADR 0040): the smoke test of the USB types a key and

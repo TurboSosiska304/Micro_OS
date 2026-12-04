@@ -446,6 +446,37 @@ static void command_run(const char *line)
         return;
     }
 
+    if (uiprog_window(&g_screen) != NULL &&
+        (strcmp(words[0], "photo") == 0 || strcmp(words[0], "demo3d") == 0 ||
+         strcmp(words[0], "/bin/photo") == 0 || strcmp(words[0], "/bin/demo3d") == 0)) {
+        struct wm_message message;
+        char command[WM_TITLE_MAX];
+        int pos = 0;
+
+        command[0] = '\0';
+        for (int i = 0; i < count && pos < (int)sizeof(command) - 1; i++) {
+            int n;
+
+            if (i > 0) {
+                command[pos++] = ' ';
+            }
+            n = snprintf(command + pos, sizeof(command) - (size_t)pos, "%s", words[i]);
+            if (n < 0) {
+                break;
+            }
+            pos += n;
+            if (pos >= (int)sizeof(command)) {
+                pos = (int)sizeof(command) - 1;
+                command[pos] = '\0';
+                break;
+            }
+        }
+
+        wm_message_spawn(&message, command);
+        (void)write(WM_FD_REQUESTS, &message, sizeof(message));
+        return;
+    }
+
     if (!build_path(words[0], path, sizeof(path))) {
         print_line("term: the name of the program is too long");
         return;

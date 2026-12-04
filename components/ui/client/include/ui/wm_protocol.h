@@ -63,7 +63,11 @@
 #define WM_MSG_MOTION 7u
 /* Down: the left button of the pointer, `x` = 1 pressed, 0 released. */
 #define WM_MSG_BUTTON 8u
-#define WM_MSG_TYPE_MAX 8u
+/* Up: the client asks the server to start a program as a window of its own;
+ * `text` carries the command line "path [args...]". The server spawns it the
+ * way it spawns its own windows and gives it its own descriptors. */
+#define WM_MSG_SPAWN 9u
+#define WM_MSG_TYPE_MAX 9u
 
 /*
  * One message. `code` is the key of a `WM_MSG_KEY`; `x`..`h` are a rectangle
@@ -97,6 +101,9 @@ void wm_message_title(struct wm_message *message, const char *title);
 
 /* The message of a closing window. */
 void wm_message_close(struct wm_message *message);
+
+/* The client asks the server to start `command` as a window. */
+void wm_message_spawn(struct wm_message *message, const char *command);
 
 /* The hello of the server: the rectangle of the window in the picture and the
  * title the server knows the program by. */

@@ -69,6 +69,17 @@ void wm_message_close(struct wm_message *message)
     message_begin(message, WM_MSG_CLOSE);
 }
 
+void wm_message_spawn(struct wm_message *message, const char *command)
+{
+    message_begin(message, WM_MSG_SPAWN);
+
+    if (message == NULL || command == NULL) {
+        return;
+    }
+
+    wm_text_copy(message->text, sizeof(message->text), command);
+}
+
 void wm_message_hello(struct wm_message *message, int x, int y, int w, int h, const char *title)
 {
     message_begin(message, WM_MSG_HELLO);
