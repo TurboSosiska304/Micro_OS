@@ -41,6 +41,13 @@ void port_x86_64_nvme_init(void);
 void port_x86_64_nvme_reinit(void);
 
 /*
+ * Whether S3 is safe with the NVMe state this boot has: true when no NVMe
+ * root is in use, or when the controller is ready and the reinit path exists.
+ * A false answer means the root would be on a dead controller after wake.
+ */
+bool port_x86_64_nvme_suspend_ok(void);
+
+/*
  * The first partition of the disk, which the boot mounts: NULL when the
  * machine has no NVMe disk or the disk has no table this kernel reads.
  */
