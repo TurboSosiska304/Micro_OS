@@ -10,6 +10,7 @@
 
 #include <string.h>
 
+#include "kernel/errno.h"
 #include "kernel/log.h"
 #include "kernel/port.h"
 
@@ -41,6 +42,17 @@
 #define IWL_FH_TFDIB_CTRL0(q) (0x1900u + 0x08u * (q))
 #define IWL_FH_TFDIB_CTRL1(q) (0x1904u + 0x08u * (q))
 #define IWL_FH_SRVC_SRAM_ADDR 0x19C8u
+
+/*
+ * Host-command queue. 8000-family HCmd uses queue 9 in iwlwifi; the exact
+ * doorbell/TFD layout is documented in pcie/tx.c and iwl-fh.h (Linux v6.12,
+ * GPL-2.0; facts only). TODO(PRM): confirm HCmd WRPTR doorbell register and
+ * TFD format for 8265; W5a uses the q9 TFDIB+TCSR DMA door already proven by
+ * firmware loading and records tx-r/tx-w in the port trace.
+ */
+#define IWL_HCMD_QUEUE 9u
+#define IWL_HCMD_RING_ENTRIES 8u
+#define IWL_HCMD_TFD_SIZE 128u
 
 #define IWL_TCSR_DMA_ENABLE 0x80000000u
 #define IWL_TCSR_CIRQ_ENDTFD 0x00100000u
@@ -667,4 +679,251 @@ out:
         k_port_dma_free(rbd);
     }
     return result;
+}
+
+static void wifi_iwl8265_scan_sort(struct wifi_iwl8265_scan_out *out)
+{
+    k_u32_t i;
+    k_u32_t j;
+
+    for (i = 0u; i < out->count; i++) {
+        for (j = i + 1u; j < out->count; j++) {
+            if (out->results[j].rssi > out->results[i].rssi) {
+                struct wifi_iwl8265_scan_result tmp = out->results[i];
+                out->results[i] = out->results[j];
+                out->results[j] = tmp;
+            }
+        }
+    }
+}
+
+static int wifi_iwl8265_scan_setup_rx(const struct wifi_iwl8265_load_ops *ops, k_u8_t *rbd,
+                                      k_u64_t rbd_phys, k_u8_t *used, k_u64_t used_phys,
+                                      k_u8_t *status, k_u64_t status_phys, k_u8_t *rx,
+                                      k_u64_t rx_phys)
+{
+    if (ops == NULL || ops->write == NULL || ops->write_prph == NULL) {
+        return -1;
+    }
+
+    k_u32_t i;
+
+    memset(rbd, 0, 256u * 8u);
+    memset(used, 0, 256u * 8u);
+    memset(status, 0, 32u);
+    memset(rx, 0, IWL_DMA_CHUNK_MAX);
+    for (i = 0u; i < 256u; i++) {
+        put_le32(rbd + i * 8u, (k_u32_t)(rx_phys >> 8));
+        put_le32(rbd + i * 8u + 4u, (k_u32_t)(rx_phys >> 40));
+    }
+
+    ops->write(ops->context, 0x1C00u, 0u);
+    ops->write(ops->context, 0x1BC0u, (k_u32_t)(rbd_phys >> 8));
+    ops->write(ops->context, 0x1BC4u, (k_u32_t)(rbd_phys >> 36));
+    ops->write(ops->context, 0x1BC8u, 0u);
+    ops->write(ops->context, 0x1BCCu, (k_u32_t)(status_phys >> 4));
+    ops->write(ops->context, 0x1BD0u, (k_u32_t)(status_phys >> 32));
+    ops->write(ops->context, 0x1C00u, 0xC0708010u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_RXF_DMA_CFG, 0u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_RXF_RXQ_ACTIVE, 0u);
+    ops->write_prph(ops->context, 0xA08000u, (k_u32_t)rbd_phys);
+    ops->write_prph(ops->context, 0xA08004u, (k_u32_t)(rbd_phys >> 32));
+    ops->write_prph(ops->context, 0xA08100u, (k_u32_t)used_phys);
+    ops->write_prph(ops->context, 0xA08104u, (k_u32_t)(used_phys >> 32));
+    ops->write_prph(ops->context, 0xA08200u, (k_u32_t)status_phys);
+    ops->write_prph(ops->context, 0xA08204u, (k_u32_t)(status_phys >> 32));
+    ops->write_prph(ops->context, 0xA08080u, 0u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_Q0_FRBDCB_RIDX, 0u);
+    ops->write_prph(ops->context, 0xA08180u, 0u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_Q0_FRBDCB_WIDX_TRG, 0u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_RXF_DMA_CFG, 0x8B039000u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_GEN_CFG, 0x13u);
+    ops->write_prph(ops->context, IWL_PRPH_RFH_RXF_RXQ_ACTIVE, 0x00010001u);
+    return 0;
+}
+
+static int wifi_iwl8265_hcmd_send(const struct wifi_iwl8265_load_ops *ops, k_u8_t *cmd_dma,
+                                  k_u64_t cmd_phys, const void *cmd, k_u32_t cmd_len)
+{
+    k_u64_t physical;
+    k_u32_t high;
+
+    if (ops == NULL || ops->write == NULL || ops->read == NULL || ops->now_ms == NULL ||
+        cmd_dma == NULL || cmd == NULL || cmd_len == 0u || cmd_len > IWL_DMA_CHUNK_MAX) {
+        return -1;
+    }
+
+    /* Copy the command into a DMA-coherent bounce so the device reads the
+     * exact bytes we built. The q9 TFDIB+TCSR door is the same mechanism used
+     * for firmware loading; TODO(PRM): replace with the 8265 HCmd WRPTR/TB
+     * doorbell from pcie/tx.c when the real ring is confirmed. */
+    memset(cmd_dma, 0, cmd_len);
+    memcpy(cmd_dma, cmd, cmd_len);
+    physical = ops->dma_phys(ops->context, cmd_dma);
+    if (physical == 0u) {
+        return -1;
+    }
+    high = (k_u32_t)(physical >> 28) & 0xFu;
+
+    if (grab_mac(ops) != 0) {
+        return -1;
+    }
+    ops->write(ops->context, IWL_FH_TCSR_CONFIG(IWL_HCMD_QUEUE), 0u);
+    ops->write(ops->context, IWL_FH_SRVC_SRAM_ADDR, 0u);
+    ops->write(ops->context, IWL_FH_TFDIB_CTRL0(IWL_HCMD_QUEUE), (k_u32_t)physical);
+    ops->write(ops->context, IWL_FH_TFDIB_CTRL1(IWL_HCMD_QUEUE), (high << 28) | cmd_len);
+    ops->write(ops->context, IWL_FH_TCSR_BUF_STATUS(IWL_HCMD_QUEUE),
+               IWL_BUF_TB_NUM | IWL_BUF_TB_IDX | IWL_BUF_VALID);
+    ops->write(ops->context, IWL_FH_TCSR_CONFIG(IWL_HCMD_QUEUE),
+               IWL_TCSR_DMA_ENABLE | IWL_TCSR_CIRQ_ENDTFD);
+    release_mac(ops);
+
+    return wait_dma_done(ops, "host command");
+}
+
+static bool wifi_iwl8265_scan_parse_result(const k_u8_t *packet, k_u32_t length,
+                                           struct wifi_iwl8265_scan_out *out)
+{
+    const struct wifi_iwl8265_scan_result_wire *wire;
+    struct wifi_iwl8265_scan_result *dst;
+    k_u32_t name_len;
+
+    if (length < 12u + sizeof(*wire) || out->count >= WIFI_IWL8265_SCAN_MAX) {
+        return false;
+    }
+    wire = (const struct wifi_iwl8265_scan_result_wire *)(packet + 12u);
+    dst = &out->results[out->count];
+    memset(dst, 0, sizeof(*dst));
+    name_len = wire->ssid_len;
+    if (name_len > WIFI_IWL8265_SCAN_SSID_MAX) {
+        name_len = WIFI_IWL8265_SCAN_SSID_MAX;
+    }
+    memcpy(dst->ssid, wire->ssid, name_len);
+    dst->ssid[name_len] = '\0';
+    memcpy(dst->bssid, wire->bssid, sizeof(dst->bssid));
+    dst->rssi = wire->rssi;
+    dst->channel = wire->channel;
+    out->count++;
+    return true;
+}
+
+int wifi_iwl8265_scan(const struct wifi_iwl8265_load_ops *ops, struct wifi_iwl8265_scan_out *out)
+{
+    k_u8_t *rbd = NULL;
+    k_u8_t *used = NULL;
+    k_u8_t *status = NULL;
+    k_u8_t *rx = NULL;
+    k_u8_t *cmd_dma = NULL;
+    k_u64_t rbd_phys = 0u;
+    k_u64_t used_phys = 0u;
+    k_u64_t status_phys = 0u;
+    k_u64_t rx_phys = 0u;
+    k_u64_t cmd_phys = 0u;
+    k_u32_t read_index = 0u;
+    k_u64_t start;
+    bool complete = false;
+    struct wifi_iwl8265_scan_req req;
+    int rc = -1;
+
+    if (ops == NULL || out == NULL || ops->now_ms == NULL || ops->write == NULL ||
+        ops->write_prph == NULL || ops->read == NULL) {
+        return -1;
+    }
+
+    memset(out, 0, sizeof(*out));
+
+    if (allocate_dma(ops, 256u * 8u, 256u, (void **)&rbd, &rbd_phys) != 0 ||
+        allocate_dma(ops, 256u * 8u, 256u, (void **)&used, &used_phys) != 0 ||
+        allocate_dma(ops, 32u, 16u, (void **)&status, &status_phys) != 0 ||
+        allocate_dma(ops, IWL_DMA_CHUNK_MAX, 4096u, (void **)&rx, &rx_phys) != 0 ||
+        allocate_dma(ops, IWL_DMA_CHUNK_MAX, 4096u, (void **)&cmd_dma, &cmd_phys) != 0) {
+        goto out_free;
+    }
+
+    if (wifi_iwl8265_scan_setup_rx(ops, rbd, rbd_phys, used, used_phys, status, status_phys, rx,
+                                   rx_phys) != 0) {
+        goto out_free;
+    }
+
+    memset(&req, 0, sizeof(req));
+    req.hdr.cmd = (k_u8_t)WIFI_IWL8265_CMD_SCAN_REQ;
+    req.hdr.group_id = (k_u8_t)WIFI_IWL8265_HCMD_GROUP_LONG;
+    req.hdr.sequence = 1u;
+    req.hdr.length = (k_u32_t)(sizeof(req) - sizeof(req.hdr));
+    req.channel = 0u; /* 0 = wildcard/passive sweep in this virtual contract */
+    req.dwell_ms = 20u;
+    req.ssid_len = 0u; /* passive scan */
+
+    if (wifi_iwl8265_hcmd_send(ops, cmd_dma, cmd_phys, &req, (k_u32_t)sizeof(req)) != 0) {
+        kerror("wifi: scan command send failed");
+        goto out_free;
+    }
+
+    start = ops->now_ms(ops->context);
+    while ((k_u32_t)(ops->now_ms(ops->context) - start) < WIFI_IWL8265_SCAN_WAIT_MS) {
+        k_u32_t ridx = 0u;
+        k_u32_t irq = 0u;
+
+        if (read_prph(ops, IWL_PRPH_RFH_Q0_FRBDCB_RIDX, &ridx) != 0) {
+            goto out_free;
+        }
+        while (ridx != read_index) {
+            k_u32_t rbd_word = get_le32(rbd + ((k_size_t)(read_index & 255u) * 8u));
+            const k_u8_t *packet = rx;
+            k_u32_t length;
+            k_u16_t cmd;
+
+            if ((rbd_word & 1u) == 0u) {
+                kerror("wifi: invalid scan RX descriptor 0x%08x", (unsigned)rbd_word);
+                goto out_free;
+            }
+            length = get_le32(packet) & 0x3FFFu;
+            if (length > IWL_DMA_CHUNK_MAX || length < 8u) {
+                kerror("wifi: invalid scan RX length %u", (unsigned)length);
+                goto out_free;
+            }
+            cmd = get_le16(packet + 4u);
+            if (cmd == (k_u16_t)WIFI_IWL8265_CMD_SCAN_RESULT) {
+                (void)wifi_iwl8265_scan_parse_result(packet, length, out);
+            } else if (cmd == (k_u16_t)WIFI_IWL8265_CMD_SCAN_COMPLETE) {
+                complete = true;
+            }
+            read_index = (read_index + 1u) & 255u;
+            ops->write_prph(ops->context, IWL_PRPH_RFH_Q0_FRBDCB_WIDX_TRG, read_index);
+        }
+        if (complete) {
+            wifi_iwl8265_scan_sort(out);
+            klog(K_LOG_LEVEL_INFO, "wifi: scan: %u networks", (unsigned)out->count);
+            rc = 0;
+            goto out_free;
+        }
+
+        if (read32(ops, IWL_CSR_INT, &irq) == 0) {
+            ops->write(ops->context, IWL_CSR_INT, irq);
+        }
+        if (read32(ops, IWL_CSR_FH_INT_STATUS, &irq) == 0) {
+            ops->write(ops->context, IWL_CSR_FH_INT_STATUS, irq);
+        }
+    }
+
+    kerror("wifi: scan timeout after %u ms", (unsigned)WIFI_IWL8265_SCAN_WAIT_MS);
+    rc = -KERR_TIMEOUT;
+
+out_free:
+    if (cmd_dma != NULL) {
+        k_port_dma_free(cmd_dma);
+    }
+    if (rx != NULL) {
+        k_port_dma_free(rx);
+    }
+    if (status != NULL) {
+        k_port_dma_free(status);
+    }
+    if (used != NULL) {
+        k_port_dma_free(used);
+    }
+    if (rbd != NULL) {
+        k_port_dma_free(rbd);
+    }
+    return rc;
 }
