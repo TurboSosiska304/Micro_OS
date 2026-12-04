@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import sys
 
@@ -97,11 +98,22 @@ class Report:
         return [check for check in self.checks if not check[1]]
 
 
+def printed_address(block: str, marker: str) -> str:
+    """The address a program printed after `marker`, as 16 hex digits.
+
+    An attack that lives in its own stack cannot know where the compiler put
+    that stack, so the program prints the address and the check reads it. A
+    constant here goes stale the day the window or the compiler moves.
+    """
+    match = re.search(re.escape(marker) + r"([0-9a-fA-F]{16})", block)
+    if match is None:
+        return "0000000000000000"
+    return match.group(1).lower()
+
+
 def check_death(report: Report, block: str, name: str, code: str, page: str,
                 forbidden: str) -> None:
     """The common shape of an attack that ends its program.
-
-    `code` is the error code of the page fault the processor pushed, as the
     port prints it, and `page` the beginning of the address CR2 held - the
     exact address is the frame of the program and moves with the compiler, the
     page it is in is what the attack is about. The lines are the death of the
@@ -181,9 +193,16 @@ def main(argv: list) -> int:
                           "the text is at 0x" in text, text)
             check_death(report, text, "mmu_text", "7", "0000000010", "the text took the write")
 
+            # The stack of a program moves with the compiler and with the
+            # layout of the window, so the attack prints where its code went
+            # and the check reads that address back. The page used to be a
+            # constant and the constant went stale when the window moved.
             stack = machine.run("exec /bin/mmu_execstack", args.timeout)
             execs += 1
-            check_death(report, stack, "mmu_execstack", "15", "0000000015ff",
+            report.expect("mmu_execstack: the program prints where its code is",
+                          "the code is on the stack at 0x" in stack, stack)
+            stack_address = printed_address(stack, "the code is on the stack at 0x")
+            check_death(report, stack, "mmu_execstack", "15", stack_address,
                         "the stack page executed")
 
             kernel = machine.run("exec /bin/mmu_kernel", args.timeout)
