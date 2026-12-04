@@ -175,6 +175,9 @@ PROGRAMS = [
     # the program that runs the scripts of /etc.
     "sqlite3",
     "awk",
+    # The extractor of a zip archive (Info-ZIP 6.0): stored and deflate,
+    # the gate of the first ported archiver.
+    "unzip",
     # The first interface of the machine (ADR 0028): a program of the library
     # that draws in /dev/fb0 and reads /dev/input0. The editor and the file
     # manager of ADR 0030 are the programs above it.
@@ -448,6 +451,7 @@ def write_bc_script(build_dir: str) -> str:
 def write_dc_script(build_dir: str) -> str:
     return write_text_fixture(build_dir, "dc.dc", DC_SCRIPT)
 AWK_LICENSE = os.path.join(ROOT, "third_party", "awk", "LICENSE")
+UNZIP_LICENSE = os.path.join(ROOT, "third_party", "unzip", "LICENSE")
 
 
 def write_hello_lua(build_dir: str) -> str:
@@ -1288,7 +1292,7 @@ def build_image(
         entries.append(tree_program(f"/bin/{second}", path))
 
     for license_file in (ZLIB_LICENSE, LUA_LICENSE, SBASE_LICENSE, BC_LICENSE, ZSTD_LICENSE,
-                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, IWL8265_FW_LICENSE,
+                         FILE_LICENSE, SQLITE_LICENSE, AWK_LICENSE, UNZIP_LICENSE, IWL8265_FW_LICENSE,
                          TJPGD_LICENSE):
         if not os.path.isfile(license_file):
             print(f"missing {license_file}", file=sys.stderr)
@@ -1387,6 +1391,7 @@ def build_image(
     entries.append(tree_file("/etc/columns", columns))
     entries.append(tree_file("/etc/hello.awk", awk_script))
     entries.append(tree_file("/etc/licenses/awk", AWK_LICENSE))
+    entries.append(tree_file("/etc/licenses/unzip", UNZIP_LICENSE))
 
     entries.append(tree_text("/etc/setting", SETTING))
 

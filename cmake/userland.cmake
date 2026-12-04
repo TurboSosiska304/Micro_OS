@@ -63,6 +63,7 @@ set(MICROOS_LIBC_USER_HEADERS
     "${MICROOS_LIBC_USER_DIR}/include/sys/stat.h"
     "${MICROOS_LIBC_USER_DIR}/include/sys/wait.h"
     "${MICROOS_LIBC_USER_DIR}/include/sys/time.h"
+    "${MICROOS_LIBC_USER_DIR}/include/utime.h"
     "${MICROOS_LIBC_USER_DIR}/include/sys/resource.h"
     "${MICROOS_LIBC_USER_DIR}/include/sys/ioctl.h"
     "${MICROOS_LIBC_USER_DIR}/include/sys/sysmacros.h"

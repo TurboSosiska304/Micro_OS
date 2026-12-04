@@ -380,6 +380,8 @@ x86_bundle() {
     # awk is /bin/awk of the same image, under the Lucent permissive license
     # of the One True Awk.
     cp -f "$ROOT/third_party/awk/LICENSE" "$STAGE/LICENSE.awk"
+    # UnZip is /bin/unzip of the same image, under the Info-ZIP license.
+    cp -f "$ROOT/third_party/unzip/LICENSE" "$STAGE/LICENSE.unzip"
     cp -f "$ROOT/third_party/mbedtls/LICENSE" "$STAGE/LICENSE.mbedtls"
     if [ -f "$X86_SRC/microos64.sig" ] && [ -f "$X86_SRC/signing.pub" ]; then
         cp -f "$X86_SRC/microos64.sig" "$STAGE/microos64.sig"
@@ -480,6 +482,10 @@ sources has the note, the version, the generated parser and the port layer
 (`port/awk_port.h`, `port/awk_os.c`). It has no shell: `system` and a command
 of a pipe answer a sentence and the failure of the call (`docs/debts.md`).
 
+`/bin/unzip` of the disk image is Info-ZIP UnZip 6.0 (Info-ZIP license);
+`LICENSE.unzip` is its license and `third_party/unzip` of the sources has the
+note, the version and the port layer (`port/unzip_port.h`, `port/unzip_os.c`).
+
 `/bin/cat`, `/bin/grep`, `/bin/ls` and the rest of the ten commands are
 the tools of sbase (MIT); `LICENSE.sbase` is their license and
 `third_party/sbase` of the sources has the subset and the port layer.
@@ -512,7 +518,7 @@ DOC
 
     STAGE_FILES=(loader32.elf microos64.bin run.sh README.md LICENSE.spleen LICENSE.zlib
                  LICENSE.pcre2 LICENSE.lua LICENSE.zstd LICENSE.sbase LICENSE.bc
-                 LICENSE.file LICENSE.sqlite LICENSE.tjpgd LICENSE.awk)
+                 LICENSE.file LICENSE.sqlite LICENSE.tjpgd LICENSE.awk LICENSE.unzip)
     if [ -f "$STAGE/x86-all.img" ]; then
         STAGE_FILES+=(x86-all.img)
     fi

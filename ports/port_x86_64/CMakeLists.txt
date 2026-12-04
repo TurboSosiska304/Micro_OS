@@ -1692,6 +1692,79 @@ add_libc_program(awk
         -Wno-unused-parameter -Wno-unused-but-set-variable -Os
 )
 
+# --- unzip: the extractor of a zip archive (Info-ZIP 6.0) --------------------
+#
+# The first ported extractor: it reads a zip through the VFS and writes the
+# files it finds. The release is the generic unix port; the port layer is
+# `port/unzip_port.h` (force-included: UNIX, no fchown/fchmod/lchown/lchmod,
+# no large-file 64-bit) and nothing of the upstream source is edited except
+# trailing whitespace that the hygiene check of this tree refuses. utime()
+# returns ENOSYS on this system (the VFS has no timestamp-set syscall), so the
+# extractor warns and keeps the content - the debt is in docs/debts.md.
+set(UNZIP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/unzip")
+set(UNZIP_SOURCES
+    "${UNZIP_DIR}/unzip.c"
+    "${UNZIP_DIR}/crc32.c"
+    "${UNZIP_DIR}/crypt.c"
+    "${UNZIP_DIR}/envargs.c"
+    "${UNZIP_DIR}/explode.c"
+    "${UNZIP_DIR}/extract.c"
+    "${UNZIP_DIR}/fileio.c"
+    "${UNZIP_DIR}/globals.c"
+    "${UNZIP_DIR}/inflate.c"
+    "${UNZIP_DIR}/list.c"
+    "${UNZIP_DIR}/match.c"
+    "${UNZIP_DIR}/process.c"
+    "${UNZIP_DIR}/ttyio.c"
+    "${UNZIP_DIR}/ubz2err.c"
+    "${UNZIP_DIR}/unreduce.c"
+    "${UNZIP_DIR}/unshrink.c"
+    "${UNZIP_DIR}/zipinfo.c"
+    "${UNZIP_DIR}/unix/unix.c"
+    "${UNZIP_DIR}/port/unzip_os.c"
+)
+
+microos_userland_library(microos_user_unzip
+    SOURCES ${UNZIP_SOURCES}
+    INCLUDES "${UNZIP_DIR}" "${UNZIP_DIR}/unix" "${UNZIP_DIR}/port"
+    COMPILE_OPTIONS "-include" "${UNZIP_DIR}/port/unzip_port.h"
+        -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-sign-compare
+        -Wno-implicit-fallthrough -Wno-missing-field-initializers
+        -Wno-old-style-definition -Wno-strict-prototypes -Wno-clobbered -Wno-unused-const-variable -Wno-unused-function -Wno-unused-variable
+        -Os
+)
+
+set_source_files_properties(${UNZIP_SOURCES}
+    PROPERTIES OBJECT_DEPENDS "${UNZIP_DIR}/port/unzip_port.h")
+
+add_libc_program(unzip
+    LIBRARIES microos_user_unzip
+    MAIN "${UNZIP_DIR}/unzip.c"
+    INCLUDES "${UNZIP_DIR}" "${UNZIP_DIR}/unix" "${UNZIP_DIR}/port"
+    DEFINES ULIBC_HEAP_SIZE=524288u
+    SOURCES "${LIBC_USER_DIR}/src/malloc.c"
+            "${LIBC_USER_DIR}/src/file.c"
+            "${LIBC_USER_DIR}/src/stdio_ext.c"
+            "${LIBC_USER_DIR}/src/stdlib.c"
+            "${LIBC_USER_DIR}/src/string_ext.c"
+            "${LIBC_USER_DIR}/src/strdup.c"
+            "${LIBC_USER_DIR}/src/ctype.c"
+            "${LIBC_USER_DIR}/src/stat.c"
+            "${LIBC_USER_DIR}/src/dirent.c"
+            "${LIBC_USER_DIR}/src/unistd_ext.c"
+            "${LIBC_USER_DIR}/src/time.c"
+            "${LIBC_USER_DIR}/src/assert.c"
+            "${LIBC_USER_DIR}/src/unsupported.c"
+            "${LIBC_USER_DIR}/src/setjmp.c"
+            "${LIBC_USER_DIR}/src/locale.c"
+            "${LIBC_USER_DIR}/src/termios.c"
+    COMPILE_OPTIONS -include "${UNZIP_DIR}/port/unzip_port.h"
+        -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-sign-compare
+        -Wno-implicit-fallthrough -Wno-missing-field-initializers
+        -Wno-old-style-definition -Wno-strict-prototypes -Wno-clobbered -Wno-unused-const-variable -Wno-unused-function -Wno-unused-variable
+        -Os
+)
+
 # The AP trampoline is a flat binary the BIOS loader carries to 0x7000. A
 # firmware loader has no copy of it, so the kernel carries the same bytes and
 # installs them before its own page tables make the page read-only. The source

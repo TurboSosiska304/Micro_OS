@@ -312,6 +312,12 @@ SQLite 3.54.1 with `/bin/sqlite3`; the recipe is
 | The descriptor 0 is not the console; a program that wants the input opens `/dev/tty0`. | `docs/libc.md`, `components/devfs/src/devfs.c` | open | Bind 0 to `tty0` for a program (or a decision that it never is). |
 | `printf` of a float agrees with the host only to the precision asked for; the last digit can differ. | `docs/libc.md` | open | A `dtoa` with the exact rounding, or a documented precision. |
 
+## K32 - The time of a file, and the name of a link
+
+| Debt | Where | Status | What it needs |
+|---|---|---|---|
+| `utime()`/`utimes()` return `ENOSYS`: the VFS has no syscall to set a file time, so an extractor that restores timestamps warns and keeps the content (Info-ZIP UnZip is the first caller). MicroFS also has no symbolic links, and owners/file permissions are not a per-file model yet; they are the phase 7 work. | `components/libc/user/src/unsupported.c`, `components/mfs/src/mfs.c`, `docs/roadmap.md` (phase 7) | open | A timestamp-set call in the ABI and the VFS, a symlink inode in MicroFS, and per-file mode bits/owners (phase 7). |
+
 ## K8 - Many cores (ADR 0012)
 
 `1.3.0` closes the pilot: the x86-64 machine of QEMU starts both processors,
