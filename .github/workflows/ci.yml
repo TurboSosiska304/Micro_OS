@@ -118,6 +118,13 @@ jobs:
       - name: the machine that switches itself off
         run: make power-smoke
 
+      # The policy of a page (ADR 0052): a program that writes its text, runs
+      # its stack, reaches for the kernel or touches a page that is not there
+      # ends with EFAULT and the machine stays. The gate was not run by the
+      # cloud and a stale constant in it hid a layout change for weeks.
+      - name: the policy of a page
+        run: make mmu-smoke
+
       - name: the same image twice
         run: make reproducible
 
