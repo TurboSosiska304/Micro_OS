@@ -557,7 +557,8 @@ static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const 
 
     /* The timeout names the register and the value that was actually read,
      * so a log from the metal is an answer and not a guess. */
-    kerror("wifi: GP_CNTRL 0x%03x read 0x%08x after %u ms (waiting for %s, expected 0x%08x mask 0x%08x)",
+    kerror("wifi: GP_CNTRL 0x%03x read 0x%08x after %u ms "
+           "(waiting for %s, expected 0x%08x mask 0x%08x)",
            (unsigned)reg, (unsigned)last, (unsigned)spent, name, (unsigned)expect, (unsigned)mask);
     return false;
 }
