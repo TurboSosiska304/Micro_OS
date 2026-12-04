@@ -39,12 +39,22 @@ STORED_CONTENT = b"stored:microos-unzip\n"
 DEFLATED_CONTENT = (b"deflate:microos-unzip-0123456789\n" * 16)
 
 
+# The time of an entry is written into the archive as two 16-bit DOS fields, so
+# a host clock outside 1980..2107 makes zipfile raise before QEMU is even
+# started. The gate is about a program, not about the host clock: pin the time.
+ZIP_TIME = (2024, 1, 1, 0, 0, 0)
+
+
 def make_zips(workdir: str) -> tuple[str, str, str, str]:
     """Build the good zip and a corrupted zip; return their paths and names."""
     good = os.path.join(workdir, "t.zip")
     with zipfile.ZipFile(good, "w") as zf:
-        zf.writestr(STORED_NAME, STORED_CONTENT, compress_type=zipfile.ZIP_STORED)
-        zf.writestr(DEFLATED_NAME, DEFLATED_CONTENT, compress_type=zipfile.ZIP_DEFLATED)
+        stored = zipfile.ZipInfo(STORED_NAME, ZIP_TIME)
+        stored.compress_type = zipfile.ZIP_STORED
+        zf.writestr(stored, STORED_CONTENT)
+        deflated = zipfile.ZipInfo(DEFLATED_NAME, ZIP_TIME)
+        deflated.compress_type = zipfile.ZIP_DEFLATED
+        zf.writestr(deflated, DEFLATED_CONTENT)
 
     # Verify the methods the archive actually carries.
     with zipfile.ZipFile(good, "r") as zf:
