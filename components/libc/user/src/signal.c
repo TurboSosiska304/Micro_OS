@@ -13,6 +13,8 @@
 #include <errno.h>
 #include <stddef.h>
 
+#ifndef MICROOS_PORT_SIGACTION
+
 int sigemptyset(sigset_t *set)
 {
     if (set == NULL) {
@@ -93,3 +95,5 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
     }
     return 0;
 }
+
+#endif /* MICROOS_PORT_SIGACTION */

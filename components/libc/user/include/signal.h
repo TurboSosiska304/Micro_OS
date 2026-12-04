@@ -38,12 +38,16 @@ typedef void (*sighandler_t)(int);
 /* The type of a flag a signal handler may write: an int is written whole on
  * this machine, and that is the promise the standard makes of it. */
 typedef int sig_atomic_t;
+#ifndef MICROOS_SIGACTION_DEFINED
 typedef unsigned int sigset_t;
+#endif
 
 #define SIG_DFL ((sighandler_t)0)
 #define SIG_IGN ((sighandler_t)1)
 #define SIG_ERR ((sighandler_t) - 1)
 
+#ifndef MICROOS_SIGACTION_DEFINED
+#define MICROOS_SIGACTION_DEFINED 1
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
@@ -58,9 +62,6 @@ struct sigaction {
     void (*sa_restorer)(void);
 };
 
-sighandler_t signal(int number, sighandler_t handler);
-int raise(int number);
-int kill(pid_t pid, int number);
 int sigemptyset(sigset_t *set);
 int sigfillset(sigset_t *set);
 int sigaddset(sigset_t *set, int signum);
@@ -68,5 +69,10 @@ int sigdelset(sigset_t *set, int signum);
 int sigismember(const sigset_t *set, int signum);
 int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
 int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact);
+#endif
+
+sighandler_t signal(int number, sighandler_t handler);
+int raise(int number);
+int kill(pid_t pid, int number);
 
 #endif /* MICRO_OS_LIBC_USER_SIGNAL_H */

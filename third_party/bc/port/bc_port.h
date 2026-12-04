@@ -83,6 +83,9 @@
  * the signals it does not know are refused and the release ignores that
  * answer, as it does with the disposition of a signal it cannot set.
  */
+#ifndef MICROOS_SIGACTION_DEFINED
+#define MICROOS_SIGACTION_DEFINED 1
+#define MICROOS_PORT_SIGACTION 1
 struct sigaction {
     void (*sa_handler)(int);
     unsigned long sa_mask;
@@ -93,6 +96,7 @@ struct sigaction {
 #define SA_NODEFER 0
 
 int sigaction(int number, const struct sigaction *action, struct sigaction *old);
+#endif
 
 /*
  * The release's error path is a `sigsetjmp`/`siglongjmp`, which POSIX keeps
