@@ -89,8 +89,7 @@ static const struct cap *find_cap(const char *id)
         return NULL;
     }
     for (i = 0; caps[i].name != NULL; i++) {
-        if (caps[i].name[0] == id[0] && caps[i].name[1] == id[1] &&
-            id[2] == '\0') {
+        if (caps[i].name[0] == id[0] && caps[i].name[1] == id[1] && id[2] == '\0') {
             return &caps[i];
         }
     }
@@ -216,25 +215,21 @@ char *tgoto(const char *cm, int destcol, int destline)
             argi++;
             cm++;
             break;
-        case '2':
-            {
-                int v = args[argi < 2 ? argi : 1];
-                *p++ = (char)('0' + ((v / 10) % 10));
-                *p++ = (char)('0' + (v % 10));
-                argi++;
-                cm++;
-            }
-            break;
-        case '3':
-            {
-                int v = args[argi < 2 ? argi : 1];
-                *p++ = (char)('0' + ((v / 100) % 10));
-                *p++ = (char)('0' + ((v / 10) % 10));
-                *p++ = (char)('0' + (v % 10));
-                argi++;
-                cm++;
-            }
-            break;
+        case '2': {
+            int v = args[argi < 2 ? argi : 1];
+            *p++ = (char)('0' + ((v / 10) % 10));
+            *p++ = (char)('0' + (v % 10));
+            argi++;
+            cm++;
+        } break;
+        case '3': {
+            int v = args[argi < 2 ? argi : 1];
+            *p++ = (char)('0' + ((v / 100) % 10));
+            *p++ = (char)('0' + ((v / 10) % 10));
+            *p++ = (char)('0' + (v % 10));
+            argi++;
+            cm++;
+        } break;
         case '.':
             *p++ = (char)args[argi < 2 ? argi : 1];
             argi++;
