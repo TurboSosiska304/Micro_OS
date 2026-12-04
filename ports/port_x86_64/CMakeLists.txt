@@ -1855,6 +1855,8 @@ add_libc_program(less
             "${LIBC_USER_DIR}/src/getopt.c"
             "${LIBC_USER_DIR}/src/env.c"
             "${LIBC_USER_DIR}/src/asprintf.c"
+            "${LIBC_USER_DIR}/src/words.c"
+            "${LIBC_USER_DIR}/src/usleep.c"
     COMPILE_OPTIONS -include "${LESS_DIR}/port/less_port.h"
         -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-sign-compare
         -Wno-implicit-fallthrough -Wno-missing-field-initializers
