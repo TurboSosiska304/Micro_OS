@@ -97,6 +97,8 @@ void gpu_intel_test_mock_gtt_reset(k_u32_t pte_count);
 int gpu_intel_test_map_present(k_u64_t base, k_u32_t width, k_u32_t height, k_u32_t pitch,
                                k_u8_t format, k_u32_t pte_count);
 void gpu_intel_test_mock_gtt_clear(void);
+void gpu_intel_test_set_mmio(volatile k_u32_t *regs);
+void gpu_intel_test_clear_mmio(void);
 #endif
 
 /*
