@@ -111,6 +111,9 @@ struct port_x86_64_acpi_s5 {
  */
 int port_x86_64_acpi_dsdt_s5(const k_u8_t *dsdt, k_u32_t length, struct port_x86_64_acpi_s5 *out);
 
+/* Find the \_S3_ package in the AML of a DSDT and read the SLP_TYP values. */
+int port_x86_64_acpi_dsdt_s3(const k_u8_t *dsdt, k_u32_t length, struct port_x86_64_acpi_s5 *out);
+
 /*
  * The word to write to a PM1 control block for S5 with a given SLP_TYP
  * (0-7, bits 10-12) and SLP_EN (bit 13). Other bits of `current` are kept.

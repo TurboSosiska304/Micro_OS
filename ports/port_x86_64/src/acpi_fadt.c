@@ -378,3 +378,90 @@ int port_x86_64_acpi_dsdt_s5(const k_u8_t *dsdt, k_u32_t length, struct port_x86
 
     return -1;
 }
+
+int port_x86_64_acpi_dsdt_s3(const k_u8_t *dsdt, k_u32_t length, struct port_x86_64_acpi_s5 *out)
+{
+    static const k_u8_t name[4] = {0x5Fu, 0x53u, 0x33u, 0x5Fu}; /* "_S3_" */
+    k_u32_t i;
+
+    if (out == NULL) {
+        return -1;
+    }
+    out->typ_a = 0u;
+    out->typ_b = 0u;
+    out->has_b = false;
+
+    if (dsdt == NULL || length < 8u) {
+        return -1;
+    }
+
+    for (i = 0u; i + 4u <= length; i++) {
+        k_u32_t name_at;
+        k_u32_t pkg_at;
+        k_u32_t pkg_len_bytes;
+        k_u32_t pkg_len;
+        k_u32_t pkg_end;
+        k_u32_t elem_at;
+        k_u32_t consumed;
+        k_u64_t val_a;
+        k_u64_t val_b;
+
+        if (memcmp(dsdt + i, name, 4u) != 0) {
+            continue;
+        }
+
+        /* The name must be the object of a NameOp: 08 "_S5_" or 08 \ "_S5_". */
+        name_at = i;
+        if (i >= 1u && dsdt[i - 1u] == 0x08u) {
+            /* NameOp NameSeg */
+        } else if (i >= 2u && dsdt[i - 1u] == 0x5Cu && dsdt[i - 2u] == 0x08u) {
+            /* NameOp RootChar NameSeg */
+        } else {
+            continue;
+        }
+
+        pkg_at = name_at + 4u;
+        if (pkg_at >= length || dsdt[pkg_at] != 0x12u) {
+            continue;
+        }
+
+        /* PackageOp PkgLength NumElements ... */
+        if (pkg_at + 2u > length) {
+            continue;
+        }
+        pkg_len = aml_pkg_length(dsdt + pkg_at + 1u, length - (pkg_at + 1u), &pkg_len_bytes);
+        if (pkg_len_bytes == 0u || pkg_len < pkg_len_bytes + 2u) {
+            continue;
+        }
+        pkg_end = pkg_at + 1u + pkg_len;
+        if (pkg_end > length) {
+            pkg_end = length;
+        }
+
+        /* Skip PkgLength and NumElements (one byte). */
+        elem_at = pkg_at + 1u + pkg_len_bytes + 1u;
+        if (elem_at >= pkg_end) {
+            continue;
+        }
+
+        if (aml_pkg_integer(dsdt + elem_at, pkg_end - elem_at, &val_a, &consumed) != 0) {
+            continue;
+        }
+        if (val_a > 7u) {
+            return -1;
+        }
+        out->typ_a = (k_u8_t)val_a;
+
+        elem_at += consumed;
+        if (elem_at < pkg_end &&
+            aml_pkg_integer(dsdt + elem_at, pkg_end - elem_at, &val_b, &consumed) == 0 &&
+            val_b <= 7u) {
+            out->typ_b = (k_u8_t)val_b;
+            out->has_b = true;
+        }
+
+        return 0;
+    }
+
+    return -1;
+}

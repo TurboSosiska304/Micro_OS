@@ -1135,7 +1135,20 @@ int port_x86_64_exception(k_u64_t vector, k_u64_t error, k_u64_t rip, k_u64_t cs
 
 void port_x86_64_unexpected(void)
 {
-    com1_puts("\nx86-64: an interrupt with no handler, the machine stops here\n");
+    k_u8_t isr1;
+    k_u8_t isr2;
+
+    port_outb(0x20, 0x0Bu);
+    isr1 = port_inb(0x20);
+    port_outb(0xA0, 0x0Bu);
+    isr2 = port_inb(0xA0);
+
+    com1_puts("\nx86-64: an interrupt with no handler, the machine stops here");
+    com1_puts(" (pic1_isr 0x");
+    com1_put_hex64(isr1);
+    com1_puts(", pic2_isr 0x");
+    com1_put_hex64(isr2);
+    com1_puts(")\n");
     k_port_halt();
 }
 
@@ -3045,6 +3058,7 @@ static void cmos_clock_seed(void)
         return;
     }
 
+    kinfo("x86-64: RTC read %llu s since the epoch", (unsigned long long)now);
     (void)k_clock_set_unix(now);
 }
 
@@ -3258,6 +3272,11 @@ int k_port_suspend_enter(k_u32_t seconds)
         return KERR_NOTSUP;
     }
 
+    if (!port_x86_64_nvme_suspend_ok()) {
+        kerror("x86-64: S3 refused: the NVMe root cannot be reinitialized after wake");
+        return KERR_NOTSUP;
+    }
+
     ctx = s3_ctx();
     if (ctx == NULL) {
         kerror("x86-64: S3 context pointer is NULL, S3 is not available");
@@ -3293,30 +3312,39 @@ int k_port_suspend_enter(k_u32_t seconds)
     en = acpi_read_pm1_en(pm1b_en);
     acpi_write_pm1_en(pm1b_en, (k_u16_t)(en | PORT_X86_64_ACPI_PM1_RTC_EN));
 
-    /* Allow IRQ8 (RTC) through the 8259 so the alarm can wake us. */
     {
-        k_u8_t mask = port_inb(PIC2_DATA);
-        port_outb(PIC2_DATA, (k_u8_t)(mask & (k_u8_t)~0x01u));
-        mask = port_inb(PIC1_DATA);
-        port_outb(PIC1_DATA, (k_u8_t)(mask & (k_u8_t)~0x04u));
-    }
+        k_u8_t typ_a = 3u;
+        k_u8_t typ_b = 3u;
+        bool has_b = false;
 
-    s3 = port_x86_64_acpi_pm1_s3_value(port_inw(pm1a));
-    if (!port_x86_64_acpi_pm1_s3_ok(s3)) {
-        kerror("x86-64: S5/S3 is not available here, the machine stays on");
-        return KERR_NOTSUP;
-    }
+        if (port_x86_64_acpi_s3_sleep_types(&typ_a, &typ_b, &has_b) != 0) {
+            /* No \_S3 in DSDT: keep the common default. */
+            typ_a = 3u;
+            typ_b = 3u;
+            has_b = false;
+        }
 
-    /*
-     * Enter S3. A real machine suspends on the write and resumes at the
-     * FACS waking vector; QEMU may return or ignore S3 depending on the
-     * machine. The hlt loop keeps the CPU quiet if control continues.
-     */
-    port_outw(pm1a, s3);
-    if (pm1b != 0u) {
-        k_u16_t s3b = port_x86_64_acpi_pm1_s3_value(port_inw(pm1b));
-        if (port_x86_64_acpi_pm1_s3_ok(s3b)) {
-            port_outw(pm1b, s3b);
+        s3 = port_x86_64_acpi_pm1_s5_value_typ(port_inw(pm1a), typ_a);
+        if (!port_x86_64_acpi_pm1_s5_ok_typ(s3, typ_a)) {
+            kerror("x86-64: S5/S3 is not available here, the machine stays on");
+            return KERR_NOTSUP;
+        }
+
+        kinfo("x86-64: S3: writing PM1a_CNT 0x%x (SLP_TYP=%u, SLP_EN)", (unsigned)s3,
+              (unsigned)typ_a);
+
+        /*
+         * Enter S3. A real machine suspends on the write and resumes at the
+         * FACS waking vector; QEMU may return or ignore S3 depending on the
+         * machine. The hlt loop keeps the CPU quiet if control continues.
+         */
+        port_outw(pm1a, s3);
+        if (pm1b != 0u) {
+            k_u8_t tb = has_b ? typ_b : typ_a;
+            k_u16_t s3b = port_x86_64_acpi_pm1_s5_value_typ(port_inw(pm1b), tb);
+            if (port_x86_64_acpi_pm1_s5_ok_typ(s3b, tb)) {
+                port_outw(pm1b, s3b);
+            }
         }
     }
 
@@ -3349,13 +3377,16 @@ static void port_x86_64_gpu_present_reinit(void)
 
 int k_port_suspend_restore(void)
 {
+    kinfo("x86-64: S3 resume: restoring the machine");
+
     /* The trampoline is data again after the wake/install path. */
     port_x86_64_paging_s3_trampoline_set_executable(false);
 
     /*
      * S3 resume loses the hardware state: reinit interrupt controllers,
-     * timers and re-read the wall clock from RTC.
+     * timers and the serial console, and re-read the wall clock from RTC.
      */
+    com1_init();
     pic_init();
     pit_init(PIT_HZ);
 
