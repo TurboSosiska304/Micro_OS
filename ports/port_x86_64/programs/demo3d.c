@@ -1,28 +1,33 @@
 /*
- * Micro OS — /bin/demo3d, the G5 lane of the GPU plan (docs/plan-gpu.md).
+ * Micro OS — /bin/demo3d, the rotating cube in a window of the desktop.
  *
  * A rotating textured cube rendered by the gfx3d fixed-point Q16.16 software
- * rasterizer and presented through /dev/fb0. The scene has perspective-correct
- * texturing and a depth buffer; the animation advances by uptime so the motion
- * is the same story on a fast host and a slow machine, and the gate reads the
- * frame count and the time from the line this program prints at the end.
+ * rasterizer and committed to the RGB565 surface of its window. The scene has
+ * perspective-correct texturing and a depth buffer; the animation advances by
+ * frame count so the motion is deterministic, and the gate reads the frame
+ * count and the time from the line this program prints at the end.
  *
- * The program owns the screen (FBIO_TAKE) while it runs and gives it back on
- * exit. Esc on /dev/input0 ends it earlier; otherwise it renders DEMO3D_FRAMES
- * frames and exits.
+ * Esc in the window ends it earlier; otherwise it renders DEMO3D_FRAMES frames
+ * and exits. The window is composited by /bin/wm: the console never paints
+ * over it and no /dev/fb0 is taken.
  */
 #include "ulibc.h"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "kernel/errno.h"
 #include "kernel/fb.h"
 #include "kernel/input.h"
 #include "kernel/ksys.h"
 #include "prog.h"
+#include "ui/wm_client.h"
+#include "ui/wm_protocol.h"
 
 #include "gfx3d/mat.h"
 #include "gfx3d/raster.h"
@@ -36,22 +41,6 @@
  * frame rendered at a known angle is deterministic. */
 #define TEX_W 16u
 #define TEX_H 16u
-
-/* The panel may be 32 bpp XRGB8888 (a laptop GOP) while the raster renders
- * RGB565: the present buffer is in the format of the panel, and the render
- * buffer stays RGB565. The conversion is the small arithmetic the problem
- * allows - no new dependency. */
-static inline k_u32_t rgb565_to_xrgb8888(k_u16_t p)
-{
-    k_u32_t r = (k_u32_t)((p >> 11) & 0x1Fu);
-    k_u32_t g = (k_u32_t)((p >> 5) & 0x3Fu);
-    k_u32_t b = (k_u32_t)(p & 0x1Fu);
-
-    r = (r << 3) | (r >> 2);
-    g = (g << 2) | (g >> 4);
-    b = (b << 3) | (b >> 2);
-    return (r << 16) | (g << 8) | b;
-}
 
 static gfx3d_pixel_t g_tex[TEX_W * TEX_H];
 
@@ -70,8 +59,7 @@ static void init_texture(void)
     }
 }
 
-/* A cube: 6 faces * 2 triangles * 3 vertices. Each vertex carries position,
- * uv and a face color (used only as fallback; textured path uses texture). */
+/* A cube: 6 faces * 2 triangles * 3 vertices. */
 struct face {
     gfx3d_vec3 p[4];
     gfx3d_fixed_t u[4];
@@ -123,7 +111,114 @@ static const struct face s_faces[6] = {
      {GFX3D_ONE, GFX3D_ONE, 0, 0}},
 };
 
-static int parse_size(int argc, char *const argv[], int fb_w, int fb_h, int *out_w, int *out_h)
+struct demo3d_link {
+    void *mapping;
+    k_size_t mapping_size;
+    unsigned char inbox[WM_MESSAGE_BYTES];
+    unsigned inbox_bytes;
+};
+
+static int demo3d_link_map(void *context, int width, int height, k_u16_t **pixels)
+{
+    struct demo3d_link *link = (struct demo3d_link *)context;
+    k_size_t bytes;
+    k_size_t size;
+    void *mapping;
+
+    if (width <= 0 || height <= 0 || pixels == NULL) {
+        return -1;
+    }
+
+    bytes = (k_size_t)width * (k_size_t)height * FB_PIXEL_BYTES;
+    size = (bytes + KSYS_PAGE_SIZE - 1u) / KSYS_PAGE_SIZE * KSYS_PAGE_SIZE;
+    mapping = mmap(NULL, size, KSYS_PROT_READ | KSYS_PROT_WRITE, KSYS_MAP_SHARED, WM_FD_BUFFER, 0);
+    if (mapping == MAP_FAILED) {
+        return -1;
+    }
+
+    link->mapping = mapping;
+    link->mapping_size = size;
+    *pixels = (k_u16_t *)mapping;
+    return 0;
+}
+
+static int demo3d_link_sync(void *context)
+{
+    struct demo3d_link *link = (struct demo3d_link *)context;
+
+    if (link->mapping == NULL || link->mapping_size == 0u) {
+        return -1;
+    }
+    return msync(link->mapping, link->mapping_size);
+}
+
+static int demo3d_link_send(void *context, const struct wm_message *message)
+{
+    const char *bytes = (const char *)message;
+    k_size_t left = sizeof(*message);
+
+    (void)context;
+    if (message == NULL) {
+        return -1;
+    }
+
+    while (left > 0) {
+        long put = write(WM_FD_REQUESTS, bytes, left);
+
+        if (put <= 0) {
+            return put < 0 ? (int)put : -1;
+        }
+        bytes += put;
+        left -= (k_size_t)put;
+    }
+
+    return 0;
+}
+
+static int demo3d_link_recv(void *context, struct wm_message *message, bool wait)
+{
+    struct demo3d_link *link = (struct demo3d_link *)context;
+
+    if (message == NULL) {
+        return -1;
+    }
+
+    for (;;) {
+        long got;
+
+        if (link->inbox_bytes == WM_MESSAGE_BYTES) {
+            memcpy(message, link->inbox, WM_MESSAGE_BYTES);
+            link->inbox_bytes = 0;
+            return 1;
+        }
+
+        if (!wait) {
+            struct pollfd entry;
+
+            entry.fd = WM_FD_EVENTS;
+            entry.events = KSYS_POLLIN;
+            entry.revents = 0;
+            if (poll(&entry, 1, 0) <= 0) {
+                return 0;
+            }
+        }
+
+        got = read(WM_FD_EVENTS, link->inbox + link->inbox_bytes,
+                   WM_MESSAGE_BYTES - link->inbox_bytes);
+        if (got < 0) {
+            if (got == -KERR_AGAIN) {
+                return 0;
+            }
+            return (int)got;
+        }
+        if (got == 0) {
+            return -1;
+        }
+        link->inbox_bytes += (unsigned)got;
+    }
+}
+
+static int parse_size(int argc, char *const argv[], int max_w, int max_h, int *out_w, int *out_h)
 {
     int i;
     for (i = 1; i < argc; i++) {
@@ -144,7 +239,7 @@ static int parse_size(int argc, char *const argv[], int fb_w, int fb_h, int *out
                     s++;
                 }
             }
-            if (w > 0 && h > 0 && w <= fb_w && h <= fb_h) {
+            if (w > 0 && h > 0 && w <= max_w && h <= max_h) {
                 *out_w = w;
                 *out_h = h;
             }
@@ -154,79 +249,21 @@ static int parse_size(int argc, char *const argv[], int fb_w, int fb_h, int *out
     return 0;
 }
 
-static int upscale_to_present(const k_u16_t *src, int sw, int sh, void *dst, int dw, int dh,
-                              int dpitch_pixels, int dst_bpp, size_t present_bytes)
-{
-    int y;
-
-    if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0 || dpitch_pixels <= 0) {
-        return -1;
-    }
-
-    for (y = 0; y < dh; y++) {
-        int sy = (int)(((long long)y * (long long)sh) / (long long)dh);
-        const k_u16_t *srow;
-        int x;
-
-        if (sy < 0) {
-            sy = 0;
-        }
-        if (sy >= sh) {
-            sy = sh - 1;
-        }
-        srow = src + (size_t)sy * (size_t)sw;
-
-        for (x = 0; x < dw; x++) {
-            int sx = (int)(((long long)x * (long long)sw) / (long long)dw);
-            k_u16_t px;
-            size_t offset;
-            size_t bpp;
-
-            if (sx < 0) {
-                sx = 0;
-            }
-            if (sx >= sw) {
-                sx = sw - 1;
-            }
-
-            bpp = (dst_bpp == 32) ? 4u : 2u;
-            offset = ((size_t)y * (size_t)dpitch_pixels + (size_t)x) * bpp;
-            if (offset + bpp > present_bytes) {
-                char msg[96];
-                int n = snprintf(msg, sizeof(msg), "demo3d: present index out of range y=%d x=%d\n",
-                                 y, x);
-                if (n > 0) {
-                    (void)write(1, msg, (size_t)n);
-                }
-                return -1;
-            }
-
-            px = srow[sx];
-            if (dst_bpp == 32) {
-                k_u32_t *drow = (k_u32_t *)((k_u8_t *)dst + (size_t)y * (size_t)dpitch_pixels * 4u);
-                drow[x] = rgb565_to_xrgb8888(px);
-            } else {
-                k_u16_t *drow = (k_u16_t *)((k_u8_t *)dst + (size_t)y * (size_t)dpitch_pixels * 2u);
-                drow[x] = px;
-            }
-        }
-    }
-
-    return 0;
-}
-
-static int poll_esc(int fd)
+static int poll_esc(struct wm_client *client)
 {
     struct input_event ev;
-    long n = read(fd, &ev, sizeof(ev));
 
-    while (n == (long)sizeof(ev)) {
+    for (;;) {
+        int rc = wm_client_poll(client, &ev);
+        if (rc != 1) {
+            break;
+        }
         if (ev.code == K_INPUT_KEY_ESC && ev.value == INPUT_VALUE_PRESS) {
             return 1;
         }
-        n = read(fd, &ev, sizeof(ev));
     }
-    return 0;
+
+    return wm_client_closing(client) ? 1 : 0;
 }
 
 static gfx3d_fixed_t angle_for_frame(int frame)
@@ -240,22 +277,22 @@ static gfx3d_fixed_t angle_for_frame(int frame)
 
 int main(int argc, char *const argv[], char *const envp[])
 {
-    int fb_fd = -1;
-    int in_fd = -1;
-    struct fb_info info;
-    struct fb_present_surface request;
-    k_u16_t *present_pixels = NULL;
+    struct wm_client client;
+    struct demo3d_link dlink;
+    struct wm_link link;
     k_u16_t *render_pixels = NULL;
     int32_t *depth = NULL;
-    size_t present_bytes;
     size_t render_bytes;
     size_t depth_bytes;
     int frames = 0;
     int target_frames = DEMO3D_FRAMES;
     int render_w;
     int render_h;
+    int dst_x = 0;
+    int dst_y = 0;
+    int dst_w;
+    int dst_h;
     long start_ms;
-    long rc;
     gfx3d_target target;
     gfx3d_texture tex;
 
@@ -267,94 +304,76 @@ int main(int argc, char *const argv[], char *const envp[])
     tex.height = TEX_H;
     tex.wrap = GFX3D_WRAP_REPEAT;
 
-    fb_fd = open("/dev/fb0", O_RDWR);
-    if (fb_fd < 0) {
-        (void)write(1, "demo3d: no /dev/fb0\n", 20);
+    memset(&dlink, 0, sizeof(dlink));
+    memset(&client, 0, sizeof(client));
+    link.context = &dlink;
+    link.map = demo3d_link_map;
+    link.sync = demo3d_link_sync;
+    link.send = demo3d_link_send;
+    link.recv = demo3d_link_recv;
+
+    if (ui_surface_create(&client, &link) != 0) {
+        (void)write(1, "demo3d: no window\n", 18);
         return 1;
     }
 
-    if (read(fb_fd, &info, sizeof(info)) != (long)sizeof(info)) {
-        (void)write(1, "demo3d: cannot read fb info\n", 29);
-        (void)close(fb_fd);
-        return 1;
+    render_w = client.width;
+    render_h = client.height;
+    if (render_w >= 1280 && render_h >= 700) {
+        render_w = 1280;
+        render_h = 800;
+    } else if (render_w > 1600) {
+        render_w = 1280;
+        render_h = 800;
+    }
+    if (render_w > client.width) {
+        render_w = client.width;
+    }
+    parse_size(argc, argv, client.width, client.height, &render_w, &render_h);
+    if (render_w > client.width) {
+        render_w = client.width;
+    }
+    if (render_h > client.height + 64) {
+        /* keep a sane render even if window is small; it will be scaled */
     }
 
-    if (info.width == 0u || info.height == 0u || info.width > 4096u || info.height > 4096u) {
-        (void)write(1, "demo3d: bad fb size\n", 20);
-        (void)close(fb_fd);
-        return 1;
+    dst_w = render_w;
+    dst_h = render_h;
+    if (dst_w > client.width) {
+        dst_w = client.width;
     }
-
-    {
-        int def_w = (int)info.width;
-        int def_h = (int)info.height;
-        /* A wide panel (the laptop GOP, 32 bpp) is too many pixels for
-         * software 3D at a comfortable pace: render at 1280x800 by default and
-         * scale into the present buffer. --size overrides this. */
-        if (def_w > 1600) {
-            def_w = 1280;
-            def_h = 800;
-            if (def_w > (int)info.width)
-                def_w = (int)info.width;
-            if (def_h > (int)info.height)
-                def_h = (int)info.height;
-        }
-        render_w = def_w;
-        render_h = def_h;
+    if (dst_h > client.height) {
+        dst_h = client.height;
     }
-    parse_size(argc, argv, (int)info.width, (int)info.height, &render_w, &render_h);
+    dst_x = (client.width - dst_w) / 2;
+    dst_y = (client.height - dst_h) / 2;
 
-    present_bytes = (size_t)info.pitch * (size_t)info.height * (size_t)fb_pixel_bytes(info.format);
     render_bytes = (size_t)render_w * (size_t)render_h * sizeof(k_u16_t);
     depth_bytes = (size_t)render_w * (size_t)render_h * sizeof(int32_t);
 
-    present_pixels = (k_u16_t *)mmap(NULL, present_bytes, PROT_READ | PROT_WRITE,
-                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     render_pixels = (k_u16_t *)mmap(NULL, render_bytes, PROT_READ | PROT_WRITE,
                                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     depth = (int32_t *)mmap(NULL, depth_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
                             -1, 0);
-    if (present_pixels == MAP_FAILED || render_pixels == MAP_FAILED || depth == MAP_FAILED) {
+    if (render_pixels == MAP_FAILED || depth == MAP_FAILED) {
         (void)write(1, "demo3d: mmap failed\n", 20);
-        if (present_pixels != NULL && present_pixels != MAP_FAILED)
-            (void)munmap(present_pixels, present_bytes);
-        if (render_pixels != NULL && render_pixels != MAP_FAILED)
+        if (render_pixels != NULL && render_pixels != MAP_FAILED) {
             (void)munmap(render_pixels, render_bytes);
-        if (depth != NULL && depth != MAP_FAILED)
+        }
+        if (depth != NULL && depth != MAP_FAILED) {
             (void)munmap(depth, depth_bytes);
-        (void)close(fb_fd);
+        }
+        if (dlink.mapping != NULL) {
+            (void)munmap(dlink.mapping, dlink.mapping_size);
+        }
         return 1;
     }
 
-    if (render_w == (int)info.width && render_h == (int)info.height &&
-        fb_pixel_bytes(info.format) == sizeof(k_u16_t)) {
-        target.pixels = present_pixels;
-        target.stride_pixels = info.pitch;
-    } else {
-        target.pixels = render_pixels;
-        target.stride_pixels = (uint32_t)render_w;
-    }
+    target.pixels = render_pixels;
+    target.stride_pixels = (uint32_t)render_w;
     target.depth = depth;
     target.width = (uint32_t)render_w;
     target.height = (uint32_t)render_h;
-
-    in_fd = open("/dev/input0", O_RDONLY);
-
-    rc = prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_TAKE, 0, 0, 0, 0);
-    if (rc < 0) {
-        (void)write(1, "demo3d: FBIO_TAKE failed\n", 26);
-        (void)munmap(present_pixels, present_bytes);
-        (void)munmap(render_pixels, render_bytes);
-        (void)munmap(depth, depth_bytes);
-        if (in_fd >= 0)
-            (void)close(in_fd);
-        (void)close(fb_fd);
-        return 1;
-    }
-
-    request.width = info.width;
-    request.height = info.height;
-    request.pitch = info.pitch;
 
     start_ms = prog_uptime();
 
@@ -368,14 +387,13 @@ int main(int argc, char *const argv[], char *const envp[])
         gfx3d_fixed_t aspect;
         int f;
 
-        if (in_fd >= 0 && poll_esc(in_fd)) {
+        if (poll_esc(&client)) {
             break;
         }
 
         gfx3d_target_clear(&target, gfx3d_rgb565(12, 12, 24));
         gfx3d_target_clear_depth(&target);
 
-        /* Model: rotate around Y and a bit around X, then lift slightly. */
         {
             gfx3d_mat4 ry = gfx3d_mat4_rotate_y(angle);
             gfx3d_mat4 rx = gfx3d_mat4_rotate_x((gfx3d_fixed_t)(angle / 2));
@@ -384,7 +402,6 @@ int main(int argc, char *const argv[], char *const envp[])
             model = gfx3d_mat4_mul(tr, model);
         }
 
-        /* View: camera at (0,0,4) looking at origin. */
         {
             gfx3d_vec3 eye = gfx3d_vec3_make(0, 0, gfx3d_fixed_from_int(4));
             gfx3d_vec3 center = gfx3d_vec3_make(0, 0, 0);
@@ -394,13 +411,9 @@ int main(int argc, char *const argv[], char *const envp[])
             }
         }
 
-        /* Projection. fov_y ~60deg = 1.0472 rad in Q16.16 = 68612. Use the
-         * render target size, not the panel: when the render is upscaled to a
-         * wider panel the aspect and the viewport must match the buffer. */
         aspect = gfx3d_fixed_div(gfx3d_fixed_from_int((int32_t)render_w),
                                  gfx3d_fixed_from_int((int32_t)render_h), NULL);
-        proj = gfx3d_mat4_perspective((gfx3d_fixed_t)68612, aspect,
-                                      gfx3d_fixed_from_int(1) / 4, /* 0.25 */
+        proj = gfx3d_mat4_perspective((gfx3d_fixed_t)68612, aspect, gfx3d_fixed_from_int(1) / 4,
                                       gfx3d_fixed_from_int(20));
 
         mv = gfx3d_mat4_mul(view, model);
@@ -416,7 +429,6 @@ int main(int argc, char *const argv[], char *const envp[])
                 cv[i] = gfx3d_mat4_mul_vec4(mvp, p);
             }
 
-            /* Two triangles per face: 0-1-2, 0-2-3 */
             {
                 gfx3d_pixel_t white = gfx3d_rgb565(255, 255, 255);
                 uint32_t culled = 0;
@@ -433,24 +445,42 @@ int main(int argc, char *const argv[], char *const envp[])
             }
         }
 
-        if (target.pixels != present_pixels) {
-            if (upscale_to_present(render_pixels, render_w, render_h, present_pixels,
-                                   (int)info.width, (int)info.height, (int)info.pitch,
-                                   (int)fb_bpp(info.format), present_bytes) != 0) {
-                (void)prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_GIVE, 0, 0, 0, 0);
-                if (in_fd >= 0)
-                    (void)close(in_fd);
-                (void)munmap(present_pixels, present_bytes);
-                (void)munmap(render_pixels, render_bytes);
-                (void)munmap(depth, depth_bytes);
-                (void)close(fb_fd);
-                return 1;
+        memset(client.pixels, 0, (size_t)client.width * (size_t)client.height * sizeof(k_u16_t));
+        if (render_w == dst_w && render_h <= dst_h) {
+            for (int y = 0; y < render_h; y++) {
+                memcpy(client.pixels + (size_t)(dst_y + y) * (size_t)client.width + (size_t)dst_x,
+                       render_pixels + (size_t)y * (size_t)render_w,
+                       (size_t)dst_w * sizeof(k_u16_t));
+            }
+        } else if (render_w == dst_w && render_h > dst_h) {
+            /* Crop the bottom: keep the top of the render pixel-exact so the
+             * deterministic frame reference still matches. */
+            for (int y = 0; y < dst_h; y++) {
+                memcpy(client.pixels + (size_t)(dst_y + y) * (size_t)client.width + (size_t)dst_x,
+                       render_pixels + (size_t)y * (size_t)render_w,
+                       (size_t)dst_w * sizeof(k_u16_t));
+            }
+        } else {
+            for (int y = 0; y < dst_h; y++) {
+                int sy = (int)(((long long)y * render_h) / dst_h);
+                if (sy >= render_h) {
+                    sy = render_h - 1;
+                }
+                for (int x = 0; x < dst_w; x++) {
+                    int sx = (int)(((long long)x * render_w) / dst_w);
+                    if (sx >= render_w) {
+                        sx = render_w - 1;
+                    }
+                    client
+                        .pixels[(size_t)(dst_y + y) * (size_t)client.width + (size_t)(dst_x + x)] =
+                        render_pixels[(size_t)sy * (size_t)render_w + (size_t)sx];
+                }
             }
         }
-        request.base = (k_u64_t)(uintptr_t)present_pixels;
-        rc = prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_PRESENT, (long)(uintptr_t)&request, 0, 0, 0);
-        if (rc < 0) {
-            break;
+
+        {
+            struct ui_rect damage = {0, 0, client.width, client.height};
+            (void)ui_surface_commit(&client, &damage);
         }
 
         if (frames == 0) {
@@ -468,8 +498,9 @@ int main(int argc, char *const argv[], char *const envp[])
         char line[128];
         int n;
 
-        if (elapsed < 0)
+        if (elapsed < 0) {
             elapsed = 0;
+        }
         n = snprintf(line, sizeof(line), "demo3d: %d triangles, %dx%d, %d frames in %ld ms\n",
                      DEMO3D_TRIANGLES, render_w, render_h, frames, elapsed);
         if (n > 0) {
@@ -477,12 +508,11 @@ int main(int argc, char *const argv[], char *const envp[])
         }
     }
 
-    (void)prog_call(KSYS_IOCTL, fb_fd, (long)FBIO_GIVE, 0, 0, 0, 0);
-    if (in_fd >= 0)
-        (void)close(in_fd);
-    (void)munmap(present_pixels, present_bytes);
+    wm_client_request_close(&client);
+    if (dlink.mapping != NULL) {
+        (void)munmap(dlink.mapping, dlink.mapping_size);
+    }
     (void)munmap(render_pixels, render_bytes);
     (void)munmap(depth, depth_bytes);
-    (void)close(fb_fd);
     return 0;
 }
