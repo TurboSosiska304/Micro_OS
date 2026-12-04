@@ -32,7 +32,7 @@ IDF_BUILD   ?= build
 IDF_PORT    ?=
 IDF_PORT_ARG = $(if $(IDF_PORT),-p $(IDF_PORT))
 
-.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress fork-smoke format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-3d-smoke uefi-gpu-smoke uefi-photo-smoke uefi-run uefi-smoke uefi-stick uefi-stick-file-smoke uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-3d-smoke x86-arena-smoke x86-build x86-cut-smoke x86-disk x86-disk-smoke x86-fat-build x86-fb-parity-smoke x86-fb-smoke x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-init-tree-smoke x86-installer-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-mouse-smoke x86-net-build x86-net-run x86-net-sh-smoke x86-net-smoke x86-open-build x86-photo-smoke x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-basics-smoke x86-sh-cmds2-smoke x86-sh-only-smoke x86-sh-power-smoke x86-sh-smoke x86-shell-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-stdio-smoke x86-usb-smoke x86-vga-smoke x86-volume-smoke x86-wm-damage-smoke x86-wm-idle-smoke x86-wm-proto-smoke
+.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress fork-smoke format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-3d-smoke uefi-gpu-smoke uefi-photo-smoke uefi-run uefi-smoke uefi-stick uefi-stick-file-smoke uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-3d-smoke x86-arena-smoke x86-build x86-cut-smoke x86-disk x86-disk-smoke x86-fat-build x86-fb-parity-smoke x86-fb-smoke x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-init-tree-smoke x86-installer-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-mouse-smoke x86-net-build x86-net-run x86-net-sh-smoke x86-net-smoke x86-open-build x86-photo-smoke x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-basics-smoke x86-sh-cmds2-smoke x86-sh-only-smoke x86-sh-power-smoke x86-sh-smoke x86-shell-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-stdio-smoke x86-usb-smoke x86-vga-smoke x86-volume-smoke x86-desk-frame-smoke x86-wm-damage-smoke x86-wm-idle-smoke x86-wm-proto-smoke
 help:
 	@echo "Micro OS — available targets:"
 	@echo "  make build      configure and build the host build"
@@ -792,6 +792,12 @@ x86-wm-idle-smoke: x86-build x86-disk
 # frames over 3 seconds, and closing a window leaves no garbage under it.
 x86-wm-proto-smoke: x86-build x86-disk
 	python3 tools/x86_wm_proto_smoke.py --image $(X86_PROGRAMS_IMAGE) --loader $(X86_BUILD)/loader32.elf --kernel $(X86_BUILD)/microos64.bin
+
+# The desk frame: a finished backbuffer is presented whole, every changed pixel
+# is in the damage. 6 idle frames identical, 10 moves leave no remnants, and
+# open/close leaves 0 forgotten pixels.
+x86-desk-frame-smoke: x86-build x86-disk
+	python3 tools/x86_desk_frame_smoke.py --image $(X86_PROGRAMS_IMAGE) --loader $(X86_BUILD)/loader32.elf --kernel $(X86_BUILD)/microos64.bin
 # The user window is larger than the old 96 MiB: bigmap 300 touches 300 MiB
 # and reads it back, and a mapping larger than physical RAM is refused with a
 # clear error while the machine stays alive.
