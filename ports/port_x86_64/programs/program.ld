@@ -86,7 +86,7 @@ SECTIONS
      * names.
      */
     . = ALIGN(16);
-    .data : { *(.data .data.*) *(.rodata .rodata.*) } :data
+    .data : { *(.data .data.*) *(.rodata .rodata.*) *(.data.rel.ro .data.rel.ro.*) *(.got .got.*) *(.got.plt .got.plt.*) } :data
 
     /*
      * The bss is not in the image: the port clears this many bytes right

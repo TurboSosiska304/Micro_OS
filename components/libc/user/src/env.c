@@ -25,7 +25,7 @@
 #include <string.h>
 
 /* The vector of the words of the program, set by `_start`. */
-extern char **environ;
+char **environ __attribute__((weak));
 
 /* The vector the library owns, or NULL while `environ` is still the one of
  * the port. `g_names_s` and `g_owned_s` are the same length, `g_room_s` the

@@ -430,6 +430,124 @@ set(MICROOS_MKPROG "${MKPROG}")
 set(MICROOS_LINK_PROGRAM "${LINK_PROGRAM}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/userland.cmake")
 
+# --- libc.mox (MOX2, P1) ----------------------------------------------------
+#
+# The shared libc image: the same components/libc/user sources, compiled as a
+# fixed-VA ELF and converted to MOX2 with an export table. start.c stays in the
+# program (D10). The image is linked at 0x08000000 (text) / 0x0C000000 (data),
+# below the 256..448 MiB program window, so the kernel can map text shared and
+# data per-task (D5). P1 only builds the image; P2 loads it.
+set(LIBC_MOX_BASE 0x08000000)
+set(LIBC_MOX_DATA_BASE 0x0C000000)
+set(LIBC_MOX_LD "${PROGRAM_DIR}/libc.ld")
+set(LIBC_MOX_OUT "${CMAKE_BINARY_DIR}/lib/libc.mox")
+set(LIBC_MOX_ELF "${CMAKE_BINARY_DIR}/lib/libc.elf")
+set(LIBC_MOX_SO  "${CMAKE_BINARY_DIR}/lib/libc.so")
+
+set(LIBC_MOX_SOURCES
+    ${LIBC_USER_DIR}/src/asprintf.c
+    ${LIBC_USER_DIR}/src/assert.c
+    ${LIBC_USER_DIR}/src/atexit.c
+    ${LIBC_USER_DIR}/src/ctype.c
+    ${LIBC_USER_DIR}/src/dirent.c
+    ${LIBC_USER_DIR}/src/env.c
+    ${LIBC_USER_DIR}/src/errno.c
+    ${LIBC_USER_DIR}/src/file.c
+    ${LIBC_USER_DIR}/src/fnmatch.c
+    ${LIBC_USER_DIR}/src/format_float.c
+    ${LIBC_USER_DIR}/src/getopt.c
+    ${LIBC_USER_DIR}/src/gettimeofday.c
+    ${LIBC_USER_DIR}/src/glob.c
+    ${LIBC_USER_DIR}/src/libgen.c
+    ${LIBC_USER_DIR}/src/locale.c
+    ${LIBC_USER_DIR}/src/malloc.c
+    ${LIBC_USER_DIR}/src/math.c
+    ${LIBC_USER_DIR}/src/path.c
+    ${LIBC_USER_DIR}/src/popen.c
+    ${LIBC_USER_DIR}/src/pwd.c
+    ${LIBC_USER_DIR}/src/rand.c
+    ${LIBC_USER_DIR}/src/realpath.c
+    ${LIBC_USER_DIR}/src/regex.c
+    ${LIBC_USER_DIR}/src/resource.c
+    ${LIBC_USER_DIR}/src/setjmp.c
+    ${LIBC_USER_DIR}/src/sscanf.c
+    ${LIBC_USER_DIR}/src/stat.c
+    ${LIBC_USER_DIR}/src/stdio.c
+    ${LIBC_USER_DIR}/src/stdio_ext.c
+    ${LIBC_USER_DIR}/src/stdlib.c
+    ${LIBC_USER_DIR}/src/strdup.c
+    ${LIBC_USER_DIR}/src/string.c
+    ${LIBC_USER_DIR}/src/string_ext.c
+    ${LIBC_USER_DIR}/src/strptime.c
+    ${LIBC_USER_DIR}/src/syscall.c
+    ${LIBC_USER_DIR}/src/system.c
+    ${LIBC_USER_DIR}/src/termios.c
+    ${LIBC_USER_DIR}/src/time.c
+    ${LIBC_USER_DIR}/src/unistd_ext.c
+    ${LIBC_USER_DIR}/src/unsupported.c
+    ${LIBC_USER_DIR}/src/usleep.c
+    ${LIBC_USER_DIR}/src/words.c
+)
+
+# libc.mox objects: PIC for shared stub, float-capable, same userland ABI.
+set(LIBC_MOX_CFLAGS ${MICROOS_FLOAT_CFLAGS})
+list(REMOVE_ITEM LIBC_MOX_CFLAGS -fno-pic -fno-pie)
+
+set(LIBC_MOX_OBJECTS)
+foreach(src ${LIBC_MOX_SOURCES})
+    get_filename_component(stem "${src}" NAME_WE)
+    set(obj "${CMAKE_BINARY_DIR}/libc_mox_${stem}.o")
+    add_custom_command(
+        OUTPUT "${obj}"
+        COMMAND ${CMAKE_C_COMPILER} ${LIBC_MOX_CFLAGS} -DULIBC_WITH_FLOAT -fPIC
+                -I "${KERNEL_DIR}/include" -I "${PROGRAM_DIR}" -I "${LIBC_USER_DIR}/include"
+                -c -o "${obj}" "${src}"
+        DEPENDS "${src}" ${MICROOS_LIBC_USER_HEADERS}
+        COMMENT "compiling ${stem} for libc.mox"
+        VERBATIM
+    )
+    list(APPEND LIBC_MOX_OBJECTS "${obj}")
+endforeach()
+
+add_custom_command(
+    OUTPUT "${LIBC_MOX_ELF}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
+    COMMAND ${CMAKE_C_COMPILER} -nostdlib -static -no-pie
+            -Wl,--build-id=none -Wl,-z,noseparate-code
+            -Wl,-e,ulibc_exit
+            -T "${LIBC_MOX_LD}" -o "${LIBC_MOX_ELF}" ${LIBC_MOX_OBJECTS}
+    DEPENDS ${LIBC_MOX_OBJECTS} "${LIBC_MOX_LD}"
+    COMMENT "linking libc.mox ELF"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${LIBC_MOX_SO}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
+    COMMAND ${CMAKE_C_COMPILER} -nostdlib -shared
+            -Wl,--build-id=none -Wl,-z,noseparate-code -Wl,-z,notext -Wl,-Bsymbolic
+            -Wl,-soname,libc.mox
+            -T "${LIBC_MOX_LD}" -o "${LIBC_MOX_SO}" ${LIBC_MOX_OBJECTS}
+    DEPENDS ${LIBC_MOX_OBJECTS} "${LIBC_MOX_LD}"
+    COMMENT "linking libc.so stub (MOX2)"
+    VERBATIM
+)
+
+add_custom_command(
+    OUTPUT "${LIBC_MOX_OUT}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
+    COMMAND ${CMAKE_COMMAND} -E env OBJCOPY=${CMAKE_OBJCOPY} OBJDUMP=${CMAKE_OBJDUMP} NM=${CMAKE_NM}
+            python3 "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mkprog_mox2.py"
+            --elf "${LIBC_MOX_ELF}" --out "${LIBC_MOX_OUT}"
+            --arch x86-64 --abi 1 --lib
+            --base ${LIBC_MOX_BASE} --data-vaddr ${LIBC_MOX_DATA_BASE}
+    DEPENDS "${LIBC_MOX_ELF}" "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mkprog_mox2.py"
+    COMMENT "building libc.mox (MOX2)"
+    VERBATIM
+)
+
+add_custom_target(libc_mox DEPENDS "${LIBC_MOX_OUT}" "${LIBC_MOX_SO}")
+
 # Every program of the port is built the same way: compile the C file for the
 # window, link it with the script of the format, and turn the sections into a
 # MOX1 image. The image is a file of the build, and `make x86-disk` writes it

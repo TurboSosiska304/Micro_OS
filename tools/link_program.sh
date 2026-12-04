@@ -55,6 +55,13 @@ base=
 arch=x86-64
 mkprog=
 elf=
+mox2=0
+abi=1
+mox2_lib=0
+mox2_dynamic=0
+text_vaddr=
+data_vaddr=
+data_base=
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -128,6 +135,54 @@ while [ "$#" -gt 0 ]; do
             ;;
         --elf=*)
             elf=${1#--elf=}
+            shift
+            ;;
+        --mox2)
+            mox2=1
+            shift
+            ;;
+        --abi)
+            [ "$#" -ge 2 ] || usage
+            abi=$2
+            shift 2
+            ;;
+        --abi=*)
+            abi=${1#--abi=}
+            shift
+            ;;
+        --lib)
+            mox2_lib=1
+            shift
+            ;;
+        --dynamic)
+            mox2_dynamic=1
+            shift
+            ;;
+        --text-vaddr)
+            [ "$#" -ge 2 ] || usage
+            text_vaddr=$2
+            shift 2
+            ;;
+        --text-vaddr=*)
+            text_vaddr=${1#--text-vaddr=}
+            shift
+            ;;
+        --data-vaddr)
+            [ "$#" -ge 2 ] || usage
+            data_vaddr=$2
+            shift 2
+            ;;
+        --data-vaddr=*)
+            data_vaddr=${1#--data-vaddr=}
+            shift
+            ;;
+        --data-base)
+            [ "$#" -ge 2 ] || usage
+            data_base=$2
+            shift 2
+            ;;
+        --data-base=*)
+            data_base=${1#--data-base=}
             shift
             ;;
         --)
@@ -279,4 +334,24 @@ printf "link: %s: text 0x%x, delta %d\n" "$out" "$((text))" 0
 
 # The sections of the ELF are the image: mkprog.sh checks the window itself
 # and writes the header of the format.
-sh "$mkprog" --base "$base" --arch "$arch" "$elf" "$out" "$entry"
+mkprog_args="--base $base --arch $arch"
+if [ "$mox2" -eq 1 ]; then
+    mkprog_args="$mkprog_args --mox2 --abi $abi"
+    if [ "$mox2_lib" -eq 1 ]; then
+        mkprog_args="$mkprog_args --lib"
+    fi
+    if [ "$mox2_dynamic" -eq 1 ]; then
+        mkprog_args="$mkprog_args --dynamic"
+    fi
+    if [ -n "$text_vaddr" ]; then
+        mkprog_args="$mkprog_args --text-vaddr $text_vaddr"
+    fi
+    if [ -n "$data_vaddr" ]; then
+        mkprog_args="$mkprog_args --data-vaddr $data_vaddr"
+    fi
+    if [ -n "$data_base" ]; then
+        mkprog_args="$mkprog_args --data-base $data_base"
+    fi
+fi
+# shellcheck disable=SC2086
+sh "$mkprog" $mkprog_args "$elf" "$out" "$entry"
