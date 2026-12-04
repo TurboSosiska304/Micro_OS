@@ -42,8 +42,22 @@
 
 /* The magic as the four bytes of the file read as a little-endian word. */
 #define K_EXEC_MAGIC 0x31584F4Du
+#define K_EXEC_MAGIC_V2 0x32584F4Du   /* 'M','O','X','2' */
+#define K_EXEC_MOXS_MAGIC 0x53584F4Du /* 'M','O','X','S' export table */
 #define K_EXEC_VERSION 2u
 #define K_EXEC_HEADER_SIZE 32u
+#define K_EXEC_V2_HEADER_SIZE 80u
+
+#define K_EXEC_MOXS_HDR_SIZE 16u
+#define K_EXEC_EXPORT_ENT_SIZE 20u
+#define K_EXEC_RELOC_ENT_SIZE 16u
+
+/* MOX2 relocation types (ADR 0061 / D3). */
+#define K_EXEC_R_NONE 0u
+#define K_EXEC_R_64 1u
+#define K_EXEC_R_GLOB_DAT 2u
+#define K_EXEC_R_JUMP_SLOT 3u
+#define K_EXEC_R_RELATIVE 4u
 
 /*
  * The only flag the format has ever named: an image that asks for one page
@@ -70,7 +84,13 @@
  */
 #define K_EXEC_FLAG_SETUID 0x2u
 
+/* MOX2 (ADR 0061): a program with imports, or a shared library image. */
+#define K_EXEC_FLAG_DYNAMIC 0x4u
+#define K_EXEC_FLAG_LIB 0x8u
+
 #define K_EXEC_FLAGS_KNOWN (K_EXEC_FLAG_WX | K_EXEC_FLAG_SETUID)
+#define K_EXEC_V2_FLAGS_KNOWN                                                                      \
+    (K_EXEC_FLAG_WX | K_EXEC_FLAG_SETUID | K_EXEC_FLAG_DYNAMIC | K_EXEC_FLAG_LIB)
 
 /*
  * The machine of an image, the number of the field `arch`. The list is the
@@ -150,7 +170,34 @@ struct k_exec_image {
      * copy of itself. A port without one reads `data` as it always did.
      */
     const char *path;
+
+    /* MOX2 (ADR 0061): zero for MOX1. */
+    k_u32_t magic;
+    k_u32_t version;
+    k_u32_t flags;
+    k_u32_t abi;
+    k_u32_t text_vaddr;
+    k_u32_t data_vaddr;
+    k_u32_t export_off;
+    k_u32_t export_cnt;
+    k_u32_t reloc_off;
+    k_u32_t reloc_cnt;
+    k_u32_t strtab_off;
+    k_u32_t strtab_size;
+    k_u32_t image_base;
+    k_u32_t data_file_off;
 };
+
+static inline k_u32_t k_exec_header_size(const struct k_exec_image *image)
+{
+    return (image != NULL && image->magic == K_EXEC_MAGIC_V2) ? K_EXEC_V2_HEADER_SIZE
+                                                              : K_EXEC_HEADER_SIZE;
+}
+
+static inline bool k_exec_is_mox2(const struct k_exec_image *image)
+{
+    return image != NULL && image->magic == K_EXEC_MAGIC_V2;
+}
 
 /*
  * Check the header of a file and fill `out`. Returns 0 when the image is

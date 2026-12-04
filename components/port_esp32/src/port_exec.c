@@ -300,21 +300,24 @@ int k_port_exec_enter(const struct k_exec_image *image, char *const argv[])
     }
 
     /* The image has to be whole, with the sums caught for a wrap. */
-    source = (k_size_t)K_EXEC_HEADER_SIZE + image->text_size + image->data_size;
-    if (source < image->text_size || source < image->data_size || source > image->size) {
-        return -1;
-    }
-
-    if (image->entry < K_EXEC_HEADER_SIZE ||
-        image->entry >= (k_size_t)K_EXEC_HEADER_SIZE + image->text_size) {
-        return -1;
+    {
+        k_size_t hdr = (k_size_t)k_exec_header_size(image);
+        k_size_t data_off =
+            k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
+        source = data_off + image->data_size;
+        if (source < image->text_size || source < image->data_size || source > image->size) {
+            return -1;
+        }
+        if (image->entry < hdr || image->entry >= hdr + image->text_size) {
+            return -1;
+        }
     }
 
     if (image->bss_size > K_EXEC_BSS_MAX) {
         return -1;
     }
 
-    if (image->text_size > PORT_EXEC_TEXT_SIZE - K_EXEC_HEADER_SIZE) {
+    if (image->text_size > PORT_EXEC_TEXT_SIZE - k_exec_header_size(image)) {
         kerror("esp32: the text of the program (%u bytes) does not fit the %u-byte window",
                (unsigned)image->text_size, (unsigned)PORT_EXEC_TEXT_SIZE);
         return -1;
@@ -396,10 +399,13 @@ int k_port_exec_enter(const struct k_exec_image *image, char *const argv[])
         return -1;
     }
 
-    memcpy(text + K_EXEC_HEADER_SIZE, (const k_u8_t *)image->data + K_EXEC_HEADER_SIZE,
-           image->text_size);
-    memcpy(data, (const k_u8_t *)image->data + K_EXEC_HEADER_SIZE + image->text_size,
-           image->data_size);
+    {
+        k_size_t hdr = (k_size_t)k_exec_header_size(image);
+        k_size_t data_off =
+            k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
+        memcpy(text + hdr, (const k_u8_t *)image->data + hdr, image->text_size);
+        memcpy(data, (const k_u8_t *)image->data + data_off, image->data_size);
+    }
     memset(data + image->data_size, 0, image->bss_size);
 
     if (user_argc > 0) {

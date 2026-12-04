@@ -947,9 +947,20 @@ int k_mm_image(k_mm_space_t handle, const struct k_exec_image *image)
      * unit of the map, and the tail of the file's last page reads as zeros
      * (region_fill clears the page before it reads).
      */
-    text_end = (k_u64_t)K_EXEC_HEADER_SIZE + (k_u64_t)image->text_size;
-    data_end = page_up(text_end + (k_u64_t)image->data_size);
-    bss_end = page_up(data_end + (k_u64_t)image->bss_size);
+    {
+        k_u64_t hdr = (k_u64_t)k_exec_header_size(image);
+        k_u64_t data_file_off =
+            k_exec_is_mox2(image) ? (k_u64_t)image->data_file_off : hdr + (k_u64_t)image->text_size;
+
+        text_end = hdr + (k_u64_t)image->text_size;
+        if (data_file_off != text_end) {
+            /* Split-VMA image (e.g. libc.mox) is loaded by a special path. */
+            rc = KERR_INVAL;
+            goto out;
+        }
+        data_end = page_up(text_end + (k_u64_t)image->data_size);
+        bss_end = page_up(data_end + (k_u64_t)image->bss_size);
+    }
 
     if (text_end % K_MM_PAGE_SIZE != 0) {
         rc = KERR_INVAL;

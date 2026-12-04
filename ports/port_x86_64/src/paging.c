@@ -477,7 +477,8 @@ static bool frame_scan_users(k_u64_t frame, k_u32_t *out_pid, k_u64_t *out_cr3)
                     }
                     pt = table_entry(pde);
                     for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
-                        if ((pt[pt_index] & PTE_PRESENT) != 0 && (pt[pt_index] & PTE_ADDRESS) == frame) {
+                        if ((pt[pt_index] & PTE_PRESENT) != 0 &&
+                            (pt[pt_index] & PTE_ADDRESS) == frame) {
                             if (out_pid != NULL) {
                                 *out_pid = t->pid;
                             }

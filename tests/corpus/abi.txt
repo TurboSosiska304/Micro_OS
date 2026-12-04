@@ -258,7 +258,7 @@ size 8 ksys_rusage 16
 offset 8 ksys_rusage utime_ms 0
 offset 8 ksys_rusage stime_ms 8
 
-size 8 k_exec_image 72
+size 8 k_exec_image 128
 offset 8 k_exec_image data 0
 offset 8 k_exec_image size 8
 offset 8 k_exec_image arch 16
@@ -269,6 +269,20 @@ offset 8 k_exec_image data_size 40
 offset 8 k_exec_image bss_size 48
 offset 8 k_exec_image envp 56
 offset 8 k_exec_image path 64
+offset 8 k_exec_image magic 72
+offset 8 k_exec_image version 76
+offset 8 k_exec_image flags 80
+offset 8 k_exec_image abi 84
+offset 8 k_exec_image text_vaddr 88
+offset 8 k_exec_image data_vaddr 92
+offset 8 k_exec_image export_off 96
+offset 8 k_exec_image export_cnt 100
+offset 8 k_exec_image reloc_off 104
+offset 8 k_exec_image reloc_cnt 108
+offset 8 k_exec_image strtab_off 112
+offset 8 k_exec_image strtab_size 116
+offset 8 k_exec_image image_base 120
+offset 8 k_exec_image data_file_off 124
 
 # The layout on a 32-bit machine: the board (Xtensa). Only the structures with
 # a pointer or an argument of a call in them move: a k_size_t and a ksys_arg_t
@@ -312,7 +326,7 @@ size 4 ksys_rusage 16
 offset 4 ksys_rusage utime_ms 0
 offset 4 ksys_rusage stime_ms 8
 
-size 4 k_exec_image 40
+size 4 k_exec_image 96
 offset 4 k_exec_image data 0
 offset 4 k_exec_image size 4
 offset 4 k_exec_image arch 8
@@ -323,6 +337,20 @@ offset 4 k_exec_image data_size 24
 offset 4 k_exec_image bss_size 28
 offset 4 k_exec_image envp 32
 offset 4 k_exec_image path 36
+offset 4 k_exec_image magic 40
+offset 4 k_exec_image version 44
+offset 4 k_exec_image flags 48
+offset 4 k_exec_image abi 52
+offset 4 k_exec_image text_vaddr 56
+offset 4 k_exec_image data_vaddr 60
+offset 4 k_exec_image export_off 64
+offset 4 k_exec_image export_cnt 68
+offset 4 k_exec_image reloc_off 72
+offset 4 k_exec_image reloc_cnt 76
+offset 4 k_exec_image strtab_off 80
+offset 4 k_exec_image strtab_size 84
+offset 4 k_exec_image image_base 88
+offset 4 k_exec_image data_file_off 92
 
 # There is no k_rlimit in 1.0: a task of this system has no limit of its own
 # yet, and the limits are a line of the gate of the release (docs/releases/

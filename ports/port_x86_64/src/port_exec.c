@@ -786,7 +786,8 @@ static const char *libc_str(const struct port_libc_cache *libc, k_u32_t off)
     return libc->strtab + off;
 }
 
-static const struct port_libc_export *libc_find(const struct port_libc_cache *libc, const char *name)
+static const struct port_libc_export *libc_find(const struct port_libc_cache *libc,
+                                                const char *name)
 {
     k_u32_t lo = 0;
     k_u32_t hi;
@@ -917,8 +918,8 @@ static int libc_cache_load(void)
     }
 
     if (img.abi != PORT_LIBC_ABI) {
-        kwarn("exec: %s has abi %u, this kernel expects abi %u", PORT_LIBC_PATH,
-              (unsigned)img.abi, (unsigned)PORT_LIBC_ABI);
+        kwarn("exec: %s has abi %u, this kernel expects abi %u", PORT_LIBC_PATH, (unsigned)img.abi,
+              (unsigned)PORT_LIBC_ABI);
         kmm_free(buf);
         g_libc.load_rc = -KERR_INVAL;
         return g_libc.load_rc;
@@ -1128,8 +1129,8 @@ static int libc_map_into_space(k_u64_t space)
             kwarn("exec: libc data frame alloc failed");
             return -1;
         }
-        if (port_x86_64_paging_map_user(space, vaddr, frame, PAGE_SIZE,
-                                        PORT_X86_64_PAGE_WRITE) != 0) {
+        if (port_x86_64_paging_map_user(space, vaddr, frame, PAGE_SIZE, PORT_X86_64_PAGE_WRITE) !=
+            0) {
             port_x86_64_frame_release(frame);
             kwarn("exec: libc data map failed at 0x%lx", (unsigned long)vaddr);
             return -1;
@@ -1191,8 +1192,8 @@ static int mox2_write_u64(k_u64_t space, k_u64_t vaddr, k_u64_t value)
     return 0;
 }
 
-static int mox2_apply_relocs(k_u64_t space, const struct k_exec_image *image, const k_u8_t *file_buf,
-                             k_size_t file_size)
+static int mox2_apply_relocs(k_u64_t space, const struct k_exec_image *image,
+                             const k_u8_t *file_buf, k_size_t file_size)
 {
     k_u32_t i;
     k_u32_t hdr;
@@ -1203,8 +1204,8 @@ static int mox2_apply_relocs(k_u64_t space, const struct k_exec_image *image, co
     if (image == NULL || !k_exec_is_mox2(image) || image->reloc_cnt == 0) {
         return 0;
     }
-    if (file_buf == NULL || image->reloc_off + (k_u64_t)image->reloc_cnt * K_EXEC_RELOC_ENT_SIZE >
-                                 file_size) {
+    if (file_buf == NULL ||
+        image->reloc_off + (k_u64_t)image->reloc_cnt * K_EXEC_RELOC_ENT_SIZE > file_size) {
         kwarn("exec: MOX2 relocation table is out of bounds");
         return -KERR_INVAL;
     }
@@ -1235,9 +1236,11 @@ static int mox2_apply_relocs(k_u64_t space, const struct k_exec_image *image, co
             return -KERR_INVAL;
         }
         {
-            k_u32_t logical = hdr + (k_u32_t)image->text_size + (k_u32_t)image->data_size + (k_u32_t)image->bss_size;
+            k_u32_t logical = hdr + (k_u32_t)image->text_size + (k_u32_t)image->data_size +
+                              (k_u32_t)image->bss_size;
             if (off + 8u > logical) {
-                kwarn("exec: MOX2 reloc %u target out of range (offset 0x%x)", (unsigned)i, (unsigned)off);
+                kwarn("exec: MOX2 reloc %u target out of range (offset 0x%x)", (unsigned)i,
+                      (unsigned)off);
                 return -KERR_INVAL;
             }
         }
@@ -1258,7 +1261,10 @@ static int mox2_apply_relocs(k_u64_t space, const struct k_exec_image *image, co
                 k_u32_t n = 0;
                 bool ok = false;
                 for (n = 0; n < maxn; n++) {
-                    if (sym_name[n] == '\0') { ok = true; break; }
+                    if (sym_name[n] == '\0') {
+                        ok = true;
+                        break;
+                    }
                 }
                 if (!ok) {
                     kwarn("exec: MOX2 reloc %u has unterminated symbol name", (unsigned)i);
@@ -1346,7 +1352,8 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
      */
     {
         k_size_t hdr = (k_size_t)k_exec_header_size(image);
-        k_size_t data_off = k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
+        k_size_t data_off =
+            k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
 
         source = data_off + image->data_size;
         if (source < image->text_size || source < image->data_size || source > image->size) {
@@ -1388,7 +1395,8 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
      */
     {
         k_size_t hdr = (k_size_t)k_exec_header_size(image);
-        k_size_t data_off = k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
+        k_size_t data_off =
+            k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
         if (k_exec_is_mox2(image) && data_off != hdr + image->text_size) {
             kerror("x86_64: MOX2 split layout not supported for in-memory exec");
             return -1;
@@ -1568,8 +1576,10 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
                 if (tmp_buf != NULL) {
                     if (vfs_open(image->path, VFS_O_RDONLY, &f, fdata) == 0) {
                         while (got_bytes < (k_size_t)st.size) {
-                            int c = vfs_read(&f, tmp_buf + got_bytes, (k_size_t)st.size - got_bytes);
-                            if (c <= 0) break;
+                            int c =
+                                vfs_read(&f, tmp_buf + got_bytes, (k_size_t)st.size - got_bytes);
+                            if (c <= 0)
+                                break;
                             got_bytes += (k_size_t)c;
                         }
                         vfs_close(&f);
@@ -1585,13 +1595,15 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
         if (file_buf == NULL) {
             kwarn("exec: cannot read MOX2 relocations from '%s'",
                   image->path != NULL ? image->path : "image");
-            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            if (tmp_buf != NULL)
+                kmm_free(tmp_buf);
             goto fail;
         }
 
         drc = libc_cache_load();
         if (drc != 0) {
-            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            if (tmp_buf != NULL)
+                kmm_free(tmp_buf);
             goto fail;
         }
 
@@ -1599,18 +1611,21 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
             kwarn("exec: '%s' needs libc abi %u, but %s provides abi %u",
                   image->path != NULL ? image->path : "program", (unsigned)image->abi,
                   PORT_LIBC_PATH, (unsigned)g_libc.abi);
-            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            if (tmp_buf != NULL)
+                kmm_free(tmp_buf);
             goto fail;
         }
 
         if (libc_map_into_space(space) != 0) {
             kwarn("exec: cannot map %s into the program space", PORT_LIBC_PATH);
-            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            if (tmp_buf != NULL)
+                kmm_free(tmp_buf);
             goto fail;
         }
 
         drc = mox2_apply_relocs(space, image, file_buf, file_size);
-        if (tmp_buf != NULL) kmm_free(tmp_buf);
+        if (tmp_buf != NULL)
+            kmm_free(tmp_buf);
         if (drc != 0) {
             goto fail;
         }

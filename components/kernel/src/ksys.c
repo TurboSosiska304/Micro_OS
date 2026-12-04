@@ -3204,7 +3204,12 @@ static k_ssize_t sys_execve(ksys_arg_t path, ksys_arg_t argv, ksys_arg_t envp, k
      * table of the task exactly as it was.
      */
     if (k_port_mm_supported()) {
-        k_u8_t header[K_EXEC_HEADER_SIZE];
+        k_u8_t header[K_EXEC_V2_HEADER_SIZE];
+        k_size_t want = sizeof(header);
+
+        if ((k_size_t)info.size < want) {
+            want = (k_size_t)info.size;
+        }
 
         rc = vfs_open(name, VFS_O_RDONLY, &file, file_data);
         if (rc != 0) {
@@ -3212,8 +3217,8 @@ static k_ssize_t sys_execve(ksys_arg_t path, ksys_arg_t argv, ksys_arg_t envp, k
         }
 
         got = 0;
-        while (got < sizeof(header)) {
-            int count = vfs_read(&file, header + got, sizeof(header) - got);
+        while (got < want) {
+            int count = vfs_read(&file, header + got, want - got);
 
             if (count <= 0) {
                 vfs_close(&file);

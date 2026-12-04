@@ -233,3 +233,76 @@ function(microos_add_userland_program name)
 
     set(MICROOS_PROGRAM_IMAGES ${MICROOS_PROGRAM_IMAGES} "${image}" PARENT_SCOPE)
 endfunction()
+
+# A program of the port linked dynamically against libc.mox (MOX2, D5/D9).
+# Only start.c is carried in the image; libc symbols are imported at load.
+# The link uses the libc.so stub for symbol resolution and mkprog_mox2.py to
+# emit the MOX2 image with relocations.
+function(microos_add_mox2_program name)
+    cmake_parse_arguments(PROG "FLOAT" "MAIN" "SOURCES;COMPILE_OPTIONS" ${ARGN})
+
+    set(source "${MICROOS_PROGRAM_DIR}/${name}.c")
+    if(PROG_MAIN)
+        set(source "${PROG_MAIN}")
+    endif()
+    set(image "${CMAKE_BINARY_DIR}/${name}.mox")
+    set(elf "${CMAKE_BINARY_DIR}/${name}.elf")
+    set(start_src "${MICROOS_LIBC_USER_DIR}/src/start.c")
+    set(start_obj "${CMAKE_BINARY_DIR}/${name}_start.o")
+    set(prog_obj "${CMAKE_BINARY_DIR}/${name}.o")
+
+    if(PROG_FLOAT)
+        set(compile_flags ${MICROOS_FLOAT_CFLAGS} ${PROG_COMPILE_OPTIONS})
+    else()
+        set(compile_flags ${MICROOS_PROGRAM_CFLAGS} ${PROG_COMPILE_OPTIONS})
+    endif()
+    # Shared: PIC, no PLT (GOT/ABS64 relocs only, D3).
+    list(REMOVE_ITEM compile_flags -fno-pic -fno-pie)
+    list(APPEND compile_flags -fPIC -fno-plt)
+
+    set(include_flags
+        -I "${MICROOS_KERNEL_INCLUDE}"
+        -I "${MICROOS_PROGRAM_DIR}"
+        -I "${MICROOS_LIBC_USER_DIR}/include"
+    )
+
+    add_custom_command(
+        OUTPUT "${start_obj}"
+        COMMAND ${CMAKE_C_COMPILER} ${compile_flags} ${include_flags}
+                -o "${start_obj}" -c "${start_src}"
+        DEPENDS "${start_src}" ${MICROOS_LIBC_USER_HEADERS}
+        COMMENT "compiling start.c for /bin/${name} (MOX2)"
+        VERBATIM
+    )
+
+    add_custom_command(
+        OUTPUT "${prog_obj}"
+        COMMAND ${CMAKE_C_COMPILER} ${compile_flags} ${include_flags}
+                -o "${prog_obj}" -c "${source}"
+        DEPENDS "${source}" ${MICROOS_LIBC_USER_HEADERS} "${MICROOS_PROGRAM_DIR}/prog.h"
+        COMMENT "compiling /bin/${name} (MOX2)"
+        VERBATIM
+    )
+
+    add_custom_command(
+        OUTPUT "${image}"
+        COMMAND ${CMAKE_C_COMPILER} -nostdlib -no-pie
+                -Wl,--build-id=none -Wl,--no-check-sections
+                -Wl,-z,noseparate-code -Wl,-z,nocopyreloc
+                -Wl,-e,_start -Wl,--defsym=__image_text=0x10000050
+                -T "${MICROOS_PROGRAM_DIR}/program.ld"
+                -o "${elf}" "${prog_obj}" "${start_obj}" "${LIBC_MOX_SO}"
+        COMMAND ${CMAKE_COMMAND} -E env OBJCOPY=${CMAKE_OBJCOPY} OBJDUMP=${CMAKE_OBJDUMP} NM=${CMAKE_NM}
+                python3 "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mkprog_mox2.py"
+                --elf "${elf}" --out "${image}"
+                --arch x86-64 --abi 1 --dynamic
+                --base ${MICROOS_PROGRAM_BASE} --entry _start
+        DEPENDS "${prog_obj}" "${start_obj}" "${LIBC_MOX_SO}"
+                "${MICROOS_PROGRAM_DIR}/program.ld" "${MICROOS_LINK_PROGRAM}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/mkprog_mox2.py"
+        COMMENT "linking MOX2 image of /bin/${name}"
+        VERBATIM
+    )
+
+    set(MICROOS_PROGRAM_IMAGES ${MICROOS_PROGRAM_IMAGES} "${image}" PARENT_SCOPE)
+endfunction()

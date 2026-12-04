@@ -888,6 +888,18 @@ k_u64_t port_x86_64_dma_phys(const void *buffer);
 #define PORT_X86_64_USER_ARENA (PORT_X86_64_USER_LIMIT - PORT_X86_64_USER_BASE)
 
 /*
+ * The shared libc (ADR 0061 / MOX2). Text/ro is mapped read-only and shared
+ * at the same VA in every address space; data/bss is private per task. The
+ * range sits below the program window and above the identity-mapped low
+ * memory, so it never overlaps image, heap, mmap, stack or restorer.
+ */
+#define PORT_X86_64_LIBC_BASE 0x08000000u      /* 128 MiB */
+#define PORT_X86_64_LIBC_TEXT_BASE 0x08000000u /* 128 MiB */
+#define PORT_X86_64_LIBC_DATA_BASE 0x0C000000u /* 192 MiB */
+#define PORT_X86_64_LIBC_LIMIT 0x10000000u     /* 256 MiB, == USER_BASE */
+#define PORT_X86_64_LIBC_ARENA (PORT_X86_64_LIBC_LIMIT - PORT_X86_64_LIBC_BASE)
+
+/*
  * The first gigabyte, which is all the memory the kernel can name: the map of
  * the boot and the map the kernel builds for itself (src/paging.c) identity it
  * in 2 MiB pages, and a physical address above it is an address no pointer of

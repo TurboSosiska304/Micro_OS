@@ -54,6 +54,8 @@ import tempfile
 # the file in the build directory and the file of the volume.
 PROGRAMS = [
     "hello",
+    "hello2",
+    "libcw",
     "crash",
     "fork",
     "badptr",
@@ -1438,6 +1440,15 @@ def build_image(
         print(f"missing {license_path}", file=sys.stderr)
         return 2
     entries.append(tree_file("/etc/licenses/pcre2", license_path))
+
+    # The shared libc (MOX2, D5/D9): one image of the text, mapped read-only
+    # by the loader of programs. It is optional - an image without it still
+    # boots and the rescue programs and the MOX1 programs run, but a MOX2
+    # program that needs it reports the missing library by name.
+    libc_mox = os.path.join(build_dir, "lib", "libc.mox")
+    if os.path.isfile(libc_mox):
+        entries.append(tree_dir("/lib"))
+        entries.append(tree_file("/lib/libc.mox", libc_mox))
 
     # The Intel 8265 WiFi firmware: redistributable Intel data, not GPL and
     # not our code. The driver looks in /etc/firmware, /lib/firmware and
