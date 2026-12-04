@@ -1089,18 +1089,13 @@ int uiprog_present(struct uiprog *program, const struct ui_rect *rects, int coun
     }
 
     if (!program->present_flip) {
-        for (index = 0; index < count; index++) {
-            const struct ui_rect *rect = &rects[index];
-
-            if (rect->w <= 0 || rect->h <= 0) {
-                continue;
-            }
-            if (present_rect(program, rect->x, rect->y, rect->w, rect->h) != 0) {
-                return -1;
-            }
-        }
-
-        return 0;
+        /*
+         * No hardware flip: the desk still draws into the backbuffer and the
+         * finished picture is copied to the scanout as one whole frame, so the
+         * visible surface is never painted a rectangle at a time. The damage
+         * list is the composition contract; the present is one frame.
+         */
+        return present_rect(program, 0, 0, (int)program->info.width, (int)program->info.height);
     }
 
     {
@@ -1125,36 +1120,15 @@ int uiprog_present(struct uiprog *program, const struct ui_rect *rects, int coun
         }
     }
 
-    /* The old front becomes the next backbuffer only after the new surface is
-     * live. Seed it once from the first complete frame; after that keep the
-     * spare in sync by copying the damage that was just presented, so the next
-     * frame repaints its own damage over a complete picture and not over a
-     * picture two frames old. */
-    if (!program->present_flipped) {
-        memcpy(program->sparebuffer, program->backbuffer, program->backbuffer_size);
-        program->present_flipped = true;
-    } else {
-        k_u8_t pixel_bytes = fb_pixel_bytes(program->info.format);
-        int pitch = (int)program->info.pitch;
-
-        for (index = 0; index < count; index++) {
-            const struct ui_rect *rect = &rects[index];
-            int row;
-
-            if (rect->w <= 0 || rect->h <= 0) {
-                continue;
-            }
-
-            for (row = 0; row < rect->h; row++) {
-                size_t bytes = (size_t)rect->w * (size_t)pixel_bytes;
-                size_t off = ((k_size_t)(rect->y + row) * (k_size_t)pitch + (k_size_t)rect->x) *
-                             (size_t)pixel_bytes;
-
-                memcpy((unsigned char *)program->sparebuffer + off,
-                       (const unsigned char *)(const void *)program->backbuffer + off, bytes);
-            }
-        }
-    }
+    /*
+     * The old front becomes the next backbuffer only after the new surface is
+     * live. Keep it identical to the frame just presented: the damage list is
+     * the composition contract, but the backbuffer contract is stronger - any
+     * pixel a compositor forgot to damage must still be the pixel of the last
+     * finished frame, never a pixel from two frames ago.
+     */
+    memcpy(program->sparebuffer, program->backbuffer, program->backbuffer_size);
+    program->present_flipped = true;
 
     {
         k_u16_t *swap = program->backbuffer;

@@ -1220,6 +1220,8 @@ static void flush_pending(bool force)
     struct ui_rect restored;
     struct ui_rect cursor;
     bool restored_valid = false;
+    struct ui_rect paint[WM_DAMAGE_MAX + 2];
+    int paint_count;
     int index;
 
     if (g_damage_count == 0 && !g_cursor_dirty) {
@@ -1245,9 +1247,14 @@ static void flush_pending(bool force)
         g_frame_stat_count++;
     }
 
+    cursor = cursor_rect(g_pointer_x, g_pointer_y);
+
     /*
-     * Restore the pointer before the scene paints, so the damage of a window
-     * or of the panel is drawn over the desk and not over the arrow.
+     * The cursor is an overlay. Restore it, repaint the scene under the old
+     * place, the damage and the new place, then save and draw the cursor over
+     * the finished frame. The present is the finished frame: a device flip
+     * shows the whole backbuffer and the software path copies it whole, so no
+     * changed pixel can stay in a buffer that is not the one on the screen.
      */
     {
         struct cursor_back *back = cursor_back_slot();
@@ -1262,15 +1269,23 @@ static void flush_pending(bool force)
         cursor_restore();
     }
 
+    paint_count = g_damage_count;
+    memcpy(paint, g_damage, (size_t)paint_count * sizeof(paint[0]));
+
+    if (restored_valid) {
+        paint[paint_count++] = restored;
+    }
+    if (cursor_clip(&cursor)) {
+        paint[paint_count++] = cursor;
+    }
+
     compose_started = tsc_now();
-    for (index = 0; index < g_damage_count; index++) {
-        struct ui_rect *rect = &g_damage[index];
+    for (index = 0; index < paint_count; index++) {
+        struct ui_rect *rect = &paint[index];
 
         scene_paint(rect);
         painted += (unsigned long)rect->w * (unsigned long)rect->h;
 
-        /* The largest rectangle of the run, by area: a person reading "628x16"
-         * reads a row of a window and not the picture. */
         if ((long)rect->w * (long)rect->h > (long)g_frames.largest_w * (long)g_frames.largest_h) {
             g_frames.largest_w = rect->w;
             g_frames.largest_h = rect->h;
@@ -1288,68 +1303,51 @@ static void flush_pending(bool force)
     cursor_paint();
     draw_elapsed = tsc_to_ns(tsc_now() - draw_started);
 
-    /* Present once, after the cursor is in the RAM surface. A device flip
-     * shows the whole surface; a software present copies the damage union. */
     {
-        struct ui_rect present[WM_DAMAGE_MAX + 2];
-        int present_count = g_damage_count;
+        int present_rc;
+        unsigned frame_no = g_frames.frames + 1u;
 
-        memcpy(present, g_damage, (size_t)present_count * sizeof(present[0]));
-
-        if (restored_valid) {
-            present[present_count++] = restored;
+        present_started = tsc_now();
+        present_rc = uiprog_present(&g_screen, paint, paint_count);
+        present_elapsed = tsc_to_ns(tsc_now() - present_started);
+        g_frames.present_calls++;
+        g_frames.present_tsc_ns += present_elapsed;
+        if (present_elapsed > g_frames.slowest_present_tsc_ns) {
+            g_frames.slowest_present_tsc_ns = present_elapsed;
         }
 
-        cursor = cursor_rect(g_pointer_x, g_pointer_y);
-        if (cursor_clip(&cursor)) {
-            present[present_count++] = cursor;
-        }
+        if (present_rc != 0 ||
+            (g_frame_trace && (frame_no <= 8u || (frame_no % WM_TRACE_EVERY) == 0u))) {
+            char trace[192];
+            unsigned count =
+                g_frame_stat_count < WM_TRACE_EVERY ? g_frame_stat_count : WM_TRACE_EVERY;
+            unsigned dt_min;
+            unsigned dt_med;
+            unsigned dt_max;
+            unsigned ev_min;
+            unsigned ev_med;
+            unsigned ev_max;
+            int trace_len;
 
-        {
-            int present_rc;
-            unsigned frame_no = g_frames.frames + 1u;
+            frame_statistics(g_frame_dt_ms, count, &dt_min, &dt_med, &dt_max);
+            frame_statistics(g_frame_events, count, &ev_min, &ev_med, &ev_max);
+            trace_len = snprintf(trace, sizeof(trace),
+                                 "wm: frame %u events=%u draw=%llu us present=%llu us "
+                                 "dt=%u/%u/%u ms glued=%u/%u/%u\n",
+                                 frame_no, g_events_since_frame,
+                                 (unsigned long long)(draw_elapsed / 1000ull),
+                                 (unsigned long long)(present_elapsed / 1000ull), dt_min, dt_med,
+                                 dt_max, ev_min, ev_med, ev_max);
 
-            present_started = tsc_now();
-            present_rc = uiprog_present(&g_screen, present, present_count);
-            present_elapsed = tsc_to_ns(tsc_now() - present_started);
-            g_frames.present_calls++;
-            g_frames.present_tsc_ns += present_elapsed;
-            if (present_elapsed > g_frames.slowest_present_tsc_ns) {
-                g_frames.slowest_present_tsc_ns = present_elapsed;
+            if (trace_len > 0) {
+                (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
             }
-
-            if (present_rc != 0 ||
-                (g_frame_trace && (frame_no <= 8u || (frame_no % WM_TRACE_EVERY) == 0u))) {
-                char trace[192];
-                unsigned count =
-                    g_frame_stat_count < WM_TRACE_EVERY ? g_frame_stat_count : WM_TRACE_EVERY;
-                unsigned dt_min;
-                unsigned dt_med;
-                unsigned dt_max;
-                unsigned ev_min;
-                unsigned ev_med;
-                unsigned ev_max;
-                int trace_len;
-
-                frame_statistics(g_frame_dt_ms, count, &dt_min, &dt_med, &dt_max);
-                frame_statistics(g_frame_events, count, &ev_min, &ev_med, &ev_max);
-                trace_len = snprintf(trace, sizeof(trace),
-                                     "wm: frame %u events=%u draw=%llu us present=%llu us "
-                                     "dt=%u/%u/%u ms glued=%u/%u/%u\n",
-                                     frame_no, g_events_since_frame,
-                                     (unsigned long long)(draw_elapsed / 1000ull),
-                                     (unsigned long long)(present_elapsed / 1000ull), dt_min,
-                                     dt_med, dt_max, ev_min, ev_med, ev_max);
-
-                if (trace_len > 0) {
-                    (void)write(ULIBC_STDOUT, trace, (size_t)trace_len);
-                }
-                if (present_rc != 0) {
-                    say("wm: present failed\n");
-                }
+            if (present_rc != 0) {
+                say("wm: present failed\n");
             }
         }
     }
+
     g_damage_count = 0;
     g_cursor_dirty = false;
     g_events_since_frame = 0u;
@@ -1357,12 +1355,6 @@ static void flush_pending(bool force)
 
     elapsed = now_ms() - started;
 
-    /*
-     * The frame of the compositor, counted: the first one is the whole picture
-     * and every one after it is the damage of a client, of the pointer or of
-     * the clock. The numbers are the answer to "does a key cost a screen?", and
-     * `make x86-vga-smoke` reads them from the log of the server.
-     */
     g_frames.frames++;
     g_frames.since_frames++;
     g_frames.since_pixels += painted;
