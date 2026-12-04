@@ -1719,7 +1719,19 @@ static void modules_relocate(const struct mb_info *info)
             continue;
         }
 
-        target = memory_first_fit(info, arena_end, size);
+        /*
+         * The window of the programs and the physical arena are not holes yet
+         * (memory_bring_up adds them after relocation), so a naive search can
+         * land in them. Mark them now and try above the window first; on a
+         * machine where the top of RAM is fragmented by the firmware, fall
+         * back to any fit below the arena.
+         */
+        hole_add(window_base, PORT_X86_64_USER_ARENA);
+        hole_add(arena_base, PORT_X86_64_USER_ARENA);
+        target = memory_first_fit(info, window_end, size);
+        if (target == 0u) {
+            target = memory_first_fit(info, 0x100000u, size);
+        }
 
         if (target == 0u) {
             kwarn("x86-64: the module %u lies in the window of the programs and has nowhere to go",
