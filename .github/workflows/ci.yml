@@ -82,7 +82,8 @@ jobs:
         # The disk of the machine is written twice: a MicroFS volume by the
         # host tool of the tree and an ext2 volume by mke2fs, and the ext2
         # image carries a FAT32 volume as its second partition (ADR 0027).
-        run: sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 e2fsprogs dosfstools
+        # OVMF boots the stick gate of a UEFI machine.
+        run: sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 e2fsprogs dosfstools ovmf
 
       - name: the kernel boots on x86-64
         run: make x86-smoke
@@ -105,6 +106,11 @@ jobs:
 
       - name: the disk of a laptop, read-only
         run: make nvme-smoke
+
+      # The stick of a UEFI machine: the file of a person survives the power,
+      # and a foreign second partition is refused by the kernel, not by a hang.
+      - name: the stick of a person
+        run: make uefi-stick-smoke
 
       # The machine switches itself off: the process of QEMU ends by itself on
       # `shutdown`, the same image boots again with a clean volume, and
