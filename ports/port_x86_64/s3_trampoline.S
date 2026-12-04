@@ -124,6 +124,16 @@ s3_lm64:
     movzwl 0x7E(%r11), %eax       /* gs */
     movw %ax, %gs
 
+    /*
+     * Reload TR. After S3 the CPU has no task register, and the TSS
+     * descriptor in RAM kept its busy bit: clear it before ltr or the load
+     * faults with #GP. GDT_TSS is 0x28 (gdt.c).
+     */
+    movq 0x62(%r11), %rax         /* saved GDT base */
+    andb $0xFD, 0x2D(%rax)        /* clear busy bit in TSS type byte */
+    movw $0x0028, %ax
+    ltr %ax
+
     /* Restore MSRs. */
     movq 0x80(%r11), %rax         /* EFER */
     movq %rax, %rdx
@@ -182,11 +192,17 @@ s3_lm64:
     movabs $0xA0BC, %r11
     orl $0x00000008, (%r11)
 
-    /* iretq to restore CS:RIP:RFLAGS:RSP:SS with RAX=1. */
+    /*
+     * iretq to restore CS:RIP:RFLAGS:RSP:SS with RAX=1. Return with IF
+     * clear: the interrupt controllers are not reinitialized until
+     * k_port_suspend_restore(), so a timer interrupt here would fault on
+     * stale hardware state.
+     */
     movabs $0xA000, %r11
     movzwq 0x7A(%r11), %rcx       /* saved SS */
     movq 0x08(%r11), %rdx         /* saved RSP */
     movq 0x48(%r11), %rsi         /* saved RFLAGS */
+    andq $-513, %rsi              /* clear IF */
     movzwq 0x74(%r11), %rdi       /* saved CS */
     movq 0x10(%r11), %r8          /* saved RIP */
     pushq %rcx                    /* SS */

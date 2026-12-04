@@ -787,3 +787,35 @@ const char *port_x86_64_acpi_format(char *buf, k_size_t size)
     (void)n;
     return buf;
 }
+
+int port_x86_64_acpi_s3_sleep_types(k_u8_t *typ_a, k_u8_t *typ_b, bool *has_b)
+{
+    struct port_x86_64_acpi_s5 pkg;
+    const k_u8_t *dt = dsdt();
+
+    if (typ_a != NULL) {
+        *typ_a = 0u;
+    }
+    if (typ_b != NULL) {
+        *typ_b = 0u;
+    }
+    if (has_b != NULL) {
+        *has_b = false;
+    }
+
+    if (dt == NULL || port_x86_64_acpi_dsdt_s3(dt, g_dsdt_length, &pkg) != 0) {
+        return -1;
+    }
+
+    if (typ_a != NULL) {
+        *typ_a = pkg.typ_a;
+    }
+    if (typ_b != NULL) {
+        *typ_b = pkg.typ_b;
+    }
+    if (has_b != NULL) {
+        *has_b = pkg.has_b;
+    }
+
+    return 0;
+}

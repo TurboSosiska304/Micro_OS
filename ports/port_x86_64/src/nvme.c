@@ -237,6 +237,8 @@ static struct k_volume_id g_id;      /* what the rule saw on the volume */
 static struct k_volume_id g_disk_id; /* the whole disk: the table of the writes */
 static struct nvme_queue g_admin;
 static struct nvme_queue g_io;
+static struct port_x86_64_pci_device g_card;
+static bool g_ready;
 static k_mutex_t g_nvme_lock = K_MUTEX_INITIALIZER;
 
 /* --- one register of the controller --------------------------------------- */
@@ -337,13 +339,51 @@ void port_x86_64_nvme_quiesce(void)
     (void)nvme_wait_ready(false);
 }
 
+static bool nvme_start(void);
+static bool nvme_io_queue(void);
+
 void port_x86_64_nvme_reinit(void)
 {
-    if (g_regs == NULL) {
+    if (!g_ready || g_regs == NULL) {
         return;
     }
 
-    kwarn("nvme0: S3 resume reinit is not implemented, the controller stays down");
+    if (k_mutex_lock(&g_nvme_lock) != 0) {
+        kerror("nvme0: S3 resume reinit cannot take the lock, the controller stays down");
+        g_ready = false;
+        return;
+    }
+
+    /*
+     * S3 resets the controller and the PCI command register, but RAM keeps the
+     * queue memory, the identify data and the MMIO mapping in the kernel page
+     * tables. Re-enable the function, rebuild the admin and I/O queue pairs and
+     * leave the block device registered as it was: the geometry of the namespace
+     * does not change across a sleep.
+     */
+    port_x86_64_pci_enable(&g_card, PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER);
+
+    memset(g_admin_sq, 0, sizeof(g_admin_sq));
+    memset(g_admin_cq, 0, sizeof(g_admin_cq));
+    memset(g_io_sq, 0, sizeof(g_io_sq));
+    memset(g_io_cq, 0, sizeof(g_io_cq));
+
+    if (!nvme_start()) {
+        kerror("nvme0: S3 resume reinit failed to restart the controller");
+        g_ready = false;
+        k_mutex_unlock(&g_nvme_lock);
+        return;
+    }
+
+    if (!nvme_io_queue()) {
+        kerror("nvme0: S3 resume reinit failed to recreate the I/O queues");
+        g_ready = false;
+        k_mutex_unlock(&g_nvme_lock);
+        return;
+    }
+
+    kinfo("nvme0: S3 resume reinit done, the controller is back");
+    k_mutex_unlock(&g_nvme_lock);
 }
 
 /* --- the submission and the completion of one command --------------------- */
@@ -540,7 +580,8 @@ static int nvme_flush_dma(void)
 
 static bool nvme_range_ok(k_u32_t sector, k_size_t count)
 {
-    return g_sectors != 0u && sector < g_sectors && count <= (k_size_t)g_sectors - sector;
+    return g_ready && g_sectors != 0u && sector < g_sectors &&
+           count <= (k_size_t)g_sectors - sector;
 }
 
 /*
@@ -1032,6 +1073,7 @@ void port_x86_64_nvme_init(void)
         return;
     }
 
+    g_card = card;
     g_regs = nvme_map(&card);
 
     if (g_regs == NULL) {
@@ -1207,9 +1249,24 @@ void port_x86_64_nvme_init(void)
     } else {
         kinfo("nvme: 1 disk(s) on the controller, writable");
     }
+
+    g_ready = true;
 }
 
 const char *port_x86_64_nvme_root(void)
 {
     return g_root;
+}
+
+bool port_x86_64_nvme_suspend_ok(void)
+{
+    if (g_regs == NULL) {
+        return true;
+    }
+
+    if (g_root == NULL) {
+        return true;
+    }
+
+    return g_ready;
 }

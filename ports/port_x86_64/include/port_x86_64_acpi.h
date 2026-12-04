@@ -82,6 +82,9 @@ k_u16_t port_x86_64_acpi_pm1b_cnt(void);
 k_u16_t port_x86_64_acpi_pm1a_en(void);
 k_u16_t port_x86_64_acpi_pm1b_en(void);
 
+/* SLP_TYP values for S3 from the DSDT. Returns 0 on success. */
+int port_x86_64_acpi_s3_sleep_types(k_u8_t *typ_a, k_u8_t *typ_b, bool *has_b);
+
 /* FACS waking vector for S3 resume. Returns 0 on failure. */
 k_u32_t port_x86_64_acpi_facs_addr(void);
 int port_x86_64_acpi_set_waking_vector(k_u32_t vector32, k_u64_t vector64);
