@@ -2761,20 +2761,46 @@ enum gpu_probe_result gpu_intel_probe(const struct port_x86_64_pci_device *pci,
  * registers, and dmesg-gpu.txt has no execlists/GuC line, so the execlist
  * path is confirmed only when we read it on the live machine.
  *
- * Register facts from i915 (GPL-2.0, Linux v6.12), used as names for values
- * we read on this metal; the dump values above are the ground truth.
+ * Register facts from i915 (GPL-2.0, Linux v6.12, intel_engine_regs.h),
+ * used as names for values we read on this metal; the dump values above are
+ * the ground truth. RING_TAIL(base)=base+0x30, HEAD=+0x34, START=+0x38,
+ * CTL=+0x3C, HWS_PGA=+0x80, MI_MODE=+0x9C, EXECLIST_STATUS_LO=+0x234,
+ * EXECLIST_SUBMITPORT (ELSP, pre-Gen11)=base+0x230.
  */
-#define GPU_INTEL_RCS_RING_BASE 0x2000u
-#define GPU_INTEL_RCS_TAIL 0x2030u
-#define GPU_INTEL_RCS_HEAD 0x2034u
-#define GPU_INTEL_RCS_START 0x2038u
-#define GPU_INTEL_RCS_CTL 0x203Cu
-#define GPU_INTEL_RCS_HWS_PGA 0x2080u
-#define GPU_INTEL_RCS_MI_MODE 0x209Cu
-#define GPU_INTEL_RCS_GFX_MODE 0x229Cu
-#define GPU_INTEL_RCS_EXECLIST_SUBMITPORT 0x2230u
-#define GPU_INTEL_RCS_EXECLIST_STATUS 0x2234u
-#define GPU_INTEL_RCS_ACTHD 0x2074u
+
+/* Engine register table: explicit "engine -> id -> registers", no copy-paste. */
+static const struct gpu_intel_engine_regs g_gpu_intel_engines[] = {
+    [GPU_INTEL_ENGINE_RCS] =
+        {
+            .name = "render",
+            .ring_base = 0x2000u,           /* RENDER_RING_BASE, Gen8+ */
+            .execlist_submitport = 0x2230u, /* EXECLIST_SUBMITPORT_RCSUNIT */
+            .execlist_status = 0x2234u,     /* EXECLIST_STATUS_LO RCS */
+        },
+    [GPU_INTEL_ENGINE_BCS] =
+        {
+            .name = "blitter",
+            .ring_base = 0x22000u,           /* BLT_RING_BASE, Gen8+ */
+            .execlist_submitport = 0x22230u, /* EXECLIST_SUBMITPORT_BCSUNIT */
+            .execlist_status = 0x22234u,     /* EXECLIST_STATUS_LO BCS */
+        },
+};
+
+const struct gpu_intel_engine_regs *gpu_intel_engine(enum gpu_intel_engine_id id)
+{
+    if ((unsigned)id >= K_ARRAY_SIZE(g_gpu_intel_engines)) {
+        return NULL;
+    }
+    return &g_gpu_intel_engines[id];
+}
+
+#define GPU_INTEL_RING_TAIL(base) ((base) + 0x30u)
+#define GPU_INTEL_RING_HEAD(base) ((base) + 0x34u)
+#define GPU_INTEL_RING_START(base) ((base) + 0x38u)
+#define GPU_INTEL_RING_CTL(base) ((base) + 0x3Cu)
+#define GPU_INTEL_RING_HWS_PGA(base) ((base) + 0x80u)
+#define GPU_INTEL_RING_MI_MODE(base) ((base) + 0x9Cu)
+#define GPU_INTEL_RING_ACTHD(base) ((base) + 0x74u)
 
 #define GPU_INTEL_RING_CTL_ENABLE 1u
 #define GPU_INTEL_MI_BATCH_BUFFER_END 0xA0000000u
@@ -2785,6 +2811,72 @@ enum gpu_probe_result gpu_intel_probe(const struct port_x86_64_pci_device *pci,
 
 #define GPU_INTEL_RINGTEST_SCRATCH 0xC0FFEE41u
 #define GPU_INTEL_RINGTEST_TIMEOUT_US 200000u /* 200 ms, bounded */
+
+/*
+ * XY_COLOR_BLT builder (Gen8/Gen9 BCS). Pure: builds dwords only.
+ *
+ * Sources (field numbers and names as the PRM/i915 expose them):
+ * - i915 intel_gpu_commands.h (GPL-2.0, Linux v6.12): XY_COLOR_BLT_CMD =
+ *   2<<29 | 0x50<<22; BLT_WRITE_RGB bit20, BLT_WRITE_A bit21; BLT_DEPTH_8/16_565/
+ *   16_1555/32 = 0/1/2/3<<24 in the legacy form; BLT_ROP_SRC_COPY 0xCC<<16.
+ * - i915_reg.h / i915simple i915_blit.c (MIT, historic): 6-dword XY_COLOR_BLT
+ *   layout: DW0 cmd+len, DW1 BR13(pitch|rop|depth), DW2 (y1<<16|x1),
+ *   DW3 (y2<<16|x2), DW4 dst addr, DW5 color.
+ * - SNB PRM Vol1 Pt5 1.10.9 BR13 "BLT Raster OP, Control, and Destination
+ *   Pitch": pitch[15:0], Raster Operation[23:16], 32bpp byte mask/color
+ *   depth[25:24] (00 8bpp, 01 565, 10 1555, 11 32bpp), clipping[30].
+ * - SNB PRM Vol1 Pt5 1.10.6 BR09 "Destination Address": destination base.
+ * - SNB PRM Vol1 Pt5 1.9.8/command layout: BR22 = dst Y1/X1, BR23 = dst Y2/X2.
+ *
+ * The problem asked to name BR13(depth,pitch), BR22(dst x1/y1), BR23(dst x2/y2),
+ * BR09(rop). PRM confirms BR13 has depth+pitch+ROP and BR09 is Destination
+ * Address; ROP is in BR13[23:16], not BR09. We place fields by PRM name and
+ * note the mismatch. TODO(PRM/KBL): confirm Gen9/KBL XY_COLOR_BLT dword layout
+ * and BR13 bit positions against KBL PRM Vol10 Copy Engine / BDW PRM Vol10;
+ * this 6-dword GGTT-offset form is the legacy form i915simple used.
+ */
+k_u32_t gpu_intel_blt_build_color_fill(k_u32_t out[GPU_INTEL_XY_COLOR_BLT_DWORDS], k_u32_t dst_gtt,
+                                       k_u16_t dst_pitch, k_u16_t x1, k_u16_t y1, k_u16_t x2,
+                                       k_u16_t y2, k_u32_t color, k_u8_t depth_code)
+{
+    k_u32_t dw0;
+    k_u32_t br13;
+
+    if (out == NULL || x2 <= x1 || y2 <= y1) {
+        return 0u;
+    }
+    if (depth_code > GPU_INTEL_BLT_DEPTH_32) {
+        return 0u;
+    }
+
+    /*
+     * DW0/BR00: client 2D (2<<29) + opcode 0x50<<22 + write masks + length.
+     * Length is dwords-2 in bits 7:0 for this command form (6 dwords => 4).
+     * WRITE_RGB/WRITE_ALPHA bits 20/21 per i915 intel_gpu_commands.h.
+     */
+    dw0 = GPU_INTEL_XY_COLOR_BLT_CMD | GPU_INTEL_XY_COLOR_BLT_LEN;
+    if (depth_code == GPU_INTEL_BLT_DEPTH_32) {
+        dw0 |= GPU_INTEL_BLT_WRITE_RGBA;
+    } else {
+        dw0 |= GPU_INTEL_BLT_WRITE_RGB;
+    }
+
+    /*
+     * DW1/BR13: pitch[15:0] + ROP[23:16] + color depth[25:24].
+     * ROP 0xF0 = PATCOPY (solid fill). PRM names ROP as BR13 field; the
+     * problem text asked for BR09(rop) - see provenance comment above.
+     */
+    br13 = (k_u32_t)dst_pitch | ((k_u32_t)GPU_INTEL_BLT_ROP_PATCOPY << 16) |
+           ((k_u32_t)depth_code << 24);
+
+    out[0] = dw0;  /* BR00: opcode/control/length */
+    out[1] = br13; /* BR13: depth[25:24], ROP/PATCOPY[23:16], pitch[15:0] */
+    out[2] = ((k_u32_t)y1 << 16) | (k_u32_t)x1; /* BR22: dst Y1/X1 */
+    out[3] = ((k_u32_t)y2 << 16) | (k_u32_t)x2; /* BR23: dst Y2/X2 (exclusive) */
+    out[4] = dst_gtt;                           /* BR09: destination GGTT byte address (low 32) */
+    out[5] = color;                             /* BR16: solid pattern/fill color */
+    return GPU_INTEL_XY_COLOR_BLT_DWORDS;
+}
 
 /*
  * Minimal Gen8 execlists submission. Facts used as names: Gen8 logical ring
@@ -2829,55 +2921,61 @@ enum gpu_probe_result gpu_intel_probe(const struct port_x86_64_pci_device *pci,
 #define GPU_INTEL_CTX_DESC_FORCE_RESTORE (1ull << 2)
 #define GPU_INTEL_CTX_DESC_PRIV (1ull << 8)
 
-static int gpu_intel_ringtest_batch(void)
+#define GPU_INTEL_LRC_DST_PN 4u
+#define GPU_INTEL_LRC_MAX_PAGES 5u
+
+/* Blitter test: 64x32 RGB565 (16bpp) in one 4K page. */
+#define GPU_INTEL_BLIT_W 64u
+#define GPU_INTEL_BLIT_H 32u
+#define GPU_INTEL_BLIT_BPP 2u
+#define GPU_INTEL_BLIT_PITCH (GPU_INTEL_BLIT_W * GPU_INTEL_BLIT_BPP)
+#define GPU_INTEL_BLIT_COLOR 0x1234u /* RGB565 sample; value chosen to be obvious */
+#define GPU_INTEL_BLIT_SCRATCH 0xB117CAFEu
+
+static int gpu_intel_ringtest_submit(const struct gpu_intel_engine_regs *eng, bool blit_mode)
 {
-    k_u32_t ctl = gpu_intel_mmio_read(GPU_INTEL_RCS_CTL);
-    k_u32_t tail = gpu_intel_mmio_read(GPU_INTEL_RCS_TAIL);
-    k_u32_t head = gpu_intel_mmio_read(GPU_INTEL_RCS_HEAD);
-    k_u32_t mi_mode = gpu_intel_mmio_read(GPU_INTEL_RCS_MI_MODE);
-    k_u32_t gfx_mode = gpu_intel_mmio_read(GPU_INTEL_RCS_GFX_MODE);
-    k_u32_t execlist_status = gpu_intel_mmio_read(GPU_INTEL_RCS_EXECLIST_STATUS);
-    k_u32_t hws_pga = gpu_intel_mmio_read(GPU_INTEL_RCS_HWS_PGA);
+    k_u32_t ctl = gpu_intel_mmio_read(GPU_INTEL_RING_CTL(eng->ring_base));
+    k_u32_t tail = gpu_intel_mmio_read(GPU_INTEL_RING_TAIL(eng->ring_base));
+    k_u32_t head = gpu_intel_mmio_read(GPU_INTEL_RING_HEAD(eng->ring_base));
+    k_u32_t execlist_status = gpu_intel_mmio_read(eng->execlist_status);
+    k_u32_t hws_pga = gpu_intel_mmio_read(GPU_INTEL_RING_HWS_PGA(eng->ring_base));
+    k_u32_t mi_mode = gpu_intel_mmio_read(GPU_INTEL_RING_MI_MODE(eng->ring_base));
 
-    kshell_printf("ring: regs RING_CTL=%08x TAIL=%08x HEAD=%08x MI_MODE=%08x GFX_MODE=%08x "
-                  "EXECLIST_STATUS=%08x HWS_PGA=%08x\n",
-                  (unsigned)ctl, (unsigned)tail, (unsigned)head, (unsigned)mi_mode,
-                  (unsigned)gfx_mode, (unsigned)execlist_status, (unsigned)hws_pga);
+    if (!blit_mode) {
+        /* Preserve the original RCS diagnostic line for ringtest. */
+        k_u32_t gfx_mode = gpu_intel_mmio_read(eng->ring_base + 0x29Cu);
+        kshell_printf("ring: regs RING_CTL=%08x TAIL=%08x HEAD=%08x MI_MODE=%08x GFX_MODE=%08x "
+                      "EXECLIST_STATUS=%08x HWS_PGA=%08x\n",
+                      (unsigned)ctl, (unsigned)tail, (unsigned)head, (unsigned)mi_mode,
+                      (unsigned)gfx_mode, (unsigned)execlist_status, (unsigned)hws_pga);
+    }
 
-    /*
-     * If the classic ring is enabled, say so directly - but the dump shows it
-     * is not. If it is not enabled, the execlist path is plausible on Gen8+;
-     * we only attempt it when the MMIO reads look live (not all-ones).
-     */
     if ((ctl & GPU_INTEL_RING_CTL_ENABLE) != 0u) {
-        kshell_printf("ring: SKIP: classic RING_CTL enabled (%08x); this strip implements "
+        kshell_printf("ring: SKIP: classic RING_CTL enabled (%08x) on %s; this strip implements "
                       "the execlist path, not legacy ring submission\n",
-                      (unsigned)ctl);
+                      (unsigned)ctl, eng->name);
         return KSHELL_OK;
     }
 
     if (execlist_status == 0xFFFFFFFFu || mi_mode == 0xFFFFFFFFu) {
-        kshell_printf("ring: SKIP: execlist/GFX registers read as 0xFFFFFFFF; MMIO not live\n");
+        kshell_printf("ring: SKIP: %s execlist/MMIO registers read as 0xFFFFFFFF; MMIO not live\n",
+                      eng->name);
         return KSHELL_OK;
     }
 
-    /*
-     * Execlist submission is the Gen8+ path. The dump does not contain
-     * EXECLIST_STATUS/ELSP/MI_MODE/GFX_MODE, so we only know they exist by
-     * reading them on metal now. We attempt a minimal LRC submission and
-     * report an honest SKIP at the first point we cannot confirm.
-     */
     {
         struct gpu_intel_gtt_range excluded[16];
         struct gpu_intel_gtt_run run;
         k_size_t excluded_count = 0u;
         enum gpu_intel_ggtt_result grc;
-        void *allocs[GPU_INTEL_LRC_PAGES] = {NULL, NULL, NULL, NULL};
-        k_u8_t *pages[GPU_INTEL_LRC_PAGES] = {NULL, NULL, NULL, NULL};
-        k_u64_t phys[GPU_INTEL_LRC_PAGES] = {0u, 0u, 0u, 0u};
-        k_u64_t saved[GPU_INTEL_LRC_PAGES];
+        k_u32_t page_count = blit_mode ? GPU_INTEL_LRC_MAX_PAGES : GPU_INTEL_LRC_PAGES;
+        void *allocs[GPU_INTEL_LRC_MAX_PAGES] = {NULL, NULL, NULL, NULL, NULL};
+        k_u8_t *pages[GPU_INTEL_LRC_MAX_PAGES] = {NULL, NULL, NULL, NULL, NULL};
+        k_u64_t phys[GPU_INTEL_LRC_MAX_PAGES] = {0u, 0u, 0u, 0u, 0u};
+        k_u64_t saved[GPU_INTEL_LRC_MAX_PAGES];
         bool installed = false;
         bool ok = false;
+        bool pixels_ok = false;
         k_u32_t i;
         k_u64_t start;
         k_u64_t hz = 0u;
@@ -2888,8 +2986,10 @@ static int gpu_intel_ringtest_batch(void)
         k_u32_t batch_gtt;
         k_u32_t ring_gtt;
         k_u32_t lrc_gtt;
+        k_u32_t dst_gtt = 0u;
         k_u64_t desc;
         k_u32_t elapsed_us = 0u;
+        k_u32_t expected_scratch = blit_mode ? GPU_INTEL_BLIT_SCRATCH : GPU_INTEL_RINGTEST_SCRATCH;
 
         if (info != NULL) {
             hz = info->cpu_hz;
@@ -2902,18 +3002,19 @@ static int gpu_intel_ringtest_batch(void)
             return KSHELL_OK;
         }
 
-        grc = gpu_intel_ggtt_find_free(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES,
-                                       GPU_INTEL_LRC_PAGES, excluded, excluded_count, &run);
+        grc = gpu_intel_ggtt_find_free(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, page_count,
+                                       excluded, excluded_count, &run);
         if (grc != GPU_INTEL_GGTT_OK) {
-            kshell_printf("ring: SKIP: no guarded GGTT run of %u pages (rc=%d)\n",
-                          (unsigned)GPU_INTEL_LRC_PAGES, (int)grc);
+            kshell_printf("ring: SKIP: no guarded GGTT run of %u pages for %s (rc=%d)\n",
+                          (unsigned)page_count, eng->name, (int)grc);
             return KSHELL_OK;
         }
 
-        for (i = 0u; i < GPU_INTEL_LRC_PAGES; i++) {
+        for (i = 0u; i < page_count; i++) {
             allocs[i] = kmm_alloc(2u * GPU_INTEL_GTT_PAGE_SIZE, KMM_PRIORITY_KERNEL);
             if (allocs[i] == NULL) {
-                kshell_printf("ring: SKIP: out of memory for ringtest page %u\n", (unsigned)i);
+                kshell_printf("ring: SKIP: out of memory for %s ringtest page %u\n", eng->name,
+                              (unsigned)i);
                 goto out_batch;
             }
             pages[i] = (k_u8_t *)(((uintptr_t)allocs[i] + GPU_INTEL_GTT_PAGE_SIZE - 1u) &
@@ -2921,8 +3022,8 @@ static int gpu_intel_ringtest_batch(void)
             memset(pages[i], 0, GPU_INTEL_GTT_PAGE_SIZE);
             phys[i] = port_x86_64_bus_phys(pages[i]);
             if (phys[i] == 0u || (phys[i] & (GPU_INTEL_GTT_PAGE_SIZE - 1u)) != 0u) {
-                kshell_printf("ring: SKIP: ringtest page %u has no usable physical address\n",
-                              (unsigned)i);
+                kshell_printf("ring: SKIP: %s ringtest page %u has no usable physical address\n",
+                              eng->name, (unsigned)i);
                 goto out_batch;
             }
             saved[i] = s_gtt_entries[run.start + i];
@@ -2931,7 +3032,7 @@ static int gpu_intel_ringtest_batch(void)
         grc = gpu_intel_ggtt_install(s_gtt_entries, GPU_INTEL_GTT_APERTURE_ENTRIES, &run, phys,
                                      saved);
         if (grc != GPU_INTEL_GGTT_OK) {
-            kshell_printf("ring: SKIP: GGTT install failed (rc=%d)\n", (int)grc);
+            kshell_printf("ring: SKIP: GGTT install failed for %s (rc=%d)\n", eng->name, (int)grc);
             goto out_batch;
         }
         installed = true;
@@ -2940,27 +3041,49 @@ static int gpu_intel_ringtest_batch(void)
         ring_gtt = (k_u32_t)(run.start + GPU_INTEL_LRC_RING_PN) * GPU_INTEL_GTT_PAGE_SIZE;
         batch_gtt = (k_u32_t)(run.start + GPU_INTEL_LRC_BATCH_PN) * GPU_INTEL_GTT_PAGE_SIZE;
         scratch_gtt = (k_u32_t)(run.start + GPU_INTEL_LRC_SCRATCH_PN) * GPU_INTEL_GTT_PAGE_SIZE;
+        if (blit_mode) {
+            dst_gtt = (k_u32_t)(run.start + GPU_INTEL_LRC_DST_PN) * GPU_INTEL_GTT_PAGE_SIZE;
+        }
 
-        /* Batch: MI_STORE_DATA_IMM (GGTT, dword) + address + value + BB_END. */
         batch = (k_u32_t *)pages[GPU_INTEL_LRC_BATCH_PN];
-        batch[0] = (k_u32_t)(GPU_INTEL_MI_STORE_DATA_IMM | 2u); /* len-2 for gen8 dword */
-        batch[1] = scratch_gtt | GPU_INTEL_MI_SDI_USE_GGTT;
-        batch[2] = 0u;
-        batch[3] = GPU_INTEL_RINGTEST_SCRATCH;
-        batch[4] = GPU_INTEL_MI_BATCH_BUFFER_END;
-        batch[5] = GPU_INTEL_MI_NOOP;
-
         scratch = (volatile k_u32_t *)pages[GPU_INTEL_LRC_SCRATCH_PN];
         *scratch = 0u;
 
-        /*
-         * Minimal LRC image. We clear the page, set ring registers in the
-         * context image, and place a ringbuffer in the second page. The exact
-         * LRC layout is Gen8-specific; we set the well-known ring register
-         * offsets and the per-process HW status page pointer to 0 (disabled).
-         * If the hardware rejects the context, the scratch value stays 0 and
-         * we report SKIP.
-         */
+        if (blit_mode) {
+            /*
+             * Batch: XY_COLOR_BLT fills the dst GGTT surface, then
+             * MI_STORE_DATA_IMM writes the scratch fence. The fence after the
+             * fill proves ordering: if scratch is written but pixels are wrong,
+             * the BLT descriptor is at fault, not the ring.
+             */
+            k_u32_t n = 0u;
+            k_u32_t blt[GPU_INTEL_XY_COLOR_BLT_DWORDS];
+            k_u32_t blt_n = gpu_intel_blt_build_color_fill(
+                blt, dst_gtt, (k_u16_t)GPU_INTEL_BLIT_PITCH, 0u, 0u, (k_u16_t)GPU_INTEL_BLIT_W,
+                (k_u16_t)GPU_INTEL_BLIT_H, GPU_INTEL_BLIT_COLOR, GPU_INTEL_BLT_DEPTH_16_565);
+            if (blt_n == 0u) {
+                kshell_printf("ring: SKIP: BLT descriptor build failed\n");
+                goto out_batch;
+            }
+            for (i = 0u; i < blt_n; i++) {
+                batch[n++] = blt[i];
+            }
+            batch[n++] = (k_u32_t)(GPU_INTEL_MI_STORE_DATA_IMM | 2u);
+            batch[n++] = scratch_gtt | GPU_INTEL_MI_SDI_USE_GGTT;
+            batch[n++] = 0u;
+            batch[n++] = GPU_INTEL_BLIT_SCRATCH;
+            batch[n++] = GPU_INTEL_MI_BATCH_BUFFER_END;
+            batch[n++] = GPU_INTEL_MI_NOOP;
+        } else {
+            /* Batch: MI_STORE_DATA_IMM (GGTT, dword) + address + value + BB_END. */
+            batch[0] = (k_u32_t)(GPU_INTEL_MI_STORE_DATA_IMM | 2u); /* len-2 for gen8 dword */
+            batch[1] = scratch_gtt | GPU_INTEL_MI_SDI_USE_GGTT;
+            batch[2] = 0u;
+            batch[3] = GPU_INTEL_RINGTEST_SCRATCH;
+            batch[4] = GPU_INTEL_MI_BATCH_BUFFER_END;
+            batch[5] = GPU_INTEL_MI_NOOP;
+        }
+
         {
             k_u32_t *lrc = (k_u32_t *)pages[GPU_INTEL_LRC_STATE_PN];
             k_u32_t *lrc_ring = (k_u32_t *)pages[GPU_INTEL_LRC_RING_PN];
@@ -2971,33 +3094,21 @@ static int gpu_intel_ringtest_batch(void)
             lrc_ring[1] = batch_gtt;
             lrc_ring[2] = 0u;
 
-            /* Context ring registers (offsets in bytes inside LRC page). */
             lrc[GPU_INTEL_LRC_TAIL_OFF / 4u] = ring_tail;
             lrc[GPU_INTEL_LRC_HEAD_OFF / 4u] = 0u;
             lrc[GPU_INTEL_LRC_START_OFF / 4u] = ring_gtt;
             lrc[GPU_INTEL_LRC_CTL_OFF / 4u] = ((GPU_INTEL_LRC_RING_SIZE / 4096u - 1u) << 12) | 1u;
-
-            /* Force restore + inhibit sync context switch? Keep minimal. */
-            lrc[0x20u / 4u] = 0u; /* RING_BUFFER_HEAD context offset copy */
-
-            /*
-             * PDP registers in the context: identity-map GGTT view is not
-             * expressed like PPGTT PDPs; for a GGTT batch using MI_USE_GGTT
-             * this should be sufficient on Gen8 execlists with legacy GGTT.
-             * If the GPU ignores it, scratch stays zero and we SKIP.
-             */
+            lrc[0x20u / 4u] = 0u;
             (void)hws_pga;
         }
 
         __asm__ volatile("mfence" ::: "memory");
 
-        /* Execlist descriptor: LRCA | valid. */
         desc = ((k_u64_t)lrc_gtt) | GPU_INTEL_CTX_DESC_VALID;
-        /* Submit: write two 64-bit descriptors, low dword first, as 4 dwords. */
-        gpu_intel_mmio_write(GPU_INTEL_RCS_EXECLIST_SUBMITPORT, (k_u32_t)(desc >> 32));
-        gpu_intel_mmio_write(GPU_INTEL_RCS_EXECLIST_SUBMITPORT, (k_u32_t)(desc & 0xFFFFFFFFu));
-        gpu_intel_mmio_write(GPU_INTEL_RCS_EXECLIST_SUBMITPORT, 0u);
-        gpu_intel_mmio_write(GPU_INTEL_RCS_EXECLIST_SUBMITPORT, 0u);
+        gpu_intel_mmio_write(eng->execlist_submitport, (k_u32_t)(desc >> 32));
+        gpu_intel_mmio_write(eng->execlist_submitport, (k_u32_t)(desc & 0xFFFFFFFFu));
+        gpu_intel_mmio_write(eng->execlist_submitport, 0u);
+        gpu_intel_mmio_write(eng->execlist_submitport, 0u);
 
         start = port_rdtsc();
         {
@@ -3005,7 +3116,7 @@ static int gpu_intel_ringtest_batch(void)
             for (;;) {
                 k_u32_t v = *scratch;
 
-                if (v == GPU_INTEL_RINGTEST_SCRATCH) {
+                if (v == expected_scratch) {
                     ok = true;
                     if (hz != 0u) {
                         elapsed_us = (k_u32_t)(((port_rdtsc() - start) * 1000000u) / hz);
@@ -3023,19 +3134,46 @@ static int gpu_intel_ringtest_batch(void)
             }
         }
 
-        if (ok) {
+        if (ok && blit_mode) {
+            volatile k_u16_t *px = (volatile k_u16_t *)pages[GPU_INTEL_LRC_DST_PN];
+            k_u32_t bad = 0u;
+            k_u16_t got_first = px[0];
+            k_u32_t total = GPU_INTEL_BLIT_W * GPU_INTEL_BLIT_H;
+            __asm__ volatile("mfence" ::: "memory");
+            for (i = 0u; i < total; i++) {
+                if (px[i] != (k_u16_t)GPU_INTEL_BLIT_COLOR) {
+                    bad++;
+                    if (bad == 1u) {
+                        got_first = px[i];
+                    }
+                }
+            }
+            pixels_ok = (bad == 0u);
+            kshell_printf("ring: blitter: XY_COLOR_BLT %ux%u at 0x%x, fence ok in %u us\n",
+                          (unsigned)GPU_INTEL_BLIT_W, (unsigned)GPU_INTEL_BLIT_H, (unsigned)dst_gtt,
+                          (unsigned)elapsed_us);
+            if (pixels_ok) {
+                kshell_printf("ring: blitter: the pixels read back as 0x%x (expected 0x%x)\n",
+                              (unsigned)(k_u16_t)GPU_INTEL_BLIT_COLOR,
+                              (unsigned)(k_u16_t)GPU_INTEL_BLIT_COLOR);
+            } else {
+                kshell_printf(
+                    "ring: blitter: FAIL: %u pixel(s) wrong, first got 0x%x expected 0x%x\n",
+                    (unsigned)bad, (unsigned)got_first, (unsigned)(k_u16_t)GPU_INTEL_BLIT_COLOR);
+            }
+        } else if (ok) {
             kshell_printf("ring: the device wrote 0x%08x at scratch in %u us, fence ok\n",
-                          (unsigned)GPU_INTEL_RINGTEST_SCRATCH, (unsigned)elapsed_us);
+                          (unsigned)expected_scratch, (unsigned)elapsed_us);
         } else {
-            k_u32_t ctl2 = gpu_intel_mmio_read(GPU_INTEL_RCS_CTL);
-            k_u32_t es2 = gpu_intel_mmio_read(GPU_INTEL_RCS_EXECLIST_STATUS);
-            k_u32_t head2 = gpu_intel_mmio_read(GPU_INTEL_RCS_HEAD);
-            k_u32_t tail2 = gpu_intel_mmio_read(GPU_INTEL_RCS_TAIL);
-            kshell_printf("ring: SKIP: batch not confirmed (scratch=%08x ctl=%08x "
+            k_u32_t ctl2 = gpu_intel_mmio_read(GPU_INTEL_RING_CTL(eng->ring_base));
+            k_u32_t es2 = gpu_intel_mmio_read(eng->execlist_status);
+            k_u32_t head2 = gpu_intel_mmio_read(GPU_INTEL_RING_HEAD(eng->ring_base));
+            k_u32_t tail2 = gpu_intel_mmio_read(GPU_INTEL_RING_TAIL(eng->ring_base));
+            kshell_printf("ring: SKIP: %s batch not confirmed (scratch=%08x ctl=%08x "
                           "execlist_status=%08x head=%08x tail=%08x); execlist context "
                           "layout not validated on this metal\n",
-                          (unsigned)*scratch, (unsigned)ctl2, (unsigned)es2, (unsigned)head2,
-                          (unsigned)tail2);
+                          eng->name, (unsigned)*scratch, (unsigned)ctl2, (unsigned)es2,
+                          (unsigned)head2, (unsigned)tail2);
         }
 
     out_batch:
@@ -3044,7 +3182,7 @@ static int gpu_intel_ringtest_batch(void)
                                        saved) != GPU_INTEL_GGTT_OK) {
                 kerror("ring: GGTT restore failed; keeping pages alive");
             } else {
-                for (i = 0u; i < GPU_INTEL_LRC_PAGES; i++) {
+                for (i = 0u; i < page_count; i++) {
                     if (allocs[i] != NULL) {
                         kmm_free(allocs[i]);
                         allocs[i] = NULL;
@@ -3052,13 +3190,19 @@ static int gpu_intel_ringtest_batch(void)
                 }
             }
         } else {
-            for (i = 0u; i < GPU_INTEL_LRC_PAGES; i++) {
+            for (i = 0u; i < page_count; i++) {
                 if (allocs[i] != NULL) {
                     kmm_free(allocs[i]);
                 }
             }
         }
-        return ok ? KSHELL_OK : KSHELL_OK;
+        if (!ok) {
+            return KSHELL_OK; /* SKIP already printed */
+        }
+        if (blit_mode && !pixels_ok) {
+            return KSHELL_ERROR;
+        }
+        return KSHELL_OK;
     }
 }
 
@@ -3066,6 +3210,7 @@ int gpu_intel_ringtest(void)
 {
     k_u32_t ack_us = 0u;
     int rc;
+    const struct gpu_intel_engine_regs *eng = gpu_intel_engine(GPU_INTEL_ENGINE_RCS);
 
     if (g_gpu_intel.common.probe_result != GPU_PROBE_OK &&
         g_gpu_intel.common.probe_result != GPU_PROBE_DEGRADED) {
@@ -3074,7 +3219,7 @@ int gpu_intel_ringtest(void)
         return KSHELL_OK;
     }
 
-    if (!gpu_intel_mmio_ready()) {
+    if (!gpu_intel_mmio_ready() || eng == NULL) {
         kshell_printf("ring: SKIP: Intel MMIO not mapped\n");
         return KSHELL_OK;
     }
@@ -3087,7 +3232,35 @@ int gpu_intel_ringtest(void)
 
     kshell_printf("ring: forcewake ok (ack 1 after %u us)\n", (unsigned)ack_us);
 
-    return gpu_intel_ringtest_batch();
+    return gpu_intel_ringtest_submit(eng, false);
+}
+
+int gpu_intel_ringtest_blit(void)
+{
+    k_u32_t ack_us = 0u;
+    int rc;
+    const struct gpu_intel_engine_regs *eng = gpu_intel_engine(GPU_INTEL_ENGINE_BCS);
+
+    if (g_gpu_intel.common.probe_result != GPU_PROBE_OK &&
+        g_gpu_intel.common.probe_result != GPU_PROBE_DEGRADED) {
+        kshell_printf("ring: SKIP: no blitter on this machine\n");
+        return KSHELL_OK;
+    }
+
+    if (!gpu_intel_mmio_ready() || eng == NULL) {
+        kshell_printf("ring: SKIP: no blitter on this machine\n");
+        return KSHELL_OK;
+    }
+
+    rc = gpu_intel_forcewake_render(&ack_us);
+    if (rc != 0) {
+        kshell_printf("ring: SKIP: forcewake refused: rc=%d\n", rc);
+        return KSHELL_OK;
+    }
+
+    kshell_printf("ring: forcewake ok (ack 1 after %u us)\n", (unsigned)ack_us);
+
+    return gpu_intel_ringtest_submit(eng, true);
 }
 
 int gpu_intel_command(int argc, char **argv)

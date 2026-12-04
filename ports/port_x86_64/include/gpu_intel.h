@@ -114,9 +114,108 @@ void gpu_intel_test_mock_gtt_clear(void);
  * KERR_* on honest refusal (no MMIO, timeout). */
 int gpu_intel_forcewake_render(k_u32_t *ack_us);
 
+/*
+ * Engine selection for Gen8 execlists submission. The engine is chosen by the
+ * EXECLIST_SUBMITPORT MMIO address (not by a field in the context descriptor);
+ * the LRC image layout is the same, the ring/MMIO registers differ.
+ *
+ * Register facts from i915 intel_engine_regs.h (GPL-2.0, Linux v6.12):
+ *   RING_TAIL(base)=base+0x30, RING_HEAD=+0x34, RING_START=+0x38,
+ *   RING_CTL=+0x3C, RING_HWS_PGA=+0x80, RING_MI_MODE=+0x9C,
+ *   RING_EXECLIST_STATUS(base)=base+0x234, EXECLIST_SUBMITPORT=base+0x230.
+ * Base addresses (Gen8/Gen9): RCS/Render 0x2000, BCS/Blitter 0x22000
+ * (intel_engine_regs.h: RENDER_RING_BASE/BLT_RING_BASE; PRM Vol2c registers
+ * EXECLIST_SUBMITPORT_RCSUNIT 0x2230h, EXECLIST_SUBMITPORT_BCSUNIT 0x22230h).
+ *
+ * The metal dump of this Kaby Lake-R (8086:5917, rev 07) confirms:
+ *   RCS 0x2030/34/38/3C = 0x988/0x988/0xffffc000/0x00000000 (RING_CTL off)
+ *   BCS 0x12030/34/38/3C = 0x88/0x88/0xfffe0000/0x00000000 (RING_CTL off)
+ * The BCS offsets in that dump are written as 0x12030 in the problem text;
+ * i915/PRM place BCS ring at 0x22000+0x30. We use the i915/PRM-confirmed
+ * 0x22000 base and cite it; the key fact is RING_CTL==0 (execlists), which
+ * both addresses agree on.
+ */
+enum gpu_intel_engine_id {
+    GPU_INTEL_ENGINE_RCS = 0, /* render */
+    GPU_INTEL_ENGINE_BCS = 1, /* blitter */
+};
+
+struct gpu_intel_engine_regs {
+    const char *name;
+    k_u32_t ring_base; /* MMIO base, e.g. 0x2000 RCS, 0x22000 BCS */
+    k_u32_t execlist_submitport;
+    k_u32_t execlist_status;
+};
+
+/* The two engines this strip knows about. Pure data, testable on host. */
+const struct gpu_intel_engine_regs *gpu_intel_engine(enum gpu_intel_engine_id id);
+
 /* The metal ring diagnostic: forcewake + (when the path is confirmed) a
  * batch that writes a scratch value through the GPU. Prints its own lines. */
 int gpu_intel_ringtest(void);
+
+/* Blitter ring diagnostic: XY_COLOR_BLT fill + MI_STORE_DATA_IMM fence. */
+int gpu_intel_ringtest_blit(void);
+
+/*
+ * XY_COLOR_BLT (Gen8/Gen9, BCS). Opcode facts from i915 intel_gpu_commands.h
+ * (GPL-2.0, Linux v6.12): XY_COLOR_BLT_CMD = 2<<29 | 0x50<<22; length field is
+ * bits 0-7 = dword count minus 2, so 6 dwords => length 4. Write masks in DW0:
+ * WRITE_RGB bit 20, WRITE_ALPHA bit 21 (i915: BLT_WRITE_RGB/BLT_WRITE_A).
+ *
+ * Dword layout (i915 simple blitter / PRM Vol1 Part5 SNB BLT field defs,
+ * carried forward; Gen8 uses 64-bit addresses but a GGTT-offset dword is
+ * accepted when the high dword is 0 in the legacy 6-dword form we use here):
+ *   DW0: BR00 - opcode(31:29 client,28:22 op,21:20 write,7:0 len-2)
+ *   DW1: BR13 - 31 solid-pattern? 30 clip 25:24 color-depth 23:16 ROP 15:0 pitch
+ *   DW2: BR22 - 31:16 dst Y1 15:0 dst X1
+ *   DW3: BR23 - 31:16 dst Y2 15:0 dst X2 (exclusive)
+ *   DW4: BR09 - destination GGTT/base address (low 32 bits)
+ *   DW5: BR16 - solid color
+ *
+ * Field provenance (the problem asked for BR13/BR22/BR23/BR09; PRM names):
+ *   BR13 "BLT Raster OP, Control, and Destination Pitch" (SNB PRM Vol1 Pt5
+ *         1.10.9; BDW PRM Vol10 BR13): pitch[15:0], ROP/raster-op[23:16],
+ *         color depth[25:24] (00 8bpp, 01 565, 10 1555, 11 32bpp), byte mask
+ *         and other control bits above. The problem text labels "rop" as BR09;
+ *         PRM names BR09 as Destination Address (1.10.6) - ROP lives in BR13.
+ *         TODO(PRM): confirm Gen8/KBL BR13 bit positions against KBL PRM Vol10
+ *         Copy Engine; the SNB/BDW field positions above match i915 usage.
+ *   BR22 dst X1/Y1, BR23 dst X2/Y2: coordinate dwords in XY_COLOR_BLT layout
+ *         (SNB PRM 1.9.8/command layout; i915simple i915_blit.c). TODO(PRM):
+ *         confirm BR22/BR23 register-name mapping in Gen8 PRM Vol10.
+ *   BR09 "Destination Address" (SNB PRM 1.10.6; BDW PRM Vol10 BR09/BR27):
+ *         holds destination base address. TODO(PRM): Gen8 48-bit address uses
+ *         BR09(low)+BR27(high); this strip uses a 32-bit GGTT offset in DW4.
+ */
+#define GPU_INTEL_XY_COLOR_BLT_CMD (0x2u << 29 | 0x50u << 22)
+#define GPU_INTEL_XY_COLOR_BLT_LEN 4u /* 6 dwords - 2 */
+#define GPU_INTEL_BLT_WRITE_RGB (1u << 20)
+#define GPU_INTEL_BLT_WRITE_ALPHA (1u << 21)
+#define GPU_INTEL_BLT_WRITE_RGBA (GPU_INTEL_BLT_WRITE_RGB | GPU_INTEL_BLT_WRITE_ALPHA)
+
+/* BR13 color depth field (bits 25:24), per SNB PRM 1.10.9 / i915 BLT_DEPTH_*. */
+#define GPU_INTEL_BLT_DEPTH_8 0u
+#define GPU_INTEL_BLT_DEPTH_16_565 1u
+#define GPU_INTEL_BLT_DEPTH_16_1555 2u
+#define GPU_INTEL_BLT_DEPTH_32 3u
+
+/* ROP (BR13 bits 23:16). 0xF0 = PATCOPY, common for solid fills. */
+#define GPU_INTEL_BLT_ROP_PATCOPY 0xF0u
+
+/* Number of dwords emitted by gpu_intel_blt_build_color_fill. */
+#define GPU_INTEL_XY_COLOR_BLT_DWORDS 6u
+
+/*
+ * Build a 6-dword XY_COLOR_BLT into out[0..5]. Pure: no MMIO, no allocation.
+ * dst_gtt is a GGTT byte offset (32-bit, page-aligned for surfaces but the
+ * command takes a byte address). dst_pitch is bytes per scanline. Coordinates
+ * are inclusive-exclusive (X2/Y2 exclusive) as per BLT convention.
+ * Returns the number of dwords written (6) or 0 on invalid args.
+ */
+k_u32_t gpu_intel_blt_build_color_fill(k_u32_t out[GPU_INTEL_XY_COLOR_BLT_DWORDS], k_u32_t dst_gtt,
+                                       k_u16_t dst_pitch, k_u16_t x1, k_u16_t y1, k_u16_t x2,
+                                       k_u16_t y2, k_u32_t color, k_u8_t depth_code);
 
 /* Optional subcommands for the shared `gpu` command. */
 int gpu_intel_command(int argc, char **argv);
