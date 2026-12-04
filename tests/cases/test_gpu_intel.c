@@ -11,6 +11,7 @@
 
 #include "gpu_intel.h"
 #include "gpu_intel_ggtt.h"
+#include "kernel/errno.h"
 #include "kernel/fb_ops.h"
 #include "port_x86_64.h"
 #include "port_x86_64_pci.h"
@@ -77,6 +78,8 @@ void port_x86_64_pci_enable(const struct port_x86_64_pci_device *device, k_u16_t
     (void)bits;
 }
 
+static k_u64_t s_cpu_hz;
+
 const struct port_x86_64_info *port_x86_64_info(void) __attribute__((weak));
 
 const struct port_x86_64_info *port_x86_64_info(void)
@@ -84,6 +87,7 @@ const struct port_x86_64_info *port_x86_64_info(void)
     static struct port_x86_64_info info;
 
     memset(&info, 0, sizeof(info));
+    info.cpu_hz = s_cpu_hz;
     return &info;
 }
 
@@ -674,6 +678,43 @@ static void test_blt_color_fill_descriptor(void)
                     0u); /* bad depth */
 }
 
+/* Forward declarations: the test hooks live in gpu_intel.c (host test build). */
+void gpu_intel_test_set_mmio(volatile k_u32_t *regs);
+void gpu_intel_test_clear_mmio(void);
+
+static void test_forcewake_silent_device_times_out(void)
+{
+    /* A device that never answers: all registers read as zero, ack bit never
+     * set. gpu_intel_forcewake_render must return KERR_TIMEOUT (bounded), not
+     * spin forever. This is the "device silent" case named in the hang fix. */
+    enum { MMIO_U32 = (GPU_INTEL_FORCEWAKE_RENDER / 4u) + 1u };
+    static volatile k_u32_t regs[MMIO_U32];
+    k_u32_t ack_us = 999u;
+    int rc;
+
+    memset((void *)regs, 0, sizeof(regs));
+    gpu_intel_test_set_mmio(regs);
+
+    /* Path 1: no calibrated TSC (cpu_hz==0) -> hard spin cap bounds the wait. */
+    s_cpu_hz = 0u;
+    rc = gpu_intel_forcewake_render(&ack_us);
+    KT_CHECK_INT_EQ(rc, KERR_TIMEOUT);
+
+    /* Path 2: calibrated TSC -> deadline bounds the wait. */
+    s_cpu_hz = 2000000000ull;
+    ack_us = 999u;
+    rc = gpu_intel_forcewake_render(&ack_us);
+    KT_CHECK_INT_EQ(rc, KERR_TIMEOUT);
+
+    /* No MMIO mapped: must refuse, not read. */
+    gpu_intel_test_clear_mmio();
+    ack_us = 999u;
+    rc = gpu_intel_forcewake_render(&ack_us);
+    KT_CHECK_INT_EQ(rc, KERR_NOTSUP);
+
+    s_cpu_hz = 0u;
+}
+
 void test_gpu_intel(void)
 {
     test_laptop_identity();
@@ -690,4 +731,5 @@ void test_gpu_intel(void)
     test_two_sources_alternate_keep_slots();
     test_engine_table();
     test_blt_color_fill_descriptor();
+    test_forcewake_silent_device_times_out();
 }
