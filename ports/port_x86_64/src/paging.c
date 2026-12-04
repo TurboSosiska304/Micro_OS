@@ -140,6 +140,14 @@ static bool g_mtrr_on;
 
 #define USER_PD_FIRST ((PORT_X86_64_USER_BASE >> 21) & (TABLE_ENTRIES - 1u))
 #define USER_PD_COUNT ((PORT_X86_64_USER_LIMIT - PORT_X86_64_USER_BASE) >> 21)
+#define LIBC_PD_FIRST ((PORT_X86_64_LIBC_BASE >> 21) & (TABLE_ENTRIES - 1u))
+#define LIBC_PD_COUNT ((PORT_X86_64_LIBC_LIMIT - PORT_X86_64_LIBC_BASE) >> 21)
+
+static bool user_or_libc_vaddr(k_u64_t vaddr)
+{
+    return (vaddr >= PORT_X86_64_USER_BASE && vaddr < PORT_X86_64_USER_LIMIT) ||
+           (vaddr >= PORT_X86_64_LIBC_BASE && vaddr < PORT_X86_64_LIBC_LIMIT);
+}
 #define USER_FRAME_COUNT ((PORT_X86_64_USER_LIMIT - PORT_X86_64_USER_BASE) / PAGE_SIZE)
 
 /*
@@ -455,24 +463,30 @@ static bool frame_scan_users(k_u64_t frame, k_u32_t *out_pid, k_u64_t *out_cr3)
         if (pd == NULL) {
             continue;
         }
-        for (pd_index = 0; pd_index < USER_PD_COUNT; pd_index++) {
-            k_u64_t pde = pd[USER_PD_FIRST + pd_index];
-            k_u64_t *pt;
-            k_u32_t pt_index;
+        {
+            k_u32_t ranges[2][2] = {{USER_PD_FIRST, USER_PD_COUNT}, {LIBC_PD_FIRST, LIBC_PD_COUNT}};
+            for (int ri = 0; ri < 2; ri++) {
+                k_u32_t rfirst = ranges[ri][0], rcount = ranges[ri][1];
+                for (pd_index = 0; pd_index < rcount; pd_index++) {
+                    k_u64_t pde = pd[rfirst + pd_index];
+                    k_u64_t *pt;
+                    k_u32_t pt_index;
 
-            if ((pde & PTE_PRESENT) == 0 || (pde & PTE_PAGE_SIZE) != 0) {
-                continue;
-            }
-            pt = table_entry(pde);
-            for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
-                if ((pt[pt_index] & PTE_PRESENT) != 0 && (pt[pt_index] & PTE_ADDRESS) == frame) {
-                    if (out_pid != NULL) {
-                        *out_pid = t->pid;
+                    if ((pde & PTE_PRESENT) == 0 || (pde & PTE_PAGE_SIZE) != 0) {
+                        continue;
                     }
-                    if (out_cr3 != NULL) {
-                        *out_cr3 = cr3;
+                    pt = table_entry(pde);
+                    for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
+                        if ((pt[pt_index] & PTE_PRESENT) != 0 && (pt[pt_index] & PTE_ADDRESS) == frame) {
+                            if (out_pid != NULL) {
+                                *out_pid = t->pid;
+                            }
+                            if (out_cr3 != NULL) {
+                                *out_cr3 = cr3;
+                            }
+                            return true;
+                        }
                     }
-                    return true;
                 }
             }
         }
@@ -1262,6 +1276,9 @@ k_u64_t port_x86_64_paging_space_create(void)
     for (index = 0; index < USER_PD_COUNT; index++) {
         pd[USER_PD_FIRST + index] = 0;
     }
+    for (index = 0; index < LIBC_PD_COUNT; index++) {
+        pd[LIBC_PD_FIRST + index] = 0;
+    }
 
     /*
      * The user bit is checked at every level of the walk, not only at the
@@ -1347,59 +1364,65 @@ k_u64_t port_x86_64_paging_space_clone(k_u64_t parent_cr3, k_u32_t *out_shared)
      */
     k_port_enter_critical();
 
-    for (pd_index = 0; pd_index < USER_PD_COUNT; pd_index++) {
-        k_u64_t *parent_pt = space_pt(parent_cr3, USER_PD_FIRST + pd_index);
-        k_u64_t *child_pt;
-        k_u32_t pt_index;
+    {
+        k_u32_t ranges[2][2] = {{USER_PD_FIRST, USER_PD_COUNT}, {LIBC_PD_FIRST, LIBC_PD_COUNT}};
+        for (int ri = 0; ri < 2; ri++) {
+            k_u32_t rfirst = ranges[ri][0], rcount = ranges[ri][1];
+            for (pd_index = 0; pd_index < rcount; pd_index++) {
+                k_u64_t *parent_pt = space_pt(parent_cr3, rfirst + pd_index);
+                k_u64_t *child_pt;
+                k_u32_t pt_index;
 
-        if (parent_pt == NULL) {
-            continue;
-        }
+                if (parent_pt == NULL) {
+                    continue;
+                }
 
-        child_pt = page_pool_take(false);
-        if (child_pt == NULL) {
-            k_port_exit_critical();
-            port_x86_64_paging_space_destroy(child_cr3);
-            return 0;
-        }
+                child_pt = page_pool_take(false);
+                if (child_pt == NULL) {
+                    k_port_exit_critical();
+                    port_x86_64_paging_space_destroy(child_cr3);
+                    return 0;
+                }
 
-        /*
-         * The table of the parent is made the shared table first - the count
-         * of every frame and the copy-on-write mark - and the child gets it
-         * by the memcpy: one store per page instead of two, and no zeroing of
-         * a page that the copy fills.
-         */
-        for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
-            k_u64_t entry = parent_pt[pt_index];
+                /*
+                 * The table of the parent is made the shared table first - the count
+                 * of every frame and the copy-on-write mark - and the child gets it
+                 * by the memcpy: one store per page instead of two, and no zeroing of
+                 * a page that the copy fills.
+                 */
+                for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
+                    k_u64_t entry = parent_pt[pt_index];
 
-            if ((entry & PTE_PRESENT) == 0) {
-                continue;
+                    if ((entry & PTE_PRESENT) == 0) {
+                        continue;
+                    }
+
+                    /* The frame is shared by the two spaces, even when it is the text:
+                     * the last space to leave it is the one that releases it. */
+                    frame_ref_locked(entry & PTE_ADDRESS);
+                    shared++;
+
+                    /*
+                     * Only a page that was writable becomes copy-on-write. The text
+                     * of a program is read-only before the fork, and a fork does not
+                     * change that: clearing a bit it did not have and marking the
+                     * page COW would turn the first write into a private writable
+                     * copy, and a program could then rewrite its own code (the W^X
+                     * rule of ADR 0007).
+                     */
+                    if ((entry & PTE_WRITABLE) != 0) {
+                        /* The complement has to be 64 bits wide: a `~PTE_WRITABLE` of
+                         * the 32-bit constant is zero-extended and takes the NX bit
+                         * of the entry with it. */
+                        parent_pt[pt_index] = (entry & ~(k_u64_t)PTE_WRITABLE) | PTE_COW;
+                    }
+                }
+
+                memcpy(child_pt, parent_pt, PAGE_SIZE);
+                child_pd[rfirst + pd_index] =
+                    page_phys(child_pt) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
             }
-
-            /* The frame is shared by the two spaces, even when it is the text:
-             * the last space to leave it is the one that releases it. */
-            frame_ref_locked(entry & PTE_ADDRESS);
-            shared++;
-
-            /*
-             * Only a page that was writable becomes copy-on-write. The text
-             * of a program is read-only before the fork, and a fork does not
-             * change that: clearing a bit it did not have and marking the
-             * page COW would turn the first write into a private writable
-             * copy, and a program could then rewrite its own code (the W^X
-             * rule of ADR 0007).
-             */
-            if ((entry & PTE_WRITABLE) != 0) {
-                /* The complement has to be 64 bits wide: a `~PTE_WRITABLE` of
-                 * the 32-bit constant is zero-extended and takes the NX bit
-                 * of the entry with it. */
-                parent_pt[pt_index] = (entry & ~(k_u64_t)PTE_WRITABLE) | PTE_COW;
-            }
         }
-
-        memcpy(child_pt, parent_pt, PAGE_SIZE);
-        child_pd[USER_PD_FIRST + pd_index] =
-            page_phys(child_pt) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
     }
 
     k_port_exit_critical();
@@ -1485,19 +1508,25 @@ void port_x86_64_paging_space_destroy(k_u64_t cr3)
      */
     k_port_enter_critical();
 
-    for (pd_index = 0; pd_index < USER_PD_COUNT; pd_index++) {
-        if ((pd[USER_PD_FIRST + pd_index] & PTE_PRESENT) != 0 &&
-            (pd[USER_PD_FIRST + pd_index] & PTE_PAGE_SIZE) == 0) {
-            k_u64_t *pt = table_entry(pd[USER_PD_FIRST + pd_index]);
-            k_u32_t pt_index;
+    {
+        k_u32_t ranges[2][2] = {{USER_PD_FIRST, USER_PD_COUNT}, {LIBC_PD_FIRST, LIBC_PD_COUNT}};
+        for (int ri = 0; ri < 2; ri++) {
+            k_u32_t rfirst = ranges[ri][0], rcount = ranges[ri][1];
+            for (pd_index = 0; pd_index < rcount; pd_index++) {
+                if ((pd[rfirst + pd_index] & PTE_PRESENT) != 0 &&
+                    (pd[rfirst + pd_index] & PTE_PAGE_SIZE) == 0) {
+                    k_u64_t *pt = table_entry(pd[rfirst + pd_index]);
+                    k_u32_t pt_index;
 
-            for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
-                if ((pt[pt_index] & PTE_PRESENT) != 0) {
-                    frame_release_locked(pt[pt_index] & PTE_ADDRESS);
+                    for (pt_index = 0; pt_index < TABLE_ENTRIES; pt_index++) {
+                        if ((pt[pt_index] & PTE_PRESENT) != 0) {
+                            frame_release_locked(pt[pt_index] & PTE_ADDRESS);
+                        }
+                    }
+
+                    page_pool_free(pt);
                 }
             }
-
-            page_pool_free(pt);
         }
     }
 
@@ -1541,7 +1570,7 @@ int port_x86_64_paging_map_user(k_u64_t cr3, k_u64_t vaddr, k_u64_t paddr, k_siz
         k_u64_t pt_index;
         k_u64_t *pt;
 
-        if (virtual_address < PORT_X86_64_USER_BASE || virtual_address >= PORT_X86_64_USER_LIMIT) {
+        if (!user_or_libc_vaddr(virtual_address)) {
             rc = -1;
             break;
         }
@@ -1606,7 +1635,7 @@ int port_x86_64_paging_allow_kernel_write(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t new_frame;
     int rc = 0;
 
-    if (vaddr < PORT_X86_64_USER_BASE || vaddr >= PORT_X86_64_USER_LIMIT) {
+    if (!user_or_libc_vaddr(vaddr)) {
         return 0;
     }
 
@@ -1688,7 +1717,7 @@ bool port_x86_64_paging_page_writable(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t *pt;
     k_u64_t entry;
 
-    if (vaddr < PORT_X86_64_USER_BASE || vaddr >= PORT_X86_64_USER_LIMIT) {
+    if (!user_or_libc_vaddr(vaddr)) {
         return false;
     }
 
@@ -1725,7 +1754,7 @@ bool port_x86_64_paging_page_private(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t new_frame;
     bool rc = false;
 
-    if (vaddr < PORT_X86_64_USER_BASE || vaddr >= PORT_X86_64_USER_LIMIT) {
+    if (!user_or_libc_vaddr(vaddr)) {
         return false;
     }
 
@@ -1770,7 +1799,7 @@ void port_x86_64_paging_unmap_page(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t *pt;
     k_u64_t entry;
 
-    if (vaddr < PORT_X86_64_USER_BASE || vaddr >= PORT_X86_64_USER_LIMIT) {
+    if (!user_or_libc_vaddr(vaddr)) {
         return;
     }
 
@@ -1831,7 +1860,7 @@ void *port_x86_64_paging_phys(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t *pt;
     k_u64_t entry;
 
-    if (vaddr < PORT_X86_64_USER_BASE || vaddr >= PORT_X86_64_USER_LIMIT) {
+    if (!user_or_libc_vaddr(vaddr)) {
         return NULL;
     }
 
@@ -1863,7 +1892,7 @@ k_u64_t port_x86_64_dma_phys(const void *buffer)
     k_u64_t address = (k_u64_t)(uintptr_t)buffer;
     void *frame;
 
-    if (address >= PORT_X86_64_USER_BASE && address < PORT_X86_64_USER_LIMIT) {
+    if (user_or_libc_vaddr(address)) {
         frame = port_x86_64_paging_phys(port_x86_64_current_cr3(),
                                         address & ~(k_u64_t)(PAGE_SIZE - 1u));
 
@@ -1894,7 +1923,7 @@ int port_x86_64_paging_handle_cow(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t new_frame;
     int rc = 0;
 
-    if (vaddr < PORT_X86_64_USER_BASE || vaddr >= PORT_X86_64_USER_LIMIT) {
+    if (!user_or_libc_vaddr(vaddr)) {
         return 0;
     }
 
@@ -1959,7 +1988,8 @@ static k_u64_t *kernel_low_pt(k_u64_t vaddr)
     k_u32_t page;
 
     if (vaddr >= PORT_X86_64_IDENTITY_LIMIT ||
-        (index >= USER_PD_FIRST && index < USER_PD_FIRST + USER_PD_COUNT)) {
+        (index >= USER_PD_FIRST && index < USER_PD_FIRST + USER_PD_COUNT) ||
+        (index >= LIBC_PD_FIRST && index < LIBC_PD_FIRST + LIBC_PD_COUNT)) {
         return NULL;
     }
 
@@ -2053,7 +2083,8 @@ void port_x86_64_paging_space_sync_kernel(k_u64_t cr3, k_u64_t vaddr)
     k_u64_t *pd;
 
     if (cr3 == 0 || vaddr >= PORT_X86_64_IDENTITY_LIMIT || index == 0u ||
-        (index >= USER_PD_FIRST && index < USER_PD_FIRST + USER_PD_COUNT)) {
+        (index >= USER_PD_FIRST && index < USER_PD_FIRST + USER_PD_COUNT) ||
+        (index >= LIBC_PD_FIRST && index < LIBC_PD_FIRST + LIBC_PD_COUNT)) {
         return;
     }
 

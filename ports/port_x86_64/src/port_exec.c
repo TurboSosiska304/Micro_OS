@@ -28,6 +28,7 @@
 #include "kernel/console.h"
 #include "kernel/tty.h"
 #include "kernel/errno.h"
+#include "kernel/kmm.h"
 #include "kernel/ksys.h"
 #include "kernel/log.h"
 #include "kernel/mm.h"
@@ -36,6 +37,7 @@
 #include "kernel/port/time.h"
 #include "kernel/signal.h"
 #include "kernel/task.h"
+#include "kernel/vfs.h"
 #include "port_x86_64.h"
 #include "port_x86_64_task.h"
 
@@ -587,8 +589,13 @@ bool k_port_exec_contains(const void *ptr, k_size_t size)
         return range_refused(start, size);
     }
 
-    if (start < PORT_EXEC_BASE || end > PORT_EXEC_LIMIT) {
-        return range_refused(start, size);
+    {
+        bool in_prog = (start >= PORT_EXEC_BASE && end <= PORT_EXEC_LIMIT);
+        bool in_libc = (start >= PORT_X86_64_LIBC_BASE && end <= PORT_X86_64_LIBC_LIMIT);
+
+        if (!in_prog && !in_libc) {
+            return range_refused(start, size);
+        }
     }
 
     /*
@@ -727,6 +734,567 @@ int k_port_fork_copy(struct task *child)
 }
 
 /*
+ * --- MOX2 dynamic libc (ADR 0061) ------------------------------------------
+ *
+ * libc.mox is loaded once: its text/ro pages are shared physical frames
+ * mapped at the same VA in every address space, and its data/bss is a private
+ * copy per task. The export table is kept for eager symbol resolution.
+ */
+#define PORT_LIBC_PATH "/lib/libc.mox"
+#define PORT_LIBC_ABI 1u
+
+struct port_libc_export {
+    k_u32_t name_off;
+    k_u32_t value;
+    k_u32_t size;
+    k_u32_t flags;
+};
+
+struct port_libc_cache {
+    bool loaded;
+    bool tried;
+    int load_rc; /* 0 ok, negative KERR_* */
+    k_u32_t abi;
+    k_u32_t text_base;
+    k_u32_t text_vaddr;
+    k_u32_t data_vaddr;
+    k_u32_t text_size;
+    k_u32_t data_size;
+    k_u32_t bss_size;
+    k_u32_t export_cnt;
+    struct port_libc_export *exports;
+    char *strtab;
+    k_u32_t strtab_size;
+    k_u64_t *text_phys; /* one paddr per 4K page */
+    k_u32_t text_pages;
+    k_u8_t *data_template;
+};
+
+static struct port_libc_cache g_libc;
+
+static k_u32_t libc_read_u32(const void *data, k_size_t offset)
+{
+    const k_u8_t *b = (const k_u8_t *)data + offset;
+    return (k_u32_t)b[0] | ((k_u32_t)b[1] << 8) | ((k_u32_t)b[2] << 16) | ((k_u32_t)b[3] << 24);
+}
+
+static const char *libc_str(const struct port_libc_cache *libc, k_u32_t off)
+{
+    if (libc == NULL || libc->strtab == NULL || off >= libc->strtab_size) {
+        return NULL;
+    }
+    return libc->strtab + off;
+}
+
+static const struct port_libc_export *libc_find(const struct port_libc_cache *libc, const char *name)
+{
+    k_u32_t lo = 0;
+    k_u32_t hi;
+
+    if (libc == NULL || name == NULL || libc->exports == NULL) {
+        return NULL;
+    }
+
+    hi = libc->export_cnt;
+    while (lo < hi) {
+        k_u32_t mid = lo + (hi - lo) / 2u;
+        const char *n = libc_str(libc, libc->exports[mid].name_off);
+        int cmp;
+
+        if (n == NULL) {
+            return NULL;
+        }
+
+        cmp = strcmp(n, name);
+        if (cmp == 0) {
+            return &libc->exports[mid];
+        }
+        if (cmp < 0) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+
+    return NULL;
+}
+
+static void libc_cache_reset(struct port_libc_cache *libc)
+{
+    if (libc == NULL) {
+        return;
+    }
+
+    if (libc->exports != NULL) {
+        kmm_free(libc->exports);
+    }
+    if (libc->strtab != NULL) {
+        kmm_free(libc->strtab);
+    }
+    if (libc->data_template != NULL) {
+        kmm_free(libc->data_template);
+    }
+    if (libc->text_phys != NULL) {
+        k_u32_t i;
+        for (i = 0; i < libc->text_pages; i++) {
+            if (libc->text_phys[i] != 0) {
+                port_x86_64_frame_release(libc->text_phys[i]);
+            }
+        }
+        kmm_free(libc->text_phys);
+    }
+    memset(libc, 0, sizeof(*libc));
+}
+
+static int libc_cache_load(void)
+{
+    struct vfs_stat st;
+    struct vfs_file file;
+    _Alignas(8) k_u8_t file_data[VFS_FILE_DATA_SIZE];
+    k_u8_t *buf = NULL;
+    k_size_t got;
+    struct k_exec_image img;
+    k_u32_t eoff;
+    k_u32_t soff;
+    k_u32_t i;
+    int rc;
+
+    if (g_libc.loaded) {
+        return 0;
+    }
+    if (g_libc.tried) {
+        return g_libc.load_rc;
+    }
+
+    g_libc.tried = true;
+    g_libc.load_rc = -KERR_NOENT;
+
+    rc = vfs_stat(PORT_LIBC_PATH, &st);
+    if (rc != 0) {
+        kwarn("exec: %s is missing; a dynamic program cannot run without it", PORT_LIBC_PATH);
+        g_libc.load_rc = -KERR_NOENT;
+        return g_libc.load_rc;
+    }
+
+    if (st.size < K_EXEC_V2_HEADER_SIZE || st.size > (k_u64_t)K_EXEC_MAX_IMAGE) {
+        kwarn("exec: %s has a bad size", PORT_LIBC_PATH);
+        g_libc.load_rc = -KERR_INVAL;
+        return g_libc.load_rc;
+    }
+
+    buf = (k_u8_t *)kmm_alloc((k_size_t)st.size, KMM_PRIORITY_SYSTEM);
+    if (buf == NULL) {
+        g_libc.load_rc = -KERR_NOMEM;
+        return g_libc.load_rc;
+    }
+
+    rc = vfs_open(PORT_LIBC_PATH, VFS_O_RDONLY, &file, file_data);
+    if (rc != 0) {
+        kmm_free(buf);
+        g_libc.load_rc = -KERR_NOENT;
+        return g_libc.load_rc;
+    }
+
+    got = 0;
+    while (got < (k_size_t)st.size) {
+        int count = vfs_read(&file, buf + got, (k_size_t)st.size - got);
+        if (count <= 0) {
+            vfs_close(&file);
+            kmm_free(buf);
+            g_libc.load_rc = -KERR_IO;
+            return g_libc.load_rc;
+        }
+        got += (k_size_t)count;
+    }
+    vfs_close(&file);
+
+    if (k_exec_parse(buf, got, &img) != 0 || !k_exec_is_mox2(&img) ||
+        (img.flags & K_EXEC_FLAG_LIB) == 0) {
+        kwarn("exec: %s is not a valid MOX2 libc image", PORT_LIBC_PATH);
+        kmm_free(buf);
+        g_libc.load_rc = -KERR_INVAL;
+        return g_libc.load_rc;
+    }
+
+    if (img.abi != PORT_LIBC_ABI) {
+        kwarn("exec: %s has abi %u, this kernel expects abi %u", PORT_LIBC_PATH,
+              (unsigned)img.abi, (unsigned)PORT_LIBC_ABI);
+        kmm_free(buf);
+        g_libc.load_rc = -KERR_INVAL;
+        return g_libc.load_rc;
+    }
+
+    g_libc.abi = img.abi;
+    g_libc.text_base = img.image_base;
+    g_libc.text_vaddr = img.text_vaddr;
+    g_libc.data_vaddr = img.data_vaddr;
+    g_libc.text_size = (k_u32_t)img.text_size;
+    g_libc.data_size = (k_u32_t)img.data_size;
+    g_libc.bss_size = (k_u32_t)img.bss_size;
+    g_libc.export_cnt = img.export_cnt;
+    g_libc.strtab_size = img.strtab_size;
+
+    if (g_libc.text_base == 0) {
+        g_libc.text_base = g_libc.text_vaddr & ~(PAGE_SIZE - 1u);
+    }
+
+    /* Copy strtab. */
+    if (img.strtab_size > 0) {
+        g_libc.strtab = (char *)kmm_alloc(img.strtab_size, KMM_PRIORITY_SYSTEM);
+        if (g_libc.strtab == NULL) {
+            kmm_free(buf);
+            g_libc.load_rc = -KERR_NOMEM;
+            return g_libc.load_rc;
+        }
+        memcpy(g_libc.strtab, buf + img.strtab_off, img.strtab_size);
+    }
+
+    /* Parse export table. */
+    if (img.export_cnt > 0) {
+        k_u32_t table_magic;
+        k_u32_t table_cnt;
+        k_u32_t ent_size;
+
+        eoff = img.export_off;
+        if (eoff + K_EXEC_MOXS_HDR_SIZE > got) {
+            kwarn("exec: %s export table is out of bounds", PORT_LIBC_PATH);
+            kmm_free(buf);
+            libc_cache_reset(&g_libc);
+            g_libc.tried = true;
+            g_libc.load_rc = -KERR_INVAL;
+            return g_libc.load_rc;
+        }
+        table_magic = libc_read_u32(buf, eoff);
+        table_cnt = libc_read_u32(buf, eoff + 4);
+        ent_size = libc_read_u32(buf, eoff + 8);
+        (void)table_cnt;
+        if (table_magic != K_EXEC_MOXS_MAGIC || ent_size < K_EXEC_EXPORT_ENT_SIZE) {
+            kwarn("exec: %s export table is bad (magic 0x%08x ent %u)", PORT_LIBC_PATH,
+                  (unsigned)table_magic, (unsigned)ent_size);
+            kmm_free(buf);
+            libc_cache_reset(&g_libc);
+            g_libc.tried = true;
+            g_libc.load_rc = -KERR_INVAL;
+            return g_libc.load_rc;
+        }
+
+        g_libc.exports = (struct port_libc_export *)kmm_alloc(
+            (k_size_t)img.export_cnt * sizeof(struct port_libc_export), KMM_PRIORITY_SYSTEM);
+        if (g_libc.exports == NULL) {
+            kmm_free(buf);
+            libc_cache_reset(&g_libc);
+            g_libc.tried = true;
+            g_libc.load_rc = -KERR_NOMEM;
+            return g_libc.load_rc;
+        }
+
+        for (i = 0; i < img.export_cnt; i++) {
+            k_u32_t eo = eoff + K_EXEC_MOXS_HDR_SIZE + i * ent_size;
+            if (eo + K_EXEC_EXPORT_ENT_SIZE > got) {
+                kwarn("exec: %s export %u is out of bounds", PORT_LIBC_PATH, (unsigned)i);
+                kmm_free(buf);
+                libc_cache_reset(&g_libc);
+                g_libc.tried = true;
+                g_libc.load_rc = -KERR_INVAL;
+                return g_libc.load_rc;
+            }
+            g_libc.exports[i].name_off = libc_read_u32(buf, eo);
+            g_libc.exports[i].value = libc_read_u32(buf, eo + 4);
+            g_libc.exports[i].size = libc_read_u32(buf, eo + 8);
+            g_libc.exports[i].flags = libc_read_u32(buf, eo + 12);
+            if (g_libc.exports[i].name_off >= g_libc.strtab_size) {
+                kwarn("exec: %s export %u has bad name offset", PORT_LIBC_PATH, (unsigned)i);
+                kmm_free(buf);
+                libc_cache_reset(&g_libc);
+                g_libc.tried = true;
+                g_libc.load_rc = -KERR_INVAL;
+                return g_libc.load_rc;
+            }
+        }
+    }
+
+    /* Keep text as shared physical frames. Map from text_base (image_base)
+     * so the MOX2 header sits at its VA and text follows at text_vaddr. */
+    {
+        k_u32_t text_span = (g_libc.text_vaddr - g_libc.text_base) + g_libc.text_size;
+        g_libc.text_pages = (k_u32_t)align_up(text_span, PAGE_SIZE) / PAGE_SIZE;
+        if (g_libc.text_pages > 0) {
+            g_libc.text_phys = (k_u64_t *)kmm_alloc((k_size_t)g_libc.text_pages * sizeof(k_u64_t),
+                                                    KMM_PRIORITY_SYSTEM);
+            if (g_libc.text_phys == NULL) {
+                kmm_free(buf);
+                libc_cache_reset(&g_libc);
+                g_libc.tried = true;
+                g_libc.load_rc = -KERR_NOMEM;
+                return g_libc.load_rc;
+            }
+            memset(g_libc.text_phys, 0, (k_size_t)g_libc.text_pages * sizeof(k_u64_t));
+            for (i = 0; i < g_libc.text_pages; i++) {
+                k_u64_t frame = port_x86_64_frame_alloc();
+                k_u8_t *dst;
+                k_u32_t off = i * PAGE_SIZE;
+                k_u32_t chunk = text_span > off ? text_span - off : 0;
+
+                if (frame == 0) {
+                    kmm_free(buf);
+                    libc_cache_reset(&g_libc);
+                    g_libc.tried = true;
+                    g_libc.load_rc = -KERR_NOMEM;
+                    return g_libc.load_rc;
+                }
+                g_libc.text_phys[i] = frame;
+                dst = (k_u8_t *)(uintptr_t)frame;
+                memset(dst, 0, PAGE_SIZE);
+                if (chunk > 0) {
+                    if (chunk > PAGE_SIZE) {
+                        chunk = PAGE_SIZE;
+                    }
+                    memcpy(dst, buf + off, chunk);
+                }
+            }
+        }
+    }
+
+    /* Keep data template for per-task copy. */
+    if (g_libc.data_size > 0) {
+        g_libc.data_template = (k_u8_t *)kmm_alloc(g_libc.data_size, KMM_PRIORITY_SYSTEM);
+        if (g_libc.data_template == NULL) {
+            kmm_free(buf);
+            libc_cache_reset(&g_libc);
+            g_libc.tried = true;
+            g_libc.load_rc = -KERR_NOMEM;
+            return g_libc.load_rc;
+        }
+        memcpy(g_libc.data_template, buf + img.data_file_off, g_libc.data_size);
+    }
+
+    (void)soff;
+
+    kmm_free(buf);
+    g_libc.loaded = true;
+    g_libc.load_rc = 0;
+    kinfo("x86-64: libc.mox loaded (abi %u, text %u, data %u, bss %u, exports %u)",
+          (unsigned)g_libc.abi, (unsigned)g_libc.text_size, (unsigned)g_libc.data_size,
+          (unsigned)g_libc.bss_size, (unsigned)g_libc.export_cnt);
+    return 0;
+}
+
+static int libc_map_into_space(k_u64_t space)
+{
+    k_u32_t i;
+    k_u32_t data_pages;
+    k_u64_t vaddr;
+
+    if (!g_libc.loaded) {
+        return -1;
+    }
+
+    /* Text: shared physical frames, RX. */
+    for (i = 0; i < g_libc.text_pages; i++) {
+        vaddr = (k_u64_t)g_libc.text_base + (k_u64_t)i * PAGE_SIZE;
+        if (port_x86_64_paging_phys(space, vaddr) != NULL) {
+            continue;
+        }
+        if (!port_x86_64_frame_hold(g_libc.text_phys[i])) {
+            kwarn("exec: libc text hold failed at 0x%lx", (unsigned long)vaddr);
+            return -1;
+        }
+        if (port_x86_64_paging_map_user(space, vaddr, g_libc.text_phys[i], PAGE_SIZE,
+                                        PORT_X86_64_PAGE_EXEC) != 0) {
+            port_x86_64_frame_release(g_libc.text_phys[i]);
+            kwarn("exec: libc text map failed at 0x%lx", (unsigned long)vaddr);
+            return -1;
+        }
+    }
+
+    /*
+     * Data and BSS are one private writable range of the task. The first
+     * data_size bytes come from the image; the rest of the range (the tail of
+     * the last data page and every BSS page) is zero. BSS starts at
+     * data_vaddr + data_size and may share a page with the data, so the range
+     * is mapped as one contiguous span — not as "data pages" followed by
+     * "bss pages" on a page boundary, which would leave the BSS tail of the
+     * last data page unmapped.
+     */
+    data_pages = (k_u32_t)align_up(g_libc.data_size + g_libc.bss_size, PAGE_SIZE) / PAGE_SIZE;
+    for (i = 0; i < data_pages; i++) {
+        k_u64_t frame = port_x86_64_frame_alloc();
+        k_u8_t *dst;
+        k_u32_t off = i * PAGE_SIZE;
+        k_u32_t chunk = 0;
+
+        vaddr = (k_u64_t)g_libc.data_vaddr + (k_u64_t)i * PAGE_SIZE;
+        if (frame == 0) {
+            kwarn("exec: libc data frame alloc failed");
+            return -1;
+        }
+        if (port_x86_64_paging_map_user(space, vaddr, frame, PAGE_SIZE,
+                                        PORT_X86_64_PAGE_WRITE) != 0) {
+            port_x86_64_frame_release(frame);
+            kwarn("exec: libc data map failed at 0x%lx", (unsigned long)vaddr);
+            return -1;
+        }
+        dst = (k_u8_t *)(uintptr_t)frame;
+        memset(dst, 0, PAGE_SIZE);
+        if (off < g_libc.data_size) {
+            chunk = g_libc.data_size - off;
+            if (chunk > PAGE_SIZE) {
+                chunk = PAGE_SIZE;
+            }
+            memcpy(dst, g_libc.data_template + off, chunk);
+        }
+    }
+
+    return 0;
+}
+
+static int mox2_write_u64(k_u64_t space, k_u64_t vaddr, k_u64_t value)
+{
+    k_u8_t *phys = (k_u8_t *)port_x86_64_paging_phys(space, vaddr & ~(k_u64_t)(PAGE_SIZE - 1u));
+    k_u32_t off = (k_u32_t)(vaddr & (PAGE_SIZE - 1u));
+    k_u8_t bytes[8];
+    k_u32_t i;
+
+    if (phys == NULL) {
+        /* Try to fault in demand-paged region. */
+        if (k_mm_fault(space, vaddr & ~(k_u64_t)(PAGE_SIZE - 1u), true) != 0) {
+            return -1;
+        }
+        phys = (k_u8_t *)port_x86_64_paging_phys(space, vaddr & ~(k_u64_t)(PAGE_SIZE - 1u));
+        if (phys == NULL) {
+            return -1;
+        }
+    }
+
+    for (i = 0; i < 8; i++) {
+        bytes[i] = (k_u8_t)((value >> (i * 8u)) & 0xFFu);
+    }
+
+    /* Handle cross-page write (unlikely but be correct). */
+    for (i = 0; i < 8; i++) {
+        k_u64_t va = vaddr + i;
+        k_u8_t *p = (k_u8_t *)port_x86_64_paging_phys(space, va & ~(k_u64_t)(PAGE_SIZE - 1u));
+        if (p == NULL) {
+            if (k_mm_fault(space, va & ~(k_u64_t)(PAGE_SIZE - 1u), true) != 0) {
+                return -1;
+            }
+            p = (k_u8_t *)port_x86_64_paging_phys(space, va & ~(k_u64_t)(PAGE_SIZE - 1u));
+            if (p == NULL) {
+                return -1;
+            }
+        }
+        p[va & (PAGE_SIZE - 1u)] = bytes[i];
+    }
+
+    (void)phys;
+    (void)off;
+    return 0;
+}
+
+static int mox2_apply_relocs(k_u64_t space, const struct k_exec_image *image, const k_u8_t *file_buf,
+                             k_size_t file_size)
+{
+    k_u32_t i;
+    k_u32_t hdr;
+    k_u32_t text_end;
+    k_u64_t t0;
+    k_u64_t t1;
+
+    if (image == NULL || !k_exec_is_mox2(image) || image->reloc_cnt == 0) {
+        return 0;
+    }
+    if (file_buf == NULL || image->reloc_off + (k_u64_t)image->reloc_cnt * K_EXEC_RELOC_ENT_SIZE >
+                                 file_size) {
+        kwarn("exec: MOX2 relocation table is out of bounds");
+        return -KERR_INVAL;
+    }
+
+    hdr = k_exec_header_size(image);
+    text_end = hdr + (k_u32_t)image->text_size;
+
+    t0 = port_rdtsc();
+
+    for (i = 0; i < image->reloc_cnt; i++) {
+        k_u32_t ro = image->reloc_off + i * K_EXEC_RELOC_ENT_SIZE;
+        k_u32_t off = libc_read_u32(file_buf, ro);
+        k_u32_t type = libc_read_u32(file_buf, ro + 4);
+        k_u32_t name_off = libc_read_u32(file_buf, ro + 8);
+        k_u32_t addend_u = libc_read_u32(file_buf, ro + 12);
+        k_i64_t addend = (k_i64_t)(k_i32_t)addend_u;
+        const char *sym_name = NULL;
+        k_u64_t value = 0;
+        k_u64_t target_vaddr;
+
+        if (type == K_EXEC_R_NONE) {
+            continue;
+        }
+
+        if (off < text_end) {
+            kwarn("exec: MOX2 reloc %u targets text (offset 0x%x) - W^X refuses", (unsigned)i,
+                  (unsigned)off);
+            return -KERR_INVAL;
+        }
+        {
+            k_u32_t logical = hdr + (k_u32_t)image->text_size + (k_u32_t)image->data_size + (k_u32_t)image->bss_size;
+            if (off + 8u > logical) {
+                kwarn("exec: MOX2 reloc %u target out of range (offset 0x%x)", (unsigned)i, (unsigned)off);
+                return -KERR_INVAL;
+            }
+        }
+
+        if (type == K_EXEC_R_RELATIVE) {
+            value = (k_u64_t)((k_i64_t)PORT_EXEC_BASE + addend);
+        } else if (type == K_EXEC_R_64 || type == K_EXEC_R_GLOB_DAT || type == K_EXEC_R_JUMP_SLOT) {
+            const struct port_libc_export *exp;
+
+            if (image->strtab_size == 0 || name_off >= image->strtab_size) {
+                kwarn("exec: MOX2 reloc %u has bad name offset", (unsigned)i);
+                return -KERR_INVAL;
+            }
+            sym_name = (const char *)file_buf + image->strtab_off + name_off;
+            /* Ensure name is terminated within strtab. */
+            {
+                k_u32_t maxn = image->strtab_size - name_off;
+                k_u32_t n = 0;
+                bool ok = false;
+                for (n = 0; n < maxn; n++) {
+                    if (sym_name[n] == '\0') { ok = true; break; }
+                }
+                if (!ok) {
+                    kwarn("exec: MOX2 reloc %u has unterminated symbol name", (unsigned)i);
+                    return -KERR_INVAL;
+                }
+            }
+
+            exp = libc_find(&g_libc, sym_name);
+            if (exp == NULL) {
+                kwarn("exec: missing symbol '%s' needed by '%s'", sym_name,
+                      image->path != NULL ? image->path : "program");
+                return -KERR_NOENT;
+            }
+            value = (k_u64_t)exp->value;
+            if (type == K_EXEC_R_64) {
+                value = (k_u64_t)((k_i64_t)value + addend);
+            }
+        } else {
+            kwarn("exec: MOX2 reloc %u has unsupported type %u", (unsigned)i, (unsigned)type);
+            return -KERR_INVAL;
+        }
+
+        target_vaddr = PORT_EXEC_BASE + (k_u64_t)off;
+        if (mox2_write_u64(space, target_vaddr, value) != 0) {
+            kwarn("exec: MOX2 reloc %u could not write 0x%x", (unsigned)i, (unsigned)off);
+            return -KERR_INVAL;
+        }
+    }
+
+    t1 = port_rdtsc();
+    kinfo("x86-64: MOX2 applied %u relocation(s) (%u us)", (unsigned)image->reloc_cnt,
+          (unsigned)fork_microseconds(t1 - t0));
+    return 0;
+}
+
+/*
  * Place an image in an address space of its own: the pages of the text and
  * the data, the stack, the restorer of a handler and the two vectors of the
  * entry, at the addresses the program will see. The answer is 0 with `start`
@@ -776,14 +1344,18 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
      * wrap of the counter, which is how a header that lies about its sizes
      * gets past a single check.
      */
-    source = (k_size_t)K_EXEC_HEADER_SIZE + image->text_size + image->data_size;
-    if (source < image->text_size || source < image->data_size || source > image->size) {
-        return -1;
-    }
+    {
+        k_size_t hdr = (k_size_t)k_exec_header_size(image);
+        k_size_t data_off = k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
 
-    if (image->entry < K_EXEC_HEADER_SIZE ||
-        image->entry >= (k_size_t)K_EXEC_HEADER_SIZE + image->text_size) {
-        return -1;
+        source = data_off + image->data_size;
+        if (source < image->text_size || source < image->data_size || source > image->size) {
+            return -1;
+        }
+
+        if (image->entry < hdr || image->entry >= hdr + image->text_size) {
+            return -1;
+        }
     }
 
     if (image->bss_size > K_EXEC_BSS_MAX) {
@@ -814,7 +1386,15 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
      * page cannot be both. program.ld pads the text to the boundary and the
      * port refuses an image that does not (ADR 0007, NX and W^X).
      */
-    text_end = (k_size_t)K_EXEC_HEADER_SIZE + image->text_size;
+    {
+        k_size_t hdr = (k_size_t)k_exec_header_size(image);
+        k_size_t data_off = k_exec_is_mox2(image) ? (k_size_t)image->data_file_off : hdr + image->text_size;
+        if (k_exec_is_mox2(image) && data_off != hdr + image->text_size) {
+            kerror("x86_64: MOX2 split layout not supported for in-memory exec");
+            return -1;
+        }
+        text_end = hdr + image->text_size;
+    }
     if ((text_end % PAGE_SIZE) != 0) {
         kerror("x86_64: the text of the image does not end on a page (%u bytes)",
                (unsigned)text_end);
@@ -966,6 +1546,72 @@ static int port_exec_place(const struct k_exec_image *image, char *const argv[],
 
         if (image->bss_size != 0 &&
             !space_zero(space, PORT_EXEC_BASE + (k_u64_t)source, image->bss_size)) {
+            goto fail;
+        }
+    }
+
+    /* MOX2 dynamic linking (ADR 0061): load libc, map it, apply relocs. */
+    if (k_exec_is_mox2(image) && image->reloc_cnt > 0) {
+        const k_u8_t *file_buf = (const k_u8_t *)image->data;
+        k_u8_t *tmp_buf = NULL;
+        k_size_t file_size = image->size;
+        int drc;
+
+        if (file_buf == NULL && image->path != NULL) {
+            struct vfs_stat st;
+            struct vfs_file f;
+            _Alignas(8) k_u8_t fdata[VFS_FILE_DATA_SIZE];
+            k_size_t got_bytes = 0;
+
+            if (vfs_stat(image->path, &st) == 0 && st.size > 0) {
+                tmp_buf = (k_u8_t *)kmm_alloc((k_size_t)st.size, KMM_PRIORITY_SYSTEM);
+                if (tmp_buf != NULL) {
+                    if (vfs_open(image->path, VFS_O_RDONLY, &f, fdata) == 0) {
+                        while (got_bytes < (k_size_t)st.size) {
+                            int c = vfs_read(&f, tmp_buf + got_bytes, (k_size_t)st.size - got_bytes);
+                            if (c <= 0) break;
+                            got_bytes += (k_size_t)c;
+                        }
+                        vfs_close(&f);
+                        if (got_bytes == (k_size_t)st.size) {
+                            file_buf = tmp_buf;
+                            file_size = got_bytes;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (file_buf == NULL) {
+            kwarn("exec: cannot read MOX2 relocations from '%s'",
+                  image->path != NULL ? image->path : "image");
+            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            goto fail;
+        }
+
+        drc = libc_cache_load();
+        if (drc != 0) {
+            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            goto fail;
+        }
+
+        if (image->abi != g_libc.abi) {
+            kwarn("exec: '%s' needs libc abi %u, but %s provides abi %u",
+                  image->path != NULL ? image->path : "program", (unsigned)image->abi,
+                  PORT_LIBC_PATH, (unsigned)g_libc.abi);
+            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            goto fail;
+        }
+
+        if (libc_map_into_space(space) != 0) {
+            kwarn("exec: cannot map %s into the program space", PORT_LIBC_PATH);
+            if (tmp_buf != NULL) kmm_free(tmp_buf);
+            goto fail;
+        }
+
+        drc = mox2_apply_relocs(space, image, file_buf, file_size);
+        if (tmp_buf != NULL) kmm_free(tmp_buf);
+        if (drc != 0) {
             goto fail;
         }
     }
