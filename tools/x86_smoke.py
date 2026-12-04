@@ -543,6 +543,10 @@ COMMANDS += ["mkdir /many"]
 COMMANDS += [f"write /many/f{index:02d} x" for index in range(MANY_FILES)]
 COMMANDS += ["ls /many", "tree /many", "rm -r /many"]
 
+# The GPU ring diagnostic: on a machine with no Intel GPU (QEMU) it must
+# refuse honestly with SKIP, not hang waiting for a device that is not there.
+COMMANDS += ["ringtest", "ringtest blit"]
+
 # The prompt of the shell. It is written in one call, so the log of another
 # task never splits it, and the answers can be separated by it.
 PROMPT = "microos> "
@@ -1731,6 +1735,20 @@ def check(output: str) -> list:
         "ulimit prints the limits of the task",
         all(word in limits for word in ("memory", "cpu", "fds")),
         limits,
+    )
+    # The GPU ring diagnostic: no Intel GPU in QEMU, so it must refuse
+    # honestly with SKIP and not hang waiting for a device that is not there.
+    ring = answer("ringtest")
+    expect(
+        "ringtest in QEMU prints SKIP, not a hang",
+        "SKIP" in ring and "FAIL" not in ring,
+        repr(ring[-200:]),
+    )
+    ring_blit = answer("ringtest blit")
+    expect(
+        "ringtest blit in QEMU prints SKIP, not a hang",
+        "SKIP" in ring_blit and "FAIL" not in ring_blit,
+        repr(ring_blit[-200:]),
     )
     # The volume is not part of the kernel image: the files were written by
     # the tool of the build, so a listing is the proof that the bytes are on a
