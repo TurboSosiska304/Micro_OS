@@ -200,6 +200,23 @@ class Machine:
                 break
         return text.decode("utf-8", errors="replace")
 
+    def sendkey(self, key: str) -> None:
+        self.monitor_command(f"sendkey {key}")
+
+    def type_text(self, text: str) -> None:
+        mapping = {
+            " ": "spc",
+            "/": "slash",
+            "-": "minus",
+            ".": "dot",
+            "_": "shift-minus",
+            ":": "shift-semicolon",
+        }
+        for ch in text:
+            key = mapping.get(ch, ch)
+            self.sendkey(key)
+            time.sleep(0.03)
+
     def picture(self, directory: str, name: str) -> Picture | None:
         path = os.path.join(directory, name)
         if os.path.exists(path):
@@ -325,7 +342,17 @@ def run_gate(loader: str, kernel: str, image: str, timeout: float, verbose: bool
             if not ok:
                 return checks
 
-            machine.serial.sendall(b"/bin/demo3d\n")
+            machine.serial.sendall(b"exec /bin/wm --empty\n")
+            ok = machine.wait_serial("wm: the desktop is up", timeout)
+            checks.append(("wm desktop", ok, "" if ok else machine.read_serial()[-300:]))
+            if not ok:
+                return checks
+            time.sleep(1.5)
+            machine.monitor_command("sendkey alt-t")
+            machine.wait_serial("wm: window term", 20.0)
+            time.sleep(1.0)
+            machine.type_text("/bin/demo3d")
+            machine.sendkey("ret")
 
             ready_pic = None
             shots: list[Picture] = []
@@ -361,7 +388,7 @@ def run_gate(loader: str, kernel: str, image: str, timeout: float, verbose: bool
                         shots.append(pic)
                     last_dump = now
 
-                if done_frames is not None and PROMPT in serial:
+                if done_frames is not None:
                     break
                 time.sleep(0.05)
 
@@ -409,11 +436,17 @@ def run_gate(loader: str, kernel: str, image: str, timeout: float, verbose: bool
                 f"{len(unique)} distinct frames",
             ))
 
-            # Deterministic frame 0 reference check.
+            # Deterministic frame 0 reference check. In window mode the render is
+            # cropped to the desk (panel at bottom), so compare the window region
+            # against the top of the golden.
             ref = load_ppm(GOLDEN)
             if ref is not None and ready_pic is not None:
-                ok_ref, detail = compare_crop(ready_pic, ref)
-                checks.append((f"frame 0 matches reference ({ref.width}x{ref.height} crop)", ok_ref, detail))
+                win_h = ready_pic.height - 24
+                crop_h = min(ref.height, win_h)
+                ref_crop = Picture(ref.width, crop_h, ref.pixels[: ref.width * crop_h * 3])
+                got_crop = Picture(ready_pic.width, crop_h, ready_pic.pixels[: ready_pic.width * crop_h * 3])
+                ok_ref, detail = compare_crop(got_crop, ref_crop)
+                checks.append((f"frame 0 matches reference ({ref.width}x{crop_h} crop)", ok_ref, detail))
             else:
                 reason = "no reference" if ref is None else "no ready frame"
                 checks.append(("frame 0 reference", ready_pic is not None, reason))
@@ -431,7 +464,19 @@ def run_gate(loader: str, kernel: str, image: str, timeout: float, verbose: bool
             ok2 = machine2.wait_serial(PROMPT, timeout)
             checks.append(("640x400 shell prompt", ok2, ""))
             if ok2:
-                machine2.serial.sendall(b"/bin/demo3d --size 640x400\n")
+                machine2.serial.sendall(b"exec /bin/wm --empty\n")
+                ok_wm2 = machine2.wait_serial("wm: the desktop is up", timeout)
+                if ok_wm2:
+                    time.sleep(1.5)
+                    machine2.monitor_command("sendkey alt-t")
+                    machine2.wait_serial("wm: window term", 20.0)
+                    time.sleep(1.0)
+                    machine2.type_text("/bin/demo3d --size 640x400")
+                    machine2.sendkey("ret")
+                else:
+                    checks.append(("640x400 wm", False, "wm not up"))
+                    machine2.close()
+                    return checks
                 done2_frames = None
                 done2_ms = None
                 done2_tri = None
@@ -446,7 +491,7 @@ def run_gate(loader: str, kernel: str, image: str, timeout: float, verbose: bool
                             done2_size = f"{m2.group(2)}x{m2.group(3)}"
                         done2_frames = int(m2.group(4))
                         done2_ms = int(m2.group(5))
-                    if done2_frames is not None and PROMPT in serial2:
+                    if done2_frames is not None:
                         break
                     time.sleep(0.05)
                 if verbose:

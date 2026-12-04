@@ -158,6 +158,20 @@ class Machine:
     def sendkey(self, key: str) -> None:
         self.monitor_command(f"sendkey {key}")
 
+    def type_text(self, text: str) -> None:
+        mapping = {
+            " ": "spc",
+            "/": "slash",
+            "-": "minus",
+            ".": "dot",
+            "_": "shift-minus",
+            ":": "shift-semicolon",
+        }
+        for ch in text:
+            key = mapping.get(ch, ch)
+            self.sendkey(key)
+            time.sleep(0.03)
+
     def picture(self, name: str = "screen.ppm") -> Picture | None:
         path = os.path.join(self.workdir, name)
         if os.path.exists(path):
@@ -257,7 +271,6 @@ def main() -> int:
     workdir = tempfile.mkdtemp(prefix="microos-photo-smoke-")
     image = os.path.join(workdir, "photo.img")
     jpeg_path = os.path.join(workdir, "photo.jpg")
-    # Use QEMU -vga std default size; the real size is checked from screendump.
     screen_w, screen_h = 1280, 800
     samples = make_test_jpeg(jpeg_path, screen_w, screen_h)
 
@@ -280,13 +293,23 @@ def main() -> int:
                 print(machine.read_serial())
             return 1
 
-        prompts_before = machine.read_serial().count(PROMPT)
-        machine.serial.sendall(b"photo /etc/photo.jpg\n")
+        machine.serial.sendall(b"exec /bin/wm --empty\n")
+        if not machine.wait_serial("wm: the desktop is up", args.timeout):
+            print("FAIL: wm not up", file=sys.stderr)
+            return 1
+        time.sleep(1.5)
+        machine.monitor_command("sendkey alt-t")
+        if not machine.wait_serial("wm: window term", 20.0):
+            print("FAIL: no terminal", file=sys.stderr)
+            return 1
+        time.sleep(1.0)
+
+        machine.type_text("photo /etc/photo.jpg")
+        machine.sendkey("ret")
         if not machine.wait_serial("photo: ", 120.0):
             print("FAIL: no photo timing line", file=sys.stderr)
             print(machine.read_serial()[-2000:], file=sys.stderr)
             return 1
-        # give it a moment to stabilize on screen
         time.sleep(1.0)
         pic = machine.picture("photo.ppm")
         if pic is None:
@@ -297,13 +320,8 @@ def main() -> int:
         if args.verbose:
             print(serial)
 
-        # Exit the program
         machine.sendkey("q")
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline:
-            if machine.read_serial().count(PROMPT) > prompts_before:
-                break
-            time.sleep(0.1)
+        time.sleep(1.0)
 
         print(f"screen: {pic.width}x{pic.height}")
         if pic.width != screen_w or pic.height != screen_h:
@@ -324,11 +342,27 @@ def main() -> int:
             print(f"FAIL: frame is empty/uniform color {first}", file=sys.stderr)
             ok = False
 
-        # Compare sampled quadrants
+        # Compare sampled quadrants inside the photo window (desk-sized, 0,0).
+        win_h = pic.height - 24
+        src_w, src_h = screen_w, screen_h
+        out_w, out_h = src_w, src_h
+        if out_w > pic.width or out_h > win_h:
+            sw = pic.width
+            sh = out_h * sw // out_w
+            if sh > win_h:
+                sh = win_h
+                sw = out_w * sh // out_h
+            out_w, out_h = sw, sh
+        off_x = (pic.width - out_w) // 2
+        off_y = (win_h - out_h) // 2
         for (x0, y0, x1, y1), expected in samples:
-            avg = pic.avg(x0, y0, x1, y1)
+            sx0 = off_x + x0 * out_w // src_w
+            sx1 = off_x + x1 * out_w // src_w
+            sy0 = off_y + y0 * out_h // src_h
+            sy1 = off_y + y1 * out_h // src_h
+            avg = pic.avg(sx0, sy0, sx1, sy1)
             diff = max(abs(avg[i] - expected[i]) for i in range(3))
-            print(f"region ({x0},{y0})-({x1},{y1}) avg={tuple(round(v,1) for v in avg)} expected={expected} maxdiff={diff:.1f}")
+            print(f"region ({sx0},{sy0})-({sx1},{sy1}) avg={tuple(round(v,1) for v in avg)} expected={expected} maxdiff={diff:.1f}")
             if diff > 40.0:
                 print(f"FAIL: region color too far from expected", file=sys.stderr)
                 ok = False

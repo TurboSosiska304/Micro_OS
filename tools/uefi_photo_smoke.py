@@ -209,6 +209,24 @@ class Machine:
         self.process.stdin.write(cmd.encode("ascii") + b"\n")
         self.process.stdin.flush()
 
+    def sendkey(self, key):
+        self.monitor.sendall(f"sendkey {key}\n".encode("ascii"))
+        self._drain_monitor(0.1)
+
+    def type_text(self, text):
+        mapping = {
+            " ": "spc",
+            "/": "slash",
+            "-": "minus",
+            ".": "dot",
+            "_": "shift-minus",
+            ":": "shift-semicolon",
+        }
+        for ch in text:
+            key = mapping.get(ch, ch)
+            self.sendkey(key)
+            time.sleep(0.03)
+
     def wait_for(self, pattern, timeout):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -362,7 +380,22 @@ def main(argv):
         if args.verbose:
             print(banner2)
 
-        machine.send("photo /etc/photo.jpg")
+        machine.send("exec /bin/wm --empty")
+        if not machine.wait_for("wm: the desktop is up", args.timeout):
+            expect("wm desktop up", False, machine.transcript[-400:])
+            machine.close()
+            print(f"uefi-photo-smoke: {len(checks)-failures} of {len(checks)} checks held")
+            return 1
+        time.sleep(1.5)
+        machine.sendkey("alt-t")
+        if not machine.wait_for("wm: window term", 20.0):
+            expect("terminal spawned", False, machine.transcript[-400:])
+            machine.close()
+            print(f"uefi-photo-smoke: {len(checks)-failures} of {len(checks)} checks held")
+            return 1
+        time.sleep(1.0)
+        machine.type_text("photo /etc/photo.jpg")
+        machine.sendkey("ret")
         if not machine.wait_for("photo: frame presented", 120.0):
             expect("photo produced timing line", False, machine.transcript[-400:])
             machine.close()
@@ -370,12 +403,8 @@ def main(argv):
             return 1
         time.sleep(0.5)
         pic = machine.screenshot("photo.ppm")
-        # send key to exit
-        machine.send("q")
-        try:
-            machine._read_until(PROMPT, 30.0)
-        except MachineError:
-            pass
+        machine.sendkey("q")
+        time.sleep(1.0)
 
         expect("screendump captured", pic is not None)
         if pic is not None:
@@ -386,8 +415,24 @@ def main(argv):
             all_same = all(pic.pixel(x, y) == first
                            for y in range(0, pic.height, 17) for x in range(0, pic.width, 17))
             expect("frame not blank", not all_same, f"uniform {first}" if all_same else "")
+            win_h = pic.height - 24
+            src_w, src_h = screen_w, screen_h
+            out_w, out_h = src_w, src_h
+            if out_w > pic.width or out_h > win_h:
+                sw = pic.width
+                sh = out_h * sw // out_w
+                if sh > win_h:
+                    sh = win_h
+                    sw = out_w * sh // out_h
+                out_w, out_h = sw, sh
+            off_x = (pic.width - out_w) // 2
+            off_y = (win_h - out_h) // 2
             for (x0, y0, x1, y1), expected in samples:
-                avg = pic.avg(x0, y0, x1, y1)
+                sx0 = off_x + x0 * out_w // src_w
+                sx1 = off_x + x1 * out_w // src_w
+                sy0 = off_y + y0 * out_h // src_h
+                sy1 = off_y + y1 * out_h // src_h
+                avg = pic.avg(sx0, sy0, sx1, sy1)
                 diff = max(abs(avg[i] - expected[i]) for i in range(3))
                 ok = diff <= 40.0
                 expect(f"quadrant avg near {expected}", ok,
@@ -409,20 +454,14 @@ def main(argv):
         for label, iw, ih in scaled:
             spath = os.path.join(workdir, f"{label}.jpg")
             make_test_jpeg(spath, iw, ih)
-            # Compute the decoded output size as photo.c does.
-            scale = 0
-            while scale < 3 and ((iw >> scale) > screen_w or (ih >> scale) > screen_h):
-                scale += 1
-            out_w = iw >> scale
-            out_h = ih >> scale
-            m = max(8, min(out_w, out_h) // 20)
-            mx, my = out_w // 2, out_h // 2
+            m = max(8, min(iw, ih) // 20)
+            mx, my = iw // 2, ih // 2
             colors = {"tl": (220, 40, 40), "tr": (40, 200, 40), "bl": (40, 60, 220), "br": (230, 230, 230)}
             ssamples = [
                 ((m, m, mx - m, my - m), colors["tl"]),
-                ((mx + m, m, out_w - m, my - m), colors["tr"]),
-                ((m, my + m, mx - m, out_h - m), colors["bl"]),
-                ((mx + m, my + m, out_w - m, out_h - m), colors["br"]),
+                ((mx + m, m, iw - m, my - m), colors["tr"]),
+                ((m, my + m, mx - m, ih - m), colors["bl"]),
+                ((mx + m, my + m, iw - m, ih - m), colors["br"]),
             ]
 
             sesp = os.path.join(workdir, f"esp-{label}.img")
@@ -449,7 +488,17 @@ def main(argv):
                 expect(f"{label} boots", False, str(e))
                 sm.close()
                 continue
-            sm.send(f"photo /etc/{label}.jpg")
+            sm.send("exec /bin/wm --empty")
+            if not sm.wait_for("wm: the desktop is up", args.timeout):
+                expect(f"{label} wm up", False, sm.transcript[-300:])
+                sm.close()
+                continue
+            time.sleep(1.5)
+            sm.sendkey("alt-t")
+            sm.wait_for("wm: window term", 20.0)
+            time.sleep(1.0)
+            sm.type_text(f"photo /etc/{label}.jpg")
+            sm.sendkey("ret")
             got = sm.wait_for("photo: frame presented", 120.0)
             expect(f"{label} photo line", got, sm.transcript[-300:] if not got else "")
             spic = None
@@ -458,11 +507,8 @@ def main(argv):
                 if spic is not None:
                     break
                 time.sleep(0.5)
-            sm.send("q")
-            try:
-                sm._read_until(PROMPT, 30.0)
-            except MachineError:
-                pass
+            sm.sendkey("q")
+            time.sleep(1.0)
             no_efault = "EFAULT" not in sm.transcript and "not memory it owns" not in sm.transcript
             expect(f"{label} no EFAULT", no_efault, sm.transcript[-300:] if not no_efault else "")
             expect(f"{label} screendump", spic is not None)
@@ -474,8 +520,23 @@ def main(argv):
                                for y in range(0, spic.height, 17)
                                for x in range(0, spic.width, 17))
                 expect(f"{label} not blank", not all_same)
+                win_h = spic.height - 24
+                fw, fh = iw, ih
+                if fw > spic.width or fh > win_h:
+                    sw2 = spic.width
+                    sh2 = fh * sw2 // fw
+                    if sh2 > win_h:
+                        sh2 = win_h
+                        sw2 = fw * sh2 // fh
+                    fw, fh = sw2, sh2
+                ox = (spic.width - fw) // 2
+                oy = (win_h - fh) // 2
                 for (x0, y0, x1, y1), expected in ssamples:
-                    avg = spic.avg(x0, y0, x1, y1)
+                    sx0 = ox + x0 * fw // iw
+                    sx1 = ox + x1 * fw // iw
+                    sy0 = oy + y0 * fh // ih
+                    sy1 = oy + y1 * fh // ih
+                    avg = spic.avg(sx0, sy0, sx1, sy1)
                     diff = max(abs(avg[i] - expected[i]) for i in range(3))
                     ok = diff <= 40.0
                     expect(f"{label} quadrant near {expected}", ok,
