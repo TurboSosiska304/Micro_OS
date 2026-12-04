@@ -66,3 +66,21 @@ A lane is done when its gate is green. A lane that changes a contract updates
    breaks boot must be bisectable to one commit.
 7. **A contract break is written down before it lands.** The ADR and
    `docs/syscall-abi.md` move in the same change as the code.
+
+## What this release ships (the scope, 4 December 2026)
+
+The owner's decision: 3.0 ships what is already started or almost done, and the
+rest goes to the releases written down in `docs/roadmap-to-3.5.md`. The
+criterion above does not move.
+
+| In 3.0 | Gate |
+|---|---|
+| The isolation of ADR 0007/0052, with the test the criterion asks for | `x86-isolation-smoke`: program B reads a known address of program A -> `EFAULT`, A stays alive |
+| `mmu-smoke` in the cloud | 53 checks, `ci.yml` |
+| MOX v2, the loader (P2) | `x86-dyn-smoke`, `x86-nolib-smoke` |
+| The installer of a person: the plan before the write, a wrong `--yes`, the disk it booted from, a foreign volume | `x86-installer-smoke`, `x86_install_smoke`, `x86_install_boot_smoke` |
+
+**Named, not hidden:** the promise of ten debts by 3.0 is not kept - D1 and D2
+are closed, the other eight move to 3.1 together with the promise itself. Auto
+update, the signed `pkg` gate, WiFi association and GPU compositing are not part
+of 3.0 and are the themes of 3.1-3.3.
