@@ -60,7 +60,7 @@ Facts from drivers/net/wireless/intel/iwlwifi/... (GPL-2.0, Linux v6.12); code w
 /* Bits of CSR_GP_CNTRL. */
 #define IWL8265_GP_CLOCK_READY 0x00000001u    /* bit 0 */
 #define IWL8265_GP_INIT_DONE 0x00000004u      /* bit 2 */
-#define IWL8265_GP_MAC_ACCESS_REQ 0x00000008u /* bit 3 */
+#define IWL8265_GP_MAC_ACCESS_REQ 0x80000000u /* bit 31: MAC access request */
 #define IWL8265_GP_GOING_TO_SLEEP 0x00000010u /* bit 4 */
 
 /* CSR_RESET_REG_FLAG_SW_RESET of iwl-csr.h; the MAC reset of an 8000 card. */

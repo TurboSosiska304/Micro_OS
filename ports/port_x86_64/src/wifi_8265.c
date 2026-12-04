@@ -539,29 +539,9 @@ static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const 
     ok = iwl8265_wait_bits(io, reg, mask, expect, budget_ms, &last, &spent);
     g_trace_quiet = was_quiet;
 
-    if (!ok) {
-        if (io->now_us != NULL) {
-            us = (k_u32_t)(io->now_us(io->opaque) - start_us);
-        }
-        kerror("wifi: timeout waiting for %s (CSR 0x%03x 0x%08x after %u ms, %u us)", name,
-               (unsigned)reg, (unsigned)last, (unsigned)spent, (unsigned)us);
-
-        if (value != NULL) {
-            *value = last;
-        }
-        if (spent_us != NULL) {
-            *spent_us = us;
-        }
-
-        return false;
-    }
-
     if (io->now_us != NULL) {
         us = (k_u32_t)(io->now_us(io->opaque) - start_us);
     }
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up wait %s: 0x%08x after %u ms, %u us", name,
-         (unsigned)last, (unsigned)spent, (unsigned)us);
-
     if (value != NULL) {
         *value = last;
     }
@@ -569,7 +549,17 @@ static bool wifi_8265_wait(const struct iwl8265_wait_io *io, k_u32_t reg, const 
         *spent_us = us;
     }
 
-    return true;
+    if (ok) {
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up wait %s: 0x%08x after %u ms, %u us", name,
+             (unsigned)last, (unsigned)spent, (unsigned)us);
+        return true;
+    }
+
+    /* The timeout names the register and the value that was actually read,
+     * so a log from the metal is an answer and not a guess. */
+    kerror("wifi: GP_CNTRL 0x%03x read 0x%08x after %u ms (waiting for %s, expected 0x%08x mask 0x%08x)",
+           (unsigned)reg, (unsigned)last, (unsigned)spent, name, (unsigned)expect, (unsigned)mask);
+    return false;
 }
 
 /* A card coming out of D3hot needs a short settle before its window answers
@@ -732,13 +722,18 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
     wifi_8265_csr_set_bits(io, IWL8265_CSR_HW_IF_CONFIG, IWL8265_HW_IF_HAP_WAKE_L1A);
     wifi_8265_csr_set_bits(io, IWL8265_CSR_GIO_REG, IWL8265_GIO_VAL_L0S_DISABLED);
 
-    wifi_8265_csr_set_bits(io, IWL8265_CSR_GP_CNTRL, IWL8265_GP_INIT_DONE);
+    /* Request MAC access (bit 31) and keep INIT_DONE set: the 8000 family
+     * answers CLOCK_READY only after the access request is visible. */
+    wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL,
+                         io->read(IWL8265_CSR_GP_CNTRL, io->opaque) | IWL8265_GP_INIT_DONE |
+                             IWL8265_GP_MAC_ACCESS_REQ);
     /* The 8000 family wants the short settle of iwl_finish_nic_init(). */
     wifi_8265_delay_ms(1u);
 
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after INIT_DONE",
-                        IWL8265_GP_CLOCK_READY, IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS,
-                        &value, &out->clock_us)) {
+                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
+                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
+                        WIFI_8265_CLOCK_READY_MS, &value, &out->clock_us)) {
         out->gp_cntrl = value;
         wifi_8265_bringup_reasonf(out,
                                   "2/5 D0A clock: GP_CNTRL 0x024 read 0x%08x, expected "
@@ -815,21 +810,30 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
          "apmg_not_supported)");
 
     /* iwl_pcie_prepare_card_hw resets this family through CSR_RESET. The
-     * clock drops while the bit is held and comes back when it is cleared. */
+     * clock drops while the bit is held and comes back when it is cleared.
+     * After the reset the 8000 family does not answer CLOCK_READY until
+     * the MAC access is requested again on CSR_GP_CNTRL (bit 31). INIT_DONE
+     * must stay set, so the request preserves it. */
     wifi_8265_mmio_write(io, IWL8265_CSR_RESET, IWL8265_RESET_SW_RESET);
     wifi_8265_delay_ms(WIFI_8265_RESET_SETTLE_MS);
     wifi_8265_mmio_write(io, IWL8265_CSR_RESET, 0u);
-    if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset", IWL8265_GP_CLOCK_READY,
-                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
+    wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL,
+                         IWL8265_GP_MAC_ACCESS_REQ | IWL8265_GP_INIT_DONE);
+    if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset",
+                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
+                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
+                        WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
         wifi_8265_bringup_reasonf(out,
-                                  "4/5 MAC reset: GP_CNTRL 0x024 read 0x%08x, expected "
-                                  "CLOCK_READY 0x%08x after CSR_RESET",
+                                  "4/5 MAC reset: GP_CNTRL 0x024 read 0x%08x, expected CLOCK_READY "
+                                  "0x%08x after CSR_RESET",
                                   (unsigned)value, (unsigned)IWL8265_GP_CLOCK_READY);
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
     out->steps |= WIFI_8265_STEP_RESET;
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up MAC reset: CSR_RESET 0x80 -> 0, clock ready");
+    klog(K_LOG_LEVEL_INFO,
+         "wifi: bring-up MAC reset: CSR_RESET 0x80 -> 0, access 0x%08x, clock ready",
+         (unsigned)value);
 
     out->steps |= WIFI_8265_STEP_READY;
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up ready: CSR_GP_CNTRL 0x%08x", (unsigned)value);
