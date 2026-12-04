@@ -46,7 +46,7 @@ void __ulibc_stream_flush_all(void);
 char *const *__ulibc_environ;
 
 /* The name a portable program knows the vector by, for `environ`. */
-char **environ;
+char **environ __attribute__((weak));
 
 static void start_set_environment(char *const envp[])
 {
