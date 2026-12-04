@@ -640,7 +640,11 @@ static int ramfs_vfs_read(void *ctx, struct vfs_file *vfs_file, void *buf, k_siz
             chunk = size - done;
         }
 
-        if (pos < node->size) {
+        if (pos >= node->size) {
+            /* EOF: a read past the end of the file returns no bytes. */
+            break;
+        }
+        {
             k_size_t avail = (k_size_t)(node->size - pos);
             if (chunk > avail) {
                 chunk = avail;
@@ -650,9 +654,6 @@ static int ramfs_vfs_read(void *ctx, struct vfs_file *vfs_file, void *buf, k_siz
             } else {
                 memset(dst + done, 0, chunk);
             }
-        } else {
-            /* Reading past the end of the file answers zeros. */
-            memset(dst + done, 0, chunk);
         }
 
         done += chunk;
@@ -763,6 +764,15 @@ static int ramfs_vfs_truncate(void *ctx, struct vfs_file *vfs_file, k_u64_t size
 
     vfs_file->size = node->size;
     k_mutex_unlock(&g_lock);
+    return 0;
+}
+
+/* A ramfs lives in memory: a sync is a no-op and never fails. */
+static int ramfs_vfs_fsync(void *ctx, struct vfs_file *vfs_file)
+{
+    K_UNUSED(ctx);
+    K_UNUSED(vfs_file);
+
     return 0;
 }
 
@@ -1445,6 +1455,7 @@ static const struct vfs_operations g_ramfs_ops = {
     .read = ramfs_vfs_read,
     .write = ramfs_vfs_write,
     .truncate = ramfs_vfs_truncate,
+    .fsync = ramfs_vfs_fsync,
     .close = ramfs_vfs_close,
     .list = ramfs_vfs_list,
     .readdir = ramfs_vfs_readdir,

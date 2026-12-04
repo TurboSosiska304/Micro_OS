@@ -564,30 +564,36 @@ static int filesystem_bring_up(const char **type)
 
 #if defined(MICRO_OS_FS_RAMFS) && MICRO_OS_FS_RAMFS
     /*
-     * A read-only root cannot hold the files of the desk in /tmp: the
-     * window manager keeps the pixels of a window there, and the stick and
-     * the ISO are read-only by the rule of ADR 0041. Mount a ramfs at /tmp
-     * so that the machine of 2.0 can draw its windows on the medium the
-     * release hands out.
+     * The window buffers of the desk live in /tmp. A read-only root cannot
+     * hold them, and a writable root may be too small (a few windows of 540 KB
+     * each exhaust a small mfs image), so /tmp is always a ramfs when the
+     * system has one. A read-only root also needs the persistence volume.
      */
     {
         k_size_t i;
         bool root_ro = false;
+        bool tmp_mounted = false;
+        int trc;
 
         for (i = 0; i < vfs_mount_count(); i++) {
             if (strcmp(vfs_mount_name(i), "/") == 0) {
                 root_ro = vfs_mount_is_read_only(i);
-                break;
+            }
+            if (strcmp(vfs_mount_name(i), "/tmp") == 0) {
+                tmp_mounted = true;
+            }
+        }
+
+        if (!tmp_mounted) {
+            trc = vfs_mount_type("/tmp", "ramfs", NULL);
+            if (trc == 0) {
+                kinfo("x86-64: /tmp is a ramfs%s", root_ro ? ", the root is read-only" : "");
+            } else {
+                kwarn("x86-64: /tmp could not be mounted as ramfs (%s)", vfs_strerror(trc));
             }
         }
 
         if (root_ro) {
-            int trc = vfs_mount_type("/tmp", "ramfs", NULL);
-            if (trc == 0) {
-                kinfo("x86-64: /tmp is a ramfs, the root is read-only");
-            } else {
-                kwarn("x86-64: /tmp could not be mounted as ramfs (%s)", vfs_strerror(trc));
-            }
             persist_bring_up(device);
         }
     }

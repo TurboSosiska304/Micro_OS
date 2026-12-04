@@ -172,8 +172,10 @@ COMMANDS = [
     "exec /bin/mkdir /tmp/d",
     "exec /bin/ls /tmp",
     "exec /bin/rm /tmp/d",
-    "exec /bin/rm -r /tmp",
-    "exec /bin/ls /tmp",
+    "exec /bin/mkdir /tmp/tree",
+    "exec /bin/mkdir /tmp/tree/d",
+    "exec /bin/rm -r /tmp/tree",
+    "exec /bin/ls /tmp/tree",
     "exec /bin/pwd",
     # A program that starts another program with an environment of its own:
     # the third argument of execve copied from the memory of a program, not
@@ -2632,11 +2634,11 @@ def check(output: str) -> list:
     expect("the directory made by the program is there", re.search(r"(?m)^d\s*$", listing) is not None)
     refused = answer("exec /bin/rm /tmp/d")
     expect("rm refuses a directory without -r", "is a directory, use -r" in refused)
-    removed = answer("exec /bin/rm -r /tmp")
+    removed = answer("exec /bin/rm -r /tmp/tree")
     expect("rm -r takes a tree down", "rm:" not in removed)
     expect("rm -r returns its status", "the program exited with 0" in removed)
-    gone = answer("exec /bin/ls /tmp", 1)
-    expect("the tree is gone", "ls: lstat /tmp: no such file or directory" in gone, gone)
+    gone = answer("exec /bin/ls /tmp/tree")
+    expect("the tree is gone", "ls: lstat /tmp/tree: no such file or directory" in gone, gone)
     # pwd is the directory of the task, read through the call: the shell
     # starts at /, and the block after the typed line is that one character.
     pwd = answer("exec /bin/pwd")
