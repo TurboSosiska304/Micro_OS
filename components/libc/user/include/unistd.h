@@ -83,6 +83,8 @@ int rmdir(const char *path);
 int access(const char *path, int mode);
 int chdir(const char *path);
 int isatty(int fd);
+char *ttyname(int fd);
+int ttyname_r(int fd, char *buf, size_t buflen);
 ssize_t readlink(const char *path, char *buffer, size_t size);
 int pipe(int fds[2]);
 

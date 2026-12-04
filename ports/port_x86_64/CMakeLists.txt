@@ -1765,6 +1765,107 @@ add_libc_program(unzip
         -Os
 )
 
+# --- less: a pager (less 668, BSD-like license) ------------------------------
+#
+# The terminal pager of Mark Nudelman. The source is the release, unchanged
+# except for a generated defines.h and a small port header; the terminal is
+# described by our own termcap shim in the libc (termcap.c) because the
+# machine has one ANSI console and no /etc/termcap. SECURE_COMPILE is off so
+# the editor/pipe helpers of less stay available.
+set(LESS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/less")
+set(LESS_SOURCES
+    "${LESS_DIR}/main.c"
+    "${LESS_DIR}/screen.c"
+    "${LESS_DIR}/brac.c"
+    "${LESS_DIR}/ch.c"
+    "${LESS_DIR}/charset.c"
+    "${LESS_DIR}/cmdbuf.c"
+    "${LESS_DIR}/command.c"
+    "${LESS_DIR}/cvt.c"
+    "${LESS_DIR}/decode.c"
+    "${LESS_DIR}/edit.c"
+    "${LESS_DIR}/evar.c"
+    "${LESS_DIR}/filename.c"
+    "${LESS_DIR}/forwback.c"
+    "${LESS_DIR}/help.c"
+    "${LESS_DIR}/ifile.c"
+    "${LESS_DIR}/input.c"
+    "${LESS_DIR}/jump.c"
+    "${LESS_DIR}/line.c"
+    "${LESS_DIR}/linenum.c"
+    "${LESS_DIR}/lsystem.c"
+    "${LESS_DIR}/mark.c"
+    "${LESS_DIR}/optfunc.c"
+    "${LESS_DIR}/option.c"
+    "${LESS_DIR}/opttbl.c"
+    "${LESS_DIR}/os.c"
+    "${LESS_DIR}/output.c"
+    "${LESS_DIR}/pattern.c"
+    "${LESS_DIR}/position.c"
+    "${LESS_DIR}/prompt.c"
+    "${LESS_DIR}/search.c"
+    "${LESS_DIR}/signal.c"
+    "${LESS_DIR}/tags.c"
+    "${LESS_DIR}/ttyin.c"
+    "${LESS_DIR}/version.c"
+    "${LESS_DIR}/xbuf.c"
+    "${LESS_DIR}/lesskey_parse.c"
+)
+
+microos_userland_library(microos_user_less
+    SOURCES ${LESS_SOURCES}
+    INCLUDES "${LESS_DIR}" "${LESS_DIR}/port"
+    COMPILE_OPTIONS "-include" "${LESS_DIR}/port/less_port.h"
+        -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-sign-compare
+        -Wno-implicit-fallthrough -Wno-missing-field-initializers
+        -Wno-old-style-definition -Wno-strict-prototypes -Wno-clobbered
+        -Wno-unused-const-variable -Wno-unused-function -Wno-unused-variable
+        -Wno-format-nonliteral -Wno-pointer-sign -Wno-unused-label
+        -Wno-maybe-uninitialized -Wno-type-limits -Os
+)
+
+set_source_files_properties(${LESS_SOURCES}
+    PROPERTIES OBJECT_DEPENDS "${LESS_DIR}/port/less_port.h;${LESS_DIR}/defines.h")
+
+add_libc_program(less
+    LIBRARIES microos_user_less
+    MAIN "${LESS_DIR}/main.c"
+    INCLUDES "${LESS_DIR}" "${LESS_DIR}/port"
+    DEFINES ULIBC_HEAP_SIZE=524288u
+    SOURCES "${LIBC_USER_DIR}/src/malloc.c"
+            "${LIBC_USER_DIR}/src/file.c"
+            "${LIBC_USER_DIR}/src/stdio_ext.c"
+            "${LIBC_USER_DIR}/src/stdlib.c"
+            "${LIBC_USER_DIR}/src/string_ext.c"
+            "${LIBC_USER_DIR}/src/strdup.c"
+            "${LIBC_USER_DIR}/src/ctype.c"
+            "${LIBC_USER_DIR}/src/stat.c"
+            "${LIBC_USER_DIR}/src/dirent.c"
+            "${LIBC_USER_DIR}/src/unistd_ext.c"
+            "${LIBC_USER_DIR}/src/time.c"
+            "${LIBC_USER_DIR}/src/assert.c"
+            "${LIBC_USER_DIR}/src/unsupported.c"
+            "${LIBC_USER_DIR}/src/setjmp.c"
+            "${LIBC_USER_DIR}/src/locale.c"
+            "${LIBC_USER_DIR}/src/termios.c"
+            "${LIBC_USER_DIR}/src/termcap.c"
+            "${LIBC_USER_DIR}/src/regex.c"
+            "${LIBC_USER_DIR}/src/popen.c"
+            "${LIBC_USER_DIR}/src/system.c"
+            "${LIBC_USER_DIR}/src/getopt.c"
+            "${LIBC_USER_DIR}/src/env.c"
+            "${LIBC_USER_DIR}/src/asprintf.c"
+            "${LIBC_USER_DIR}/src/words.c"
+            "${LIBC_USER_DIR}/src/usleep.c"
+    COMPILE_OPTIONS -include "${LESS_DIR}/port/less_port.h"
+        -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-sign-compare
+        -Wno-implicit-fallthrough -Wno-missing-field-initializers
+        -Wno-old-style-definition -Wno-strict-prototypes -Wno-clobbered
+        -Wno-unused-const-variable -Wno-unused-function -Wno-unused-variable
+        -Wno-format-nonliteral -Wno-pointer-sign -Wno-unused-label
+        -Wno-maybe-uninitialized -Wno-type-limits -Os
+)
+
 # The AP trampoline is a flat binary the BIOS loader carries to 0x7000. A
 # firmware loader has no copy of it, so the kernel carries the same bytes and
 # installs them before its own page tables make the page read-only. The source

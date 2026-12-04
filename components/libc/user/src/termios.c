@@ -200,3 +200,28 @@ int tcdrain(int fd)
      * queue of the terminal to drain. */
     return 0;
 }
+
+int tcflow(int fd, int action)
+{
+    struct termios settings;
+
+    if (action != TCOOFF && action != TCOON && action != TCIOFF && action != TCION) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (tcgetattr(fd, &settings) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int tcsendbreak(int fd, int duration)
+{
+    struct termios settings;
+
+    (void)duration;
+    if (tcgetattr(fd, &settings) != 0) {
+        return -1;
+    }
+    return 0;
+}

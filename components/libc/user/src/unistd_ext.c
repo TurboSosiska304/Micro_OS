@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -330,6 +331,31 @@ int tcsetpgrp(int fd, pid_t pgrp)
 
     return posix(
         (int)__ulibc_syscall6(KSYS_IOCTL, fd, (long)TIOCSPGRP, (long)(uintptr_t)&value, 0, 0, 0));
+}
+
+char *ttyname(int fd)
+{
+    static char name[] = "/dev/tty0";
+
+    if (!isatty(fd)) {
+        errno = ENOTTY;
+        return NULL;
+    }
+    return name;
+}
+
+int ttyname_r(int fd, char *buf, size_t buflen)
+{
+    static const char name[] = "/dev/tty0";
+
+    if (!isatty(fd)) {
+        return ENOTTY;
+    }
+    if (buf == NULL || buflen < sizeof(name)) {
+        return ERANGE;
+    }
+    memcpy(buf, name, sizeof(name));
+    return 0;
 }
 
 pid_t waitpid(pid_t pid, int *status, int options)

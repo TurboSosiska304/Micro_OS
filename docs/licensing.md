@@ -25,6 +25,7 @@ commercially; the note here is what the tree does.
 | TJpgDec | R0.03 | ChaN permissive | `third_party/tjpgd`, `ports/port_x86_64/programs/photo.c` | `/bin/photo` of the x86-64 MicroFS image; `/etc/licenses/tjpgd` in the image and `LICENSE.tjpgd` in the x86-64 tar |
 | awk (the One True Awk) | 20240728 | Lucent permissive | `third_party/awk`, `ports/port_x86_64/programs` (the `main` is the release's `main.c`) | `/bin/awk` of the x86-64 MicroFS image; `/etc/licenses/awk` in the image and `LICENSE.awk` in the x86-64 tar |
 | Info-ZIP UnZip | 6.0 | Info-ZIP License (2009-Jan-02) | `third_party/unzip` | `/bin/unzip` of the x86-64 MicroFS image; `/etc/licenses/unzip` in the image and `LICENSE.unzip` in the x86-64 tar |
+| less | 668 | BSD-like 2-clause (Mark Nudelman) | `third_party/less` | `/bin/less` of the x86-64 MicroFS image; `/etc/licenses/less` in the image and `LICENSE.less` in the x86-64 tar |
 | TinyCC (tcc) | 0.9.28 (mob 79ba990) | LGPL-2.1-or-later | source outside the tree (ADR 0025); patch `tools/tcc-mos.patch`, build `tools/build_tcc_mos.sh` | `/bin/tcc` and `/bin/cc` wrapper in the x86-64 image; `/etc/licenses/tcc` in the image |
 | kilo | 323d93b (tip) | BSD-2-Clause | `tests/ports/kilo`, the editor of the gate of the terminal (ADR 0051) | `/bin/ports/kilo` of the volume of `make ports-smoke` and `make tty-smoke`; `/etc/licenses/kilo` in that volume |
 | Linux iwlwifi register facts (FH TX door, TFD/TCSR, host command header) | v6.12 | GPL-2.0 (facts and register indices only) | q9 door, TFD and the command header in `components/wifi/src/iwl8265_loader.c` and `ports/port_x86_64/src/wifi_8265.c` (code written here; no Linux source copied) | x86-64 kernel image; provenance in the headers and the commit message |
@@ -166,6 +167,15 @@ and a package that installs the program copies the same file beside it. The
 license is permissive and compatible with the MIT tree, but it is not one of
 the licenses already named in rule 1; the table names it and the file in
 `third_party/unzip/LICENSE` is the text of the release.
+
+less is a pager by Mark Nudelman; the version, the files and the port layer
+are in [`third_party/less`](../third_party/less/). Its license is a
+permissive BSD-like 2-clause text: the copyright notice, the conditions and
+the disclaimer travel with a copy of the source or the binary. The image
+carries `/etc/licenses/less` beside `/bin/less`, `tools/bundle.sh` puts
+`LICENSE.less` into the x86-64 archive, and a package that installs the
+program copies the same file beside it. The text is not merged into the MIT
+`LICENSE` of the tree.
 
 The Intel iwlwifi 8265 firmware files (`iwlwifi-8265-34.ucode`,
 `iwlwifi-8265-36.ucode`) are redistributable binary data from

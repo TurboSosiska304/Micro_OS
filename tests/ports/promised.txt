@@ -89,6 +89,9 @@ acpi /bin
 gpuring /bin
 suspend /bin
 
+# --- 3.0: the terminal, a pager -----------------------------------------
+less /bin
+
 # --- the shell of the kernel: the clock and the accounts ----------------
 date shell
 id shell

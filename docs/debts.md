@@ -817,3 +817,35 @@ a cut leaves it whole or absent) is not.
   changed and the cut gate covers it.
 * Sync/fsync/close paths have one clear durability contract; the host tests and
   `x86-cut-smoke` cover it.
+
+
+## Terminal ports (less, nano) — 3.0 lane
+
+`less` 668 (BSD-like, Mark Nudelman) is ported in `third_party/less/` with a
+port layer in `third_party/less/port/` (defines.h + force-included header). No
+upstream C source was edited. The terminal capability comes from a small
+in-tree termcap shim (`components/libc/user/src/termcap.c`) describing the
+ANSI console; termios/ioctl were already present in the libc and kernel.
+
+`nano` (GPLv3) is **not** vendored in this tree: per ADR 0025 a GPL program is
+a package built outside the tree. This lane did not finish a nano package; the
+nano gate and its build script remain open work.
+
+| What was needed | What was missing | Closed / left |
+|---|---:|---|
+| `ttyname`/`ttyname_r` | not in libc | closed: returns `/dev/tty0` when `isatty` |
+| `tcflow`, `tcsendbreak` | not in libc | closed: stubs that validate tty and return 0 |
+| `sigaction`, `sigset_t`, `sigemptyset/fillset/addset/delset/ismember`, `sigprocmask` | no sigaction ABI; only `signal()` | closed in libc as minimal shims over `signal()`; no signal mask in kernel (left) |
+| `POLLHUP`/`POLLNVAL`/`POLLPRI` | missing from `poll.h` | closed in libc header |
+| termcap (`tgetent/tgetstr/tgetnum/tgetflag/tgoto/tputs`) | no termcap/terminfo in tree | closed: in-tree ANSI termcap shim in libc |
+| `LESSHISTFILE`/`DEF_*`/feature defines for less build | configure not run | closed in port defines.h |
+| `usleep`, `words.c` helpers for less link | not listed in less SOURCES | closed in CMake SOURCES |
+| `TIOCGWINSZ` size, raw/canon termios | — | already present; used as-is |
+| `nano` needs ncurses/curses API, wide-char/multibyte, more POSIX | ncurses not in tree; nano is GPLv3 | **open**: nano package + curses/term layer; build outside tree per ADR 0025 |
+| `SIGWINCH` delivery | no resize signal in kernel (debt) | open (pre-existing debt) |
+| full `sigaction` mask/flags semantics | kernel has only `KSYS_SIGNAL` | open: shim ignores mask; enough for less, not POSIX-complete |
+
+Gates: `x86-less-smoke` added (`tools/x86_less_smoke.py`, Makefile). Not run in
+this session because `/tmp/microos-qemu.lock` was held by another QEMU run;
+`less.mox` links (text 106464, data 53024, bss 548128). `x86-nano-smoke` not
+added (nano not ported).
