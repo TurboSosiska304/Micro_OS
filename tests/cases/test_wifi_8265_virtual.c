@@ -141,6 +141,13 @@ struct virtual_8265 {
     k_u8_t *rbd_ptr;
     k_u8_t *rx_ptr;
     k_u64_t last_dma_phys;
+    /* Host-command / scan model (W5a virtual slice). */
+    k_u32_t hcmd_count;
+    k_u8_t last_hcmd[256];
+    k_u32_t last_hcmd_len;
+    k_u32_t scan_resp_pending;
+    k_u32_t scan_resp_index;
+    bool suppress_scan;
 };
 
 static void v_put_le16(k_u8_t *p, k_u16_t v)
@@ -265,6 +272,136 @@ static void v_post_alive(struct virtual_8265 *v)
     v->alive_posted = true;
 }
 
+static void v_post_rx_packet(struct virtual_8265 *v, k_u16_t cmd, const void *payload,
+                             k_u32_t payload_len)
+{
+    k_u32_t len = 12u + payload_len;
+    k_u8_t *pkt;
+    k_u32_t slot;
+    k_u32_t rbd_lo;
+    k_u32_t rbd_hi;
+    k_u64_t rx_phys;
+
+    if (v->rbd_ptr == NULL) {
+        return;
+    }
+    if (len > 0x20000u) {
+        return;
+    }
+    slot = v->prph_ridx & 255u;
+    rbd_lo = v_get_le32(v->rbd_ptr + slot * 8u);
+    rbd_hi = v_get_le32(v->rbd_ptr + slot * 8u + 4u);
+    rx_phys = ((k_u64_t)(rbd_hi & 0xFFFu) << 40) | ((k_u64_t)(rbd_lo & ~1u) << 8);
+    if (rx_phys == 0u) {
+        rx_phys = v->rx_buf_phys;
+    }
+    if (rx_phys == 0u) {
+        return;
+    }
+    v->rx_buf_phys = rx_phys;
+    v->rx_ptr = (k_u8_t *)(uintptr_t)rx_phys;
+    pkt = v->rx_ptr;
+    memset(pkt, 0, len);
+    v_put_le32(pkt, len);
+    v_put_le16(pkt + 4u, cmd);
+    v_put_le16(pkt + 6u, 0u);
+    v_put_le32(pkt + 8u, payload_len);
+    if (payload_len > 0u && payload != NULL) {
+        memcpy(pkt + 12u, payload, payload_len);
+    }
+    v_put_le32(v->rbd_ptr + slot * 8u, (k_u32_t)(rx_phys >> 8) | 1u);
+    v_put_le32(v->rbd_ptr + slot * 8u + 4u, (k_u32_t)(rx_phys >> 40));
+    v->prph_ridx = (v->prph_ridx + 1u) & 0xFFu;
+    v->csr[V_CSR_INT / 4u] |= V_CSR_INT_FH_RX;
+}
+
+static void v_post_scan_result(struct virtual_8265 *v, const char *ssid, const k_u8_t bssid[6],
+                               k_i8_t rssi, k_u8_t channel)
+{
+    struct wifi_iwl8265_scan_result_wire wire;
+
+    memset(&wire, 0, sizeof(wire));
+    wire.ssid_len = (k_u8_t)strlen(ssid);
+    if (wire.ssid_len > WIFI_IWL8265_SCAN_SSID_MAX) {
+        wire.ssid_len = WIFI_IWL8265_SCAN_SSID_MAX;
+    }
+    memcpy(wire.ssid, ssid, wire.ssid_len);
+    memcpy(wire.bssid, bssid, 6u);
+    wire.rssi = rssi;
+    wire.channel = channel;
+    v_post_rx_packet(v, (k_u16_t)WIFI_IWL8265_CMD_SCAN_RESULT, &wire, (k_u32_t)sizeof(wire));
+}
+
+static void v_post_next_scan_resp(struct virtual_8265 *v)
+{
+    static const k_u8_t bssid_a[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x01};
+    static const k_u8_t bssid_b[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x02};
+    static const k_u8_t bssid_c[6] = {0x02, 0x00, 0x00, 0x00, 0x00, 0x03};
+
+    if (v->scan_resp_pending == 0u) {
+        return;
+    }
+
+    /* Post in non-RSSI order so the driver sort is exercised. */
+    switch (v->scan_resp_index) {
+    case 0u:
+        v_post_scan_result(v, "NetA", bssid_a, (k_i8_t)-40, 1u);
+        break;
+    case 1u:
+        v_post_scan_result(v, "NetB", bssid_b, (k_i8_t)-70, 6u);
+        break;
+    case 2u:
+        v_post_scan_result(v, "NetC", bssid_c, (k_i8_t)-55, 11u);
+        break;
+    case 3u: {
+        struct wifi_iwl8265_scan_resp_hdr hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.hdr.cmd = (k_u8_t)WIFI_IWL8265_CMD_SCAN_COMPLETE;
+        hdr.hdr.group_id = (k_u8_t)WIFI_IWL8265_HCMD_GROUP_LONG;
+        hdr.hdr.sequence = 1u;
+        hdr.hdr.length = (k_u32_t)(sizeof(hdr) - sizeof(hdr.hdr));
+        hdr.count = 3u;
+        v_post_rx_packet(v, (k_u16_t)WIFI_IWL8265_CMD_SCAN_COMPLETE, &hdr, (k_u32_t)sizeof(hdr));
+        v->scan_resp_pending = 0u;
+        v->scan_resp_index = 0u;
+        return;
+    }
+    default:
+        v->scan_resp_pending = 0u;
+        return;
+    }
+    v->scan_resp_index++;
+    v->scan_resp_pending--;
+}
+
+static void v_handle_hcmd(struct virtual_8265 *v, const k_u8_t *cmd, k_u32_t len)
+{
+    const struct wifi_iwl8265_hcmd_hdr *hdr;
+
+    if (cmd == NULL || len < sizeof(*hdr)) {
+        return;
+    }
+    hdr = (const struct wifi_iwl8265_hcmd_hdr *)cmd;
+    if (len > sizeof(v->last_hcmd)) {
+        len = sizeof(v->last_hcmd);
+    }
+    memcpy(v->last_hcmd, cmd, len);
+    v->last_hcmd_len = len;
+    v->hcmd_count++;
+
+    if (hdr->cmd == (k_u8_t)WIFI_IWL8265_CMD_SCAN_REQ) {
+        if (v->suppress_scan) {
+            v->scan_resp_pending = 0u;
+            v->scan_resp_index = 0u;
+            return;
+        }
+        /* 3 results + 1 complete, posted one per WIDX advance. */
+        v->scan_resp_pending = 4u;
+        v->scan_resp_index = 0u;
+        v_post_next_scan_resp(v);
+    }
+}
+
 static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
 {
     if (off >= V_CSR_WORDS * 4u || (off & 3u) != 0u) {
@@ -356,7 +493,10 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         }
         src = (const k_u8_t *)(uintptr_t)src_phys;
 
-        {
+        if (v->alive_posted) {
+            /* Host command after ALIVE: deliver to the W5a scan model. */
+            v_handle_hcmd(v, src, len);
+        } else {
             k_u32_t mapped = dst & (V_SRAM_SIZE - 1u);
 
             if (len > 0u && (k_size_t)mapped + len <= V_SRAM_SIZE) {
@@ -452,6 +592,9 @@ static void v_prph_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         break;
     case V_PRPH_RFH_Q0_FRBDCB_WIDX_TRG:
         v->prph_widx = value;
+        if (v->scan_resp_pending > 0u && v->prph_widx == v->prph_ridx) {
+            v_post_next_scan_resp(v);
+        }
         break;
     case V_PRPH_RFH_Q0_FRBDCB_RIDX:
         v->prph_ridx = value;
@@ -1066,6 +1209,75 @@ static void test_virtual_alive_numbers(void)
     KT_CHECK(v.crc != 0u);
 }
 
+static void test_virtual_scan_parses_and_sorts(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_iwl8265_load_ops ops;
+    struct iwl8265_sm sm;
+    struct wifi_iwl8265_scan_out scan;
+    k_size_t fw_size;
+    const struct wifi_iwl8265_scan_req *req;
+
+    ktest_begin("wifi: virtual 8265 scan request goes out, 3 networks parsed by RSSI");
+
+    v_reset(&v);
+    v_ops(&v, &ops);
+    memset(&sm, 0, sizeof(sm));
+    sm.state = IWL_SM_DOWN;
+    fw_size = make_runtime_fw(g_fw_buf, 36u);
+    KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), 0);
+    KT_CHECK_INT_EQ(sm.state, IWL_SM_READY);
+
+    memset(&scan, 0, sizeof(scan));
+    KT_CHECK_INT_EQ(wifi_iwl8265_scan(&ops, &scan), 0);
+
+    /* The request went out: one host command, SCAN_REQ, passive, with dwell. */
+    KT_CHECK(v.hcmd_count >= 1u);
+    KT_CHECK(v.last_hcmd_len >= sizeof(struct wifi_iwl8265_scan_req));
+    req = (const struct wifi_iwl8265_scan_req *)v.last_hcmd;
+    KT_CHECK_INT_EQ(req->hdr.cmd, WIFI_IWL8265_CMD_SCAN_REQ);
+    KT_CHECK_INT_EQ(req->hdr.group_id, WIFI_IWL8265_HCMD_GROUP_LONG);
+    KT_CHECK_INT_EQ(req->ssid_len, 0u);
+    KT_CHECK(req->dwell_ms > 0u);
+
+    /* Three networks parsed, sorted by RSSI descending. */
+    KT_CHECK_INT_EQ(scan.count, 3u);
+    KT_CHECK_STR_EQ(scan.results[0].ssid, "NetA");
+    KT_CHECK_INT_EQ(scan.results[0].rssi, -40);
+    KT_CHECK_INT_EQ(scan.results[0].channel, 1u);
+    KT_CHECK_STR_EQ(scan.results[1].ssid, "NetC");
+    KT_CHECK_INT_EQ(scan.results[1].rssi, -55);
+    KT_CHECK_INT_EQ(scan.results[1].channel, 11u);
+    KT_CHECK_STR_EQ(scan.results[2].ssid, "NetB");
+    KT_CHECK_INT_EQ(scan.results[2].rssi, -70);
+    KT_CHECK_INT_EQ(scan.results[2].channel, 6u);
+}
+
+static void test_virtual_scan_timeout(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_iwl8265_load_ops ops;
+    struct iwl8265_sm sm;
+    struct wifi_iwl8265_scan_out scan;
+    k_size_t fw_size;
+
+    ktest_begin("wifi: virtual 8265 scan times out honestly when no response arrives");
+
+    v_reset(&v);
+    v_ops(&v, &ops);
+    memset(&sm, 0, sizeof(sm));
+    sm.state = IWL_SM_DOWN;
+    fw_size = make_runtime_fw(g_fw_buf, 36u);
+    KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), 0);
+
+    /* The command goes out, but the device never posts SCAN_COMPLETE/RESULT.
+     * The driver must return timeout, not hang and not claim networks. */
+    v.suppress_scan = true;
+    KT_CHECK_INT_EQ(wifi_iwl8265_scan(&ops, &scan), -KERR_TIMEOUT);
+    KT_CHECK_INT_EQ(scan.count, 0u);
+    KT_CHECK(v.hcmd_count >= 1u);
+}
+
 static void test_state_machine_names(void)
 {
     ktest_begin("wifi: state machine names and transitions match stage 2 contract");
@@ -1092,5 +1304,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_bringup_skips_apmg();
     test_virtual_mac_stays_in_d0u();
     test_virtual_alive_numbers();
+    test_virtual_scan_parses_and_sorts();
+    test_virtual_scan_timeout();
     test_state_machine_names();
 }
