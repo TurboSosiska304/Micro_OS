@@ -40,7 +40,7 @@
 #define V_CSR_INT_FH_RX (1u << 31)
 #define V_CSR_INT_ALIVE (1u << 0)
 #define V_CSR_FH_TX_MASK 0x3u
-#define V_CSR_GP_MAC_ACCESS_REQ 0x8u
+#define V_CSR_GP_MAC_ACCESS_REQ 0x80000000u
 #define V_CSR_GP_CLOCK_READY 0x1u
 #define V_CSR_GP_INIT_DONE 0x4u
 
@@ -452,26 +452,26 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         }
     }
 
-    /* CSR_RESET drops the clock while SW_RESET is held; clearing it brings
-     * the clock back only for a MAC that is in D0A and holds the access. */
+    /* CSR_RESET drops the clock while SW_RESET is held and clears the
+     * access request. Clearing SW_RESET does not bring the clock back by
+     * itself: the MAC access request (bit 31) must be written again. */
     if (off == V_CSR_RESET) {
         if ((value & V_RESET_SW_RESET) != 0u) {
-            v->csr[V_CSR_GP_CNTRL / 4u] &= ~V_CSR_GP_CLOCK_READY;
-        } else if (v->init_done && (v->csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u) {
-            v->csr[V_CSR_GP_CNTRL / 4u] |= V_CSR_GP_CLOCK_READY;
+            v->csr[V_CSR_GP_CNTRL / 4u] &= ~(V_CSR_GP_CLOCK_READY | V_CSR_GP_MAC_ACCESS_REQ);
         }
     }
 
-    /* INIT_DONE is the move from D0U to D0A of iwl_finish_nic_init(): the
-     * clock rises with it and the internal window opens. Without the bit the
-     * card is uninitialized and no PRPH access is possible. */
+    /* INIT_DONE is the move from D0U to D0A of iwl_finish_nic_init(). The
+     * 8000 family answers CLOCK_READY only while the MAC access request
+     * (bit 31) is also set, so a bring-up that forgets the request never
+     * sees the clock - the same failure the metal reported. */
     if (off == V_CSR_GP_CNTRL) {
         if ((value & V_CSR_GP_INIT_DONE) != 0u) {
             v->init_done = !v->ignore_init && !v->mac_access_denied;
         } else {
             v->init_done = false;
         }
-        if (v->init_done) {
+        if (v->init_done && (value & V_CSR_GP_MAC_ACCESS_REQ) != 0u) {
             v->csr[off / 4u] |= V_CSR_GP_CLOCK_READY;
         } else {
             v->csr[off / 4u] &= ~V_CSR_GP_CLOCK_READY;
@@ -993,7 +993,7 @@ static void test_virtual_mac_access_denied(void)
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK_STR_EQ(brought.reason,
-                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x80000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
@@ -1005,7 +1005,7 @@ static void test_virtual_mac_access_denied(void)
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
     KT_CHECK_STR_EQ(sm.reason,
-                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x80000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
@@ -1130,7 +1130,7 @@ static void test_virtual_mac_stays_in_d0u(void)
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK_STR_EQ(brought.reason,
-                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x80000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* Nothing was written through a door that never opened. */
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
@@ -1156,6 +1156,61 @@ static void test_virtual_bringup_skips_apmg(void)
     KT_CHECK_INT_EQ(v.apmg_ps, V_APMG_PS_MSK_PWR_SRC);
     KT_CHECK_INT_EQ(v.apmg_clk_en, 0u);
     KT_CHECK_INT_EQ(v.apmg_stt, 0u);
+}
+
+/*
+ * The metal failure: after SW_RESET the MAC does not answer CLOCK_READY
+ * unless the access request (bit 31) is written to CSR_GP_CNTRL. The mock
+ * enforces the same rule, so a bring-up that never requests access fails on
+ * the host exactly as it failed on the laptop.
+ */
+static void strip_access_write(k_u32_t offset, k_u32_t value, void *opaque)
+{
+    if (offset == V_CSR_GP_CNTRL) {
+        value &= ~V_CSR_GP_MAC_ACCESS_REQ;
+    }
+    v_wait_write(offset, value, opaque);
+}
+
+static void test_virtual_mac_access_required(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io no_req = {v_wait_read, strip_access_write, v_wait_ticks, &v, v_wait_us};
+    struct iwl8265_wait_io ok = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
+
+    ktest_begin(
+        "wifi: without MAC access request the clock never comes; with it the bring-up passes");
+
+    /* Without the access request the mock never raises CLOCK_READY. */
+    v_reset(&v);
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&no_req, &brought), KERR_IO);
+    KT_CHECK_STR_EQ(brought.reason,
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
+                    "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
+    KT_CHECK((brought.gp_cntrl & V_CSR_GP_CLOCK_READY) == 0u);
+
+    /* A direct post-reset sequence shows the same rule at the MAC reset
+     * step: no request after reset means no clock, request means ready. */
+    v_reset(&v);
+    /* Reach D0A first (INIT_DONE + access request, the real way). */
+    v_wait_write(V_CSR_GP_CNTRL, V_CSR_GP_INIT_DONE | V_CSR_GP_MAC_ACCESS_REQ, &v);
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_CLOCK_READY) != 0u);
+
+    v_wait_write(V_CSR_RESET, V_RESET_SW_RESET, &v);
+    v_wait_write(V_CSR_RESET, 0u, &v);
+    /* No access request after reset -> CLOCK_READY never returns. */
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_CLOCK_READY) == 0u);
+
+    /* The same reset, but with the access request (and INIT_DONE kept). */
+    v_wait_write(V_CSR_GP_CNTRL, V_CSR_GP_MAC_ACCESS_REQ | V_CSR_GP_INIT_DONE, &v);
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_CLOCK_READY) != 0u);
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u);
+
+    /* With the request the real bring-up passes end to end. */
+    v_reset(&v);
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&ok, &brought), KERR_NONE);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_READY) != 0u);
 }
 
 /*
@@ -1301,6 +1356,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_eeprom_garbage_after_access();
     test_virtual_door_ignores_d0u();
     test_virtual_bringup_ok();
+    test_virtual_mac_access_required();
     test_virtual_bringup_skips_apmg();
     test_virtual_mac_stays_in_d0u();
     test_virtual_alive_numbers();
