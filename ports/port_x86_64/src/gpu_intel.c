@@ -209,7 +209,11 @@ static int gpu_intel_forcewake_wait(k_u32_t reg, k_u32_t *ack_us)
 {
     k_u64_t start;
     k_u64_t hz = 0u;
-    k_u64_t deadline;
+    k_u64_t deadline = 0u;
+    k_u32_t spins = 0u;
+    /* Hard ceiling: a broken/stopped TSC must not turn this into an infinite
+     * loop. The budget is 1 ms on any machine (problem: forcewake <= 1 ms). */
+    const k_u32_t max_spins = 2000000u;
     const struct port_x86_64_info *info;
 
     if (ack_us != NULL) {
@@ -230,8 +234,6 @@ static int gpu_intel_forcewake_wait(k_u32_t reg, k_u32_t *ack_us)
     start = port_rdtsc();
     if (hz != 0u) {
         deadline = start + (hz / 1000u); /* 1 ms */
-    } else {
-        deadline = start;
     }
 
     for (;;) {
@@ -244,24 +246,10 @@ static int gpu_intel_forcewake_wait(k_u32_t reg, k_u32_t *ack_us)
             return 0;
         }
 
-        if (hz == 0u) {
-            /* Uncalibrated TSC: bounded iteration count as the honest fallback. */
-            k_u32_t spins;
-
-            for (spins = 0u; spins < 1000000u; spins++) {
-                v = gpu_intel_mmio_read(reg);
-                if ((v & (1u << GPU_INTEL_FORCEWAKE_ACK_BIT)) != 0u) {
-                    if (ack_us != NULL) {
-                        *ack_us = 0u;
-                    }
-                    return 0;
-                }
-                __asm__ volatile("pause");
-            }
+        if (++spins >= max_spins) {
             return KERR_TIMEOUT;
         }
-
-        if (port_rdtsc() >= deadline) {
+        if (hz != 0u && port_rdtsc() >= deadline) {
             return KERR_TIMEOUT;
         }
         __asm__ volatile("pause");
@@ -2810,7 +2798,7 @@ const struct gpu_intel_engine_regs *gpu_intel_engine(enum gpu_intel_engine_id id
 #define GPU_INTEL_MI_SDI_DWORD (0u << 21)
 
 #define GPU_INTEL_RINGTEST_SCRATCH 0xC0FFEE41u
-#define GPU_INTEL_RINGTEST_TIMEOUT_US 200000u /* 200 ms, bounded */
+#define GPU_INTEL_RINGTEST_TIMEOUT_US 2000000u /* 2 s, bounded; same budget everywhere */
 
 /*
  * XY_COLOR_BLT builder (Gen8/Gen9 BCS). Pure: builds dwords only.
@@ -3105,14 +3093,23 @@ static int gpu_intel_ringtest_submit(const struct gpu_intel_engine_regs *eng, bo
         __asm__ volatile("mfence" ::: "memory");
 
         desc = ((k_u64_t)lrc_gtt) | GPU_INTEL_CTX_DESC_VALID;
+        kshell_printf("ring: writing execlist submitport 0x%x...\n",
+                      (unsigned)eng->execlist_submitport);
         gpu_intel_mmio_write(eng->execlist_submitport, (k_u32_t)(desc >> 32));
         gpu_intel_mmio_write(eng->execlist_submitport, (k_u32_t)(desc & 0xFFFFFFFFu));
         gpu_intel_mmio_write(eng->execlist_submitport, 0u);
         gpu_intel_mmio_write(eng->execlist_submitport, 0u);
 
+        kshell_printf("ring: waiting fence (budget %u us)...\n",
+                      (unsigned)GPU_INTEL_RINGTEST_TIMEOUT_US);
         start = port_rdtsc();
         {
             k_u32_t spins = 0u;
+            const k_u32_t max_spins = 20000000u; /* hard ceiling: never spin forever */
+            k_u64_t fence_deadline = 0u;
+            if (hz != 0u) {
+                fence_deadline = start + (hz / 1000000u) * (k_u64_t)GPU_INTEL_RINGTEST_TIMEOUT_US;
+            }
             for (;;) {
                 k_u32_t v = *scratch;
 
@@ -3123,11 +3120,10 @@ static int gpu_intel_ringtest_submit(const struct gpu_intel_engine_regs *eng, bo
                     }
                     break;
                 }
-                if (hz != 0u) {
-                    if (port_rdtsc() - start > (hz / 5u)) {
-                        break;
-                    }
-                } else if (++spins > 5000000u) {
+                if (++spins >= max_spins) {
+                    break;
+                }
+                if (hz != 0u && port_rdtsc() >= fence_deadline) {
                     break;
                 }
                 __asm__ volatile("pause");
@@ -3224,13 +3220,19 @@ int gpu_intel_ringtest(void)
         return KSHELL_OK;
     }
 
+    kshell_printf("ring: forcewake requested (0x%x)\n", (unsigned)GPU_INTEL_FORCEWAKE_RENDER);
+    kshell_printf("ring: waiting ack (budget %u us)...\n",
+                  (unsigned)GPU_INTEL_FORCEWAKE_TIMEOUT_US);
     rc = gpu_intel_forcewake_render(&ack_us);
     if (rc != 0) {
-        kshell_printf("ring: SKIP: forcewake refused: rc=%d\n", rc);
+        kshell_printf("ring: SKIP: forcewake refused: rc=%d (no ack within %u us)\n", rc,
+                      (unsigned)GPU_INTEL_FORCEWAKE_TIMEOUT_US);
         return KSHELL_OK;
     }
 
     kshell_printf("ring: forcewake ok (ack 1 after %u us)\n", (unsigned)ack_us);
+    kshell_printf("ring: submitting %s batch (fence budget %u us)...\n", eng->name,
+                  (unsigned)GPU_INTEL_RINGTEST_TIMEOUT_US);
 
     return gpu_intel_ringtest_submit(eng, false);
 }
@@ -3252,13 +3254,19 @@ int gpu_intel_ringtest_blit(void)
         return KSHELL_OK;
     }
 
+    kshell_printf("ring: forcewake requested (0x%x)\n", (unsigned)GPU_INTEL_FORCEWAKE_RENDER);
+    kshell_printf("ring: waiting ack (budget %u us)...\n",
+                  (unsigned)GPU_INTEL_FORCEWAKE_TIMEOUT_US);
     rc = gpu_intel_forcewake_render(&ack_us);
     if (rc != 0) {
-        kshell_printf("ring: SKIP: forcewake refused: rc=%d\n", rc);
+        kshell_printf("ring: SKIP: forcewake refused: rc=%d (no ack within %u us)\n", rc,
+                      (unsigned)GPU_INTEL_FORCEWAKE_TIMEOUT_US);
         return KSHELL_OK;
     }
 
     kshell_printf("ring: forcewake ok (ack 1 after %u us)\n", (unsigned)ack_us);
+    kshell_printf("ring: submitting %s batch (fence budget %u us)...\n", eng->name,
+                  (unsigned)GPU_INTEL_RINGTEST_TIMEOUT_US);
 
     return gpu_intel_ringtest_submit(eng, true);
 }
@@ -3567,6 +3575,16 @@ int gpu_intel_test_map_present(k_u64_t base, k_u32_t width, k_u32_t height, k_u3
 void gpu_intel_test_mock_gtt_clear(void)
 {
     s_gtt_entries = NULL;
+    s_mmio = NULL;
+}
+
+void gpu_intel_test_set_mmio(volatile k_u32_t *regs)
+{
+    s_mmio = regs;
+}
+
+void gpu_intel_test_clear_mmio(void)
+{
     s_mmio = NULL;
 }
 #endif

@@ -1111,6 +1111,10 @@ def machine_argv(loader: str, kernel: str, image: str, disk: str = None) -> list
     ]
 
 
+# Per-command durations (seconds) of the last run_machine() call, in order.
+LAST_COMMAND_TIMINGS: list[tuple[str, float]] = []
+
+
 def run_machine(loader: str, kernel: str, image: str, timeout: float, commands: list = None,
                 disk: str = None) -> str:
     """Boot the machine, drive the shell and return the transcript.
@@ -1149,6 +1153,8 @@ def run_machine(loader: str, kernel: str, image: str, timeout: float, commands: 
     step_timeout = 60.0
     step_deadline = deadline
     last_step = -1
+    send_times: dict[int, float] = {}
+    LAST_COMMAND_TIMINGS.clear()
 
     try:
         while time.monotonic() < deadline:
@@ -1179,14 +1185,20 @@ def run_machine(loader: str, kernel: str, image: str, timeout: float, commands: 
             # the next command early.
             prompts = prompt_count(text)
             while sent < len(lines) and prompts > sent:
+                now = time.monotonic()
+                if sent > 0 and sent - 1 in send_times and len(LAST_COMMAND_TIMINGS) < sent:
+                    LAST_COMMAND_TIMINGS.append((lines[sent - 1], now - send_times[sent - 1]))
                 process.stdin.write((lines[sent] + "\n").encode("ascii"))
                 process.stdin.flush()
+                send_times[sent] = time.monotonic()
                 sent += 1
                 last_step = sent
                 step_deadline = min(deadline, time.monotonic() + step_timeout)
 
             # The prompt after the last command means its answer is done.
             if prompts > len(lines):
+                if sent > 0 and sent - 1 in send_times and len(LAST_COMMAND_TIMINGS) < sent:
+                    LAST_COMMAND_TIMINGS.append((lines[sent - 1], time.monotonic() - send_times[sent - 1]))
                 break
     finally:
         try:
@@ -1738,6 +1750,8 @@ def check(output: str) -> list:
     )
     # The GPU ring diagnostic: no Intel GPU in QEMU, so it must refuse
     # honestly with SKIP and not hang waiting for a device that is not there.
+    # The command has a per-step budget (forcewake 1 ms, fence 2 s) and must
+    # return within 5 s on any machine; a hang is the worst defect.
     ring = answer("ringtest")
     expect(
         "ringtest in QEMU prints SKIP, not a hang",
@@ -1750,6 +1764,15 @@ def check(output: str) -> list:
         "SKIP" in ring_blit and "FAIL" not in ring_blit,
         repr(ring_blit[-200:]),
     )
+    ring_times = [dur for cmd, dur in LAST_COMMAND_TIMINGS if cmd in ("ringtest", "ringtest blit")]
+    for cmd_name in ("ringtest", "ringtest blit"):
+        times = [dur for cmd, dur in LAST_COMMAND_TIMINGS if cmd == cmd_name]
+        dur = times[0] if times else None
+        expect(
+            f"{cmd_name} in QEMU returns within 5 s",
+            dur is not None and dur <= 5.0,
+            f"{dur:.2f} s" if dur is not None else "no timing recorded",
+        )
     # The volume is not part of the kernel image: the files were written by
     # the tool of the build, so a listing is the proof that the bytes are on a
     # filesystem and not a line the kernel printed about itself.
