@@ -67,9 +67,54 @@ data_base=
 arch=x86-64
 arch_number=$K_EXEC_ARCH_X86_64
 flags=0
+mox2=0
+abi=1
+mox2_lib=0
+mox2_dynamic=0
+text_vaddr=
+data_vaddr=
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --mox2)
+            mox2=1
+            shift
+            ;;
+        --abi)
+            [ "$#" -ge 2 ] || usage
+            abi=$2
+            shift 2
+            ;;
+        --abi=*)
+            abi=${1#--abi=}
+            shift
+            ;;
+        --lib)
+            mox2_lib=1
+            shift
+            ;;
+        --dynamic)
+            mox2_dynamic=1
+            shift
+            ;;
+        --text-vaddr)
+            [ "$#" -ge 2 ] || usage
+            text_vaddr=$2
+            shift 2
+            ;;
+        --text-vaddr=*)
+            text_vaddr=${1#--text-vaddr=}
+            shift
+            ;;
+        --data-vaddr)
+            [ "$#" -ge 2 ] || usage
+            data_vaddr=$2
+            shift 2
+            ;;
+        --data-vaddr=*)
+            data_vaddr=${1#--data-vaddr=}
+            shift
+            ;;
         --base)
             [ "$#" -ge 2 ] || usage
             base=$2
@@ -138,6 +183,37 @@ case "$arch" in
         exit 2
         ;;
 esac
+
+if [ "$mox2" -eq 1 ]; then
+    py=${PYTHON3:-python3}
+    script_dir=$(dirname "$0")
+    set -- "$py" "$script_dir/mkprog_mox2.py" --elf "$object" --out "$output"         --arch "$arch" --abi "$abi" --entry "$symbol"
+    if [ -n "$base" ]; then
+        set -- "$@" --base "$base"
+    fi
+    if [ -n "$data_base" ]; then
+        set -- "$@" --data-base "$data_base"
+    fi
+    if [ -n "$text_vaddr" ]; then
+        set -- "$@" --text-vaddr "$text_vaddr"
+    fi
+    if [ -n "$data_vaddr" ]; then
+        set -- "$@" --data-vaddr "$data_vaddr"
+    fi
+    if [ "$mox2_lib" -eq 1 ]; then
+        set -- "$@" --lib
+    fi
+    if [ "$mox2_dynamic" -eq 1 ]; then
+        set -- "$@" --dynamic
+    fi
+    if [ "$flags" -ne 0 ]; then
+        # setuid is the only known flag for now
+        case "$flags" in
+            *2*) set -- "$@" --setuid ;;
+        esac
+    fi
+    exec "$@"
+fi
 
 if [ -n "$base" ]; then
     # The number is hexadecimal with its 0x, the way the port and the linker
