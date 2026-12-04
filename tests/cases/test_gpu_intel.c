@@ -594,6 +594,86 @@ static void test_two_sources_alternate_keep_slots(void)
     gpu_intel_test_set_dma_phys(NULL);
 }
 
+static void test_engine_table(void)
+{
+    const struct gpu_intel_engine_regs *rcs = gpu_intel_engine(GPU_INTEL_ENGINE_RCS);
+    const struct gpu_intel_engine_regs *bcs = gpu_intel_engine(GPU_INTEL_ENGINE_BCS);
+
+    ktest_begin("gpu-intel: engine table maps render/blitter to explicit MMIO registers");
+
+    KT_CHECK(rcs != NULL);
+    KT_CHECK(bcs != NULL);
+    if (rcs == NULL || bcs == NULL) {
+        return;
+    }
+
+    /* i915 intel_engine_regs.h / PRM: RCS base 0x2000, BCS base 0x22000. */
+    KT_CHECK_STR_EQ(rcs->name, "render");
+    KT_CHECK_INT_EQ(rcs->ring_base, 0x2000u);
+    KT_CHECK_INT_EQ(rcs->execlist_submitport, 0x2230u); /* base+0x230 */
+    KT_CHECK_INT_EQ(rcs->execlist_status, 0x2234u);     /* base+0x234 */
+
+    KT_CHECK_STR_EQ(bcs->name, "blitter");
+    KT_CHECK_INT_EQ(bcs->ring_base, 0x22000u);
+    KT_CHECK_INT_EQ(bcs->execlist_submitport, 0x22230u); /* base+0x230 */
+    KT_CHECK_INT_EQ(bcs->execlist_status, 0x22234u);     /* base+0x234 */
+
+    KT_CHECK(gpu_intel_engine((enum gpu_intel_engine_id)99) == NULL);
+}
+
+static void test_blt_color_fill_descriptor(void)
+{
+    k_u32_t d[GPU_INTEL_XY_COLOR_BLT_DWORDS];
+    k_u32_t n;
+
+    ktest_begin("gpu-intel: XY_COLOR_BLT descriptor has PRM field numbers");
+
+    /*
+     * PRM/i915 provenance (see gpu_intel.h and builder comment):
+     * DW0 BR00: 2<<29 client | 0x50<<22 opcode | WRITE_RGB bit20 | len 4 (6-2)
+     * DW1 BR13: pitch[15:0] | ROP/PATCOPY 0xF0[23:16] | depth 565=01[25:24]
+     * DW2 BR22: Y1[31:16] | X1[15:0]
+     * DW3 BR23: Y2[31:16] | X2[15:0] (exclusive)
+     * DW4 BR09: destination GGTT byte address
+     * DW5 BR16: solid color
+     */
+    memset(d, 0xCC, sizeof(d));
+    n = gpu_intel_blt_build_color_fill(d, 0x00100000u, 128u, 0u, 0u, 64u, 32u, 0x1234u,
+                                       GPU_INTEL_BLT_DEPTH_16_565);
+    KT_CHECK_INT_EQ(n, 6);
+
+    /* DW0: 0x54000000 (client/opcode) | 0x00100000 (WRITE_RGB) | 0x4 (len) */
+    KT_CHECK_INT_EQ(d[0], 0x54100004u);
+    /* DW1 BR13: pitch 0x80 + ROP 0xF0<<16 + depth 1<<24 */
+    KT_CHECK_INT_EQ(d[1], 0x01F00080u);
+    /* DW2 BR22: dst Y1/X1 */
+    KT_CHECK_INT_EQ(d[2], 0x00000000u);
+    /* DW3 BR23: dst Y2/X2 exclusive */
+    KT_CHECK_INT_EQ(d[3], 0x00200040u);
+    /* DW4 BR09: destination GGTT address (PRM names BR09 dest addr) */
+    KT_CHECK_INT_EQ(d[4], 0x00100000u);
+    /* DW5 BR16: solid color */
+    KT_CHECK_INT_EQ(d[5], 0x00001234u);
+
+    /* 32bpp sets WRITE_RGBA (bit21+bit20) and depth 3<<24. */
+    n = gpu_intel_blt_build_color_fill(d, 0x00200000u, 256u, 4u, 8u, 68u, 40u, 0xAABBCCDDu,
+                                       GPU_INTEL_BLT_DEPTH_32);
+    KT_CHECK_INT_EQ(n, 6);
+    KT_CHECK_INT_EQ(d[0], 0x54300004u); /* WRITE_RGBA | len */
+    KT_CHECK_INT_EQ(d[1], 0x03F00100u); /* depth 3, ROP F0, pitch 256 */
+    KT_CHECK_INT_EQ(d[2], 0x00080004u); /* y1=8, x1=4 */
+    KT_CHECK_INT_EQ(d[3], 0x00280044u); /* y2=40, x2=68 */
+    KT_CHECK_INT_EQ(d[4], 0x00200000u);
+    KT_CHECK_INT_EQ(d[5], 0xAABBCCDDu);
+
+    /* Invalid args refuse cleanly. */
+    KT_CHECK_INT_EQ(gpu_intel_blt_build_color_fill(NULL, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 0u), 0u);
+    KT_CHECK_INT_EQ(gpu_intel_blt_build_color_fill(d, 0u, 0u, 1u, 0u, 1u, 1u, 0u, 0u),
+                    0u); /* x2<=x1 */
+    KT_CHECK_INT_EQ(gpu_intel_blt_build_color_fill(d, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 99u),
+                    0u); /* bad depth */
+}
+
 void test_gpu_intel(void)
 {
     test_laptop_identity();
@@ -608,4 +688,6 @@ void test_gpu_intel(void)
     test_slot_unmap_gives_back();
     test_same_source_maps_once();
     test_two_sources_alternate_keep_slots();
+    test_engine_table();
+    test_blt_color_fill_descriptor();
 }
