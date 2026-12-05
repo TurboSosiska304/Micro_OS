@@ -17,6 +17,7 @@ Micro OS — переносимое Linux-подобное ядро (чисты�
 | [achievements.md](achievements.md) | Достижения/вехи, которые можно увидеть (не блокируют релиз). |
 | [release-names.md](release-names.md) | Имена версий. |
 | [review.md](review.md) | Заметки по ревью переносимости. |
+| [improvements.md](improvements.md) | Предложения по улучшению (факты из дерева, цена, гейт). |
 | [../CHANGELOG.md](../CHANGELOG.md) | Изменения по релизам. |
 | [../SECURITY.md](../SECURITY.md) | Модель безопасности и как сообщить о проблеме. |
 | [migration.md](migration.md) | Переход машины с 0.x на 1.0+. |
