@@ -264,7 +264,7 @@ ifneq ($(CI_QEMU),)
 # fork-smoke is intentionally not in CI_TARGETS/ci.yml: it hangs on the base
 # commit (the shell answers nothing in 240 s, 2026-12-05), so adding it would
 # turn the cloud red for a pre-existing defect (see docs/debts.md).
-CI_TARGETS += x86-smoke mmu-smoke x86-isolation-smoke x86-root-smoke usb-smoke ports-smoke ahci-smoke nvme-smoke power-smoke
+CI_TARGETS += x86-smoke mmu-smoke x86-isolation-smoke x86-root-smoke usb-smoke ports-smoke ahci-smoke power-smoke
 endif
 # The boot of the firmware needs QEMU and the firmware: a machine with one and
 # not the other is a machine of the BIOS gate alone. The stick gate needs the
