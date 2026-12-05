@@ -164,14 +164,25 @@ static bool user_or_libc_vaddr(k_u64_t vaddr)
 /* True once the port has replaced the tables of the loader with its own. The
  * map of the loader covers the whole memory of the machine (a machine of UEFI
  * reads its ACPI tables above the first gigabyte there); the map of the port
- * covers the first gigabyte and the windows it makes. A reader of the firmware
- * tables (src/cpu.c) asks this to know which of the two maps is the one that
- * runs. */
+ * covers the first 4 GiB as identity and the windows it makes. A reader of the
+ * firmware tables (src/cpu.c) asks this to know which of the two maps is the
+ * one that runs. */
 static bool g_paging_ready;
 
 static k_u64_t g_kernel_pml4[TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
 static k_u64_t g_kernel_pdpt_low[TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
 static k_u64_t g_kernel_pd_low[TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
+/*
+ * The identity map above the first gigabyte. A real machine keeps ACPI
+ * tables, the framebuffer of the firmware and PCI windows there, and a kernel
+ * that reaches one of them through a physical pointer - a FACS, a table a
+ * driver read by its physical address - must not fault on a page the map
+ * never named. The first gigabyte stays write-back (the heap and the kernel
+ * live there); the rest is uncached, so an MMIO page that is also reached
+ * through the virtual window does not get two mappings with two cache
+ * attributes.
+ */
+static k_u64_t g_kernel_pd_low_hi[3][TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
 static k_u64_t g_kernel_pdpt_high[TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
 static k_u64_t g_kernel_pd_high[TABLE_ENTRIES] __attribute__((aligned(PAGE_SIZE)));
 
@@ -1004,12 +1015,15 @@ void port_x86_64_paging_init(void)
     k_u32_t index;
 
     /*
-     * The identity map of the first gigabyte. The heap and the physical arena
-     * of the programs are inside it, and the image of the kernel is reached
-     * there as well until kernel_image_map() gives its chunks a table; a
-     * 2 MiB page has no user bit, so ring 3 sees none of them even while its
-     * own CR3 is the one in the register. Every one is NX until the text gets
-     * its own table: data is never code on this machine.
+     * The identity map of the first 4 GiB. The heap and the physical arena
+     * of the programs are inside the first gigabyte, and the image of the
+     * kernel is reached there as well until kernel_image_map() gives its
+     * chunks a table; a 2 MiB page has no user bit, so ring 3 sees none of
+     * them even while its own CR3 is the one in the register. Every one is NX
+     * until the text gets its own table: data is never code on this machine.
+     * The upper 3 GiB are uncached: a machine of a laptop keeps ACPI tables
+     * and PCI windows there, and a direct physical access to one of them must
+     * not take a second mapping with a cache attribute of its own.
      *
      * The map at the top starts empty and kernel_image_map() fills the chunks
      * of the image: the rest of the top 2 GiB is not memory of the kernel.
@@ -1018,6 +1032,23 @@ void port_x86_64_paging_init(void)
         g_kernel_pd_low[index] =
             ((k_u64_t)index << 21) | PTE_PRESENT | PTE_WRITABLE | PTE_PAGE_SIZE | PTE_NX;
         g_kernel_pd_high[index] = 0;
+    }
+
+    /*
+     * The rest of the first 4 GiB: the physical addresses a real machine
+     * puts ACPI tables, the stolen framebuffer and PCI BARs at. Uncached, so
+     * a MMIO register that is reached through this map and through the
+     * virtual window of the driver is not seen through two cache attributes.
+     */
+    for (index = 0; index < TABLE_ENTRIES; index++) {
+        k_u32_t gb;
+
+        for (gb = 0; gb < 3; gb++) {
+            k_u64_t phys = ((k_u64_t)(gb + 1u) << 30) | ((k_u64_t)index << 21);
+
+            g_kernel_pd_low_hi[gb][index] =
+                phys | PTE_PRESENT | PTE_WRITABLE | PTE_PAGE_SIZE | PTE_NX | PTE_PCD | PTE_PWT;
+        }
     }
 
     /*
@@ -1051,6 +1082,9 @@ void port_x86_64_paging_init(void)
     kernel_image_map();
 
     g_kernel_pdpt_low[0] = page_phys(g_kernel_pd_low) | PTE_PRESENT | PTE_WRITABLE;
+    g_kernel_pdpt_low[1] = page_phys(g_kernel_pd_low_hi[0]) | PTE_PRESENT | PTE_WRITABLE;
+    g_kernel_pdpt_low[2] = page_phys(g_kernel_pd_low_hi[1]) | PTE_PRESENT | PTE_WRITABLE;
+    g_kernel_pdpt_low[3] = page_phys(g_kernel_pd_low_hi[2]) | PTE_PRESENT | PTE_WRITABLE;
     g_kernel_pdpt_high[PDPT_HIGH_ENTRY] = page_phys(g_kernel_pd_high) | PTE_PRESENT | PTE_WRITABLE;
 
     /*
