@@ -2866,6 +2866,44 @@ k_u32_t gpu_intel_blt_build_color_fill(k_u32_t out[GPU_INTEL_XY_COLOR_BLT_DWORDS
     return GPU_INTEL_XY_COLOR_BLT_DWORDS;
 }
 
+k_u32_t gpu_intel_blt_build_src_copy(k_u32_t out[GPU_INTEL_XY_SRC_COPY_BLT_DWORDS], k_u32_t dst_gtt,
+                                     k_u16_t dst_pitch, k_u16_t dst_x1, k_u16_t dst_y1,
+                                     k_u16_t dst_x2, k_u16_t dst_y2, k_u32_t src_gtt,
+                                     k_u16_t src_pitch, k_u16_t src_x1, k_u16_t src_y1,
+                                     k_u8_t depth_code)
+{
+    k_u32_t dw0;
+    k_u32_t br13;
+
+    if (out == NULL || dst_x2 <= dst_x1 || dst_y2 <= dst_y1) {
+        return 0u;
+    }
+    if (depth_code > GPU_INTEL_BLT_DEPTH_32) {
+        return 0u;
+    }
+
+    dw0 = GPU_INTEL_XY_SRC_COPY_BLT_CMD | GPU_INTEL_XY_SRC_COPY_BLT_LEN;
+    if (depth_code == GPU_INTEL_BLT_DEPTH_32) {
+        dw0 |= GPU_INTEL_BLT_WRITE_RGBA;
+    } else {
+        dw0 |= GPU_INTEL_BLT_WRITE_RGB;
+    }
+
+    /* BR13: dst pitch[15:0] + ROP SRCCOPY[23:16] + depth[25:24]. */
+    br13 = (k_u32_t)dst_pitch | ((k_u32_t)GPU_INTEL_BLT_ROP_SRCCOPY << 16) |
+           ((k_u32_t)depth_code << 24);
+
+    out[0] = dw0;                                       /* BR00 */
+    out[1] = br13;                                      /* BR13 */
+    out[2] = ((k_u32_t)dst_y1 << 16) | (k_u32_t)dst_x1; /* BR22 */
+    out[3] = ((k_u32_t)dst_y2 << 16) | (k_u32_t)dst_x2; /* BR23 */
+    out[4] = dst_gtt;                                   /* BR09 */
+    out[5] = ((k_u32_t)src_y1 << 16) | (k_u32_t)src_x1; /* BR26 */
+    out[6] = (k_u32_t)src_pitch;                        /* BR11 */
+    out[7] = src_gtt;                                   /* BR12 */
+    return GPU_INTEL_XY_SRC_COPY_BLT_DWORDS;
+}
+
 /*
  * Minimal Gen8 execlists submission. Facts used as names: Gen8 logical ring
  * context layout and ELSP submission are described in i915 (GPL-2.0, Linux
@@ -3200,6 +3238,116 @@ static int gpu_intel_ringtest_submit(const struct gpu_intel_engine_regs *eng, bo
         }
         return KSHELL_OK;
     }
+}
+
+static void gpu_intel_print_u64_hex(char *out, k_size_t out_size, k_u64_t value)
+{
+    k_u32_t high = (k_u32_t)(value >> 32);
+    k_u32_t low = (k_u32_t)(value & 0xFFFFFFFFu);
+
+    if (high == 0u) {
+        (void)snprintf(out, out_size, "0x%x", (unsigned)low);
+    } else {
+        (void)snprintf(out, out_size, "0x%x%08x", (unsigned)high, (unsigned)low);
+    }
+}
+
+int gpu_intel_ringtest_info(void)
+{
+    struct gpu_intel_info *info = &g_gpu_intel;
+    struct port_x86_64_pci_device pci;
+    k_u32_t ack_us = 0u;
+    k_u32_t fw_before;
+    k_u32_t fw_after;
+    k_u32_t ggc = 0u;
+    k_u16_t ggc16 = 0u;
+    char mmio_base[24];
+    char aper_base[24];
+    int rc;
+    static const k_u32_t pipe_regs[] = {
+        0x70000u, 0x70008u, 0x7000Cu, 0x70040u, 0x70080u, 0x70084u, 0x70180u,
+        0x70184u, 0x70188u, 0x70190u, 0x7019Cu, 0x701A4u, 0x701ACu,
+    };
+    k_size_t i;
+
+    if (info->common.probe_result != GPU_PROBE_OK &&
+        info->common.probe_result != GPU_PROBE_DEGRADED) {
+        kshell_printf("ring: SKIP: Intel GPU not probed (probe result %d)\n",
+                      (int)info->common.probe_result);
+        return KSHELL_OK;
+    }
+
+    if (info->common.vendor != 0x8086u) {
+        kshell_printf("ring: SKIP: no Intel GPU (vendor 0x%04x)\n", (unsigned)info->common.vendor);
+        return KSHELL_OK;
+    }
+
+    pci.bus = info->common.bus;
+    pci.slot = info->common.slot;
+    pci.function = info->common.function;
+
+    gpu_intel_print_u64_hex(mmio_base, sizeof(mmio_base), info->common.mmio_base);
+    gpu_intel_print_u64_hex(aper_base, sizeof(aper_base), info->gtt_aperture_base);
+
+    kshell_printf("ring: info: device %04x:%04x rev %02x at %02x:%02x.%u\n",
+                  (unsigned)info->common.vendor, (unsigned)info->common.device,
+                  (unsigned)info->common.revision, (unsigned)pci.bus, (unsigned)pci.slot,
+                  (unsigned)pci.function);
+    kshell_printf("ring: info: name %s display gen%u%s\n", info->common.name,
+                  (unsigned)info->common.display_gen,
+                  info->common.display_step[0] != '\0' ? info->common.display_step : "");
+
+    /* GGC (MGGC0) at PCI config 0x50: stolen/GTT sizing, read-only. */
+    ggc16 = port_x86_64_pci_read16(&pci, 0x50u);
+    ggc = (k_u32_t)ggc16;
+    kshell_printf("ring: info: GTTMMADR(BAR0) base=%s size=0x%x\n", mmio_base,
+                  (unsigned)info->common.mmio_size);
+    kshell_printf("ring: info: GMADR(BAR2)    base=%s size=0x%x\n", aper_base,
+                  (unsigned)info->gtt_aperture_size);
+    kshell_printf("ring: info: GGC(0x50)=0x%04x GMS=0x%02x GGMS=0x%x (raw, Gen9)\n", (unsigned)ggc,
+                  (unsigned)((ggc >> 8) & 0xFFu), (unsigned)((ggc >> 6) & 0x3u));
+
+    if (!gpu_intel_mmio_ready()) {
+        kshell_printf("ring: SKIP: Intel MMIO not mapped (no register reads)\n");
+        return KSHELL_OK;
+    }
+
+    fw_before = gpu_intel_mmio_read(GPU_INTEL_FORCEWAKE_RENDER);
+    kshell_printf("ring: info: forcewake 0xA188 before=0x%08x\n", (unsigned)fw_before);
+    kshell_printf("ring: forcewake requested (0x%x)\n", (unsigned)GPU_INTEL_FORCEWAKE_RENDER);
+    kshell_printf("ring: waiting ack (budget %u us)...\n",
+                  (unsigned)GPU_INTEL_FORCEWAKE_TIMEOUT_US);
+    rc = gpu_intel_forcewake_render(&ack_us);
+    fw_after = gpu_intel_mmio_read(GPU_INTEL_FORCEWAKE_RENDER);
+    if (rc != 0) {
+        kshell_printf("ring: info: forcewake refused: rc=%d after=0x%08x (no ack within %u us)\n",
+                      rc, (unsigned)fw_after, (unsigned)GPU_INTEL_FORCEWAKE_TIMEOUT_US);
+    } else {
+        kshell_printf("ring: info: forcewake ok (ack after %u us) after=0x%08x\n", (unsigned)ack_us,
+                      (unsigned)fw_after);
+    }
+
+    /* RCS (render, 0x2000) and BCS (blitter, 0x22000) ring registers. */
+    kshell_printf("ring: info: RCS  0x2030 TAIL=0x%08x HEAD=0x%08x START=0x%08x CTL=0x%08x\n",
+                  (unsigned)gpu_intel_mmio_read(0x2030u), (unsigned)gpu_intel_mmio_read(0x2034u),
+                  (unsigned)gpu_intel_mmio_read(0x2038u), (unsigned)gpu_intel_mmio_read(0x203Cu));
+    kshell_printf("ring: info: BCS 0x22030 TAIL=0x%08x HEAD=0x%08x START=0x%08x CTL=0x%08x\n",
+                  (unsigned)gpu_intel_mmio_read(0x22030u), (unsigned)gpu_intel_mmio_read(0x22034u),
+                  (unsigned)gpu_intel_mmio_read(0x22038u), (unsigned)gpu_intel_mmio_read(0x2203Cu));
+
+    kshell_printf("ring: info: plane ctl=0x%08x stride=0x%08x surf=0x%08x\n",
+                  (unsigned)info->plane_control, (unsigned)info->plane_stride,
+                  (unsigned)info->plane_surface);
+    kshell_printf("ring: info: pipe=%u display_ready=%s mmio_ok=%s\n", (unsigned)info->panel_pipe,
+                  info->display_ready ? "yes" : "no", info->mmio_responded ? "yes" : "no");
+
+    for (i = 0u; i < sizeof(pipe_regs) / sizeof(pipe_regs[0]); i++) {
+        k_u32_t off = pipe_regs[i];
+        kshell_printf("ring: info: mmio 0x%05x = 0x%08x\n", (unsigned)off,
+                      (unsigned)gpu_intel_mmio_read(off));
+    }
+
+    return KSHELL_OK;
 }
 
 int gpu_intel_ringtest(void)

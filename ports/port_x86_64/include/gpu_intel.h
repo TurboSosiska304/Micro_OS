@@ -159,6 +159,9 @@ int gpu_intel_ringtest(void);
 /* Blitter ring diagnostic: XY_COLOR_BLT fill + MI_STORE_DATA_IMM fence. */
 int gpu_intel_ringtest_blit(void);
 
+/* Read-only register diagnostic: device, forcewake, rings, GGTT/plane state. */
+int gpu_intel_ringtest_info(void);
+
 /*
  * XY_COLOR_BLT (Gen8/Gen9, BCS). Opcode facts from i915 intel_gpu_commands.h
  * (GPL-2.0, Linux v6.12): XY_COLOR_BLT_CMD = 2<<29 | 0x50<<22; length field is
@@ -202,11 +205,25 @@ int gpu_intel_ringtest_blit(void);
 #define GPU_INTEL_BLT_DEPTH_16_1555 2u
 #define GPU_INTEL_BLT_DEPTH_32 3u
 
-/* ROP (BR13 bits 23:16). 0xF0 = PATCOPY, common for solid fills. */
+/* ROP (BR13 bits 23:16). 0xF0 = PATCOPY, 0xCC = SRCCOPY. */
 #define GPU_INTEL_BLT_ROP_PATCOPY 0xF0u
+#define GPU_INTEL_BLT_ROP_SRCCOPY 0xCCu
 
 /* Number of dwords emitted by gpu_intel_blt_build_color_fill. */
 #define GPU_INTEL_XY_COLOR_BLT_DWORDS 6u
+
+/*
+ * XY_SRC_COPY_BLT (Gen8/Gen9 BCS), opcode 0x53, 8 dwords (len = 6).
+ * i915 intel_gpu_commands.h (GPL-2.0): XY_SRC_COPY_BLT_CMD = (2<<29|0x53<<22).
+ * Legacy 32-bit GGTT address form (8 dwords):
+ *   DW0 BR00 cmd+len+write, DW1 BR13 dst_pitch|ROP|depth,
+ *   DW2 BR22 dst y1/x1, DW3 BR23 dst y2/x2 (exclusive),
+ *   DW4 BR09 dst GGTT addr, DW5 BR26 src y1/x1,
+ *   DW6 BR11 src pitch, DW7 BR12 src GGTT addr.
+ */
+#define GPU_INTEL_XY_SRC_COPY_BLT_CMD (0x2u << 29 | 0x53u << 22)
+#define GPU_INTEL_XY_SRC_COPY_BLT_LEN 6u /* 8 dwords - 2 */
+#define GPU_INTEL_XY_SRC_COPY_BLT_DWORDS 8u
 
 /*
  * Build a 6-dword XY_COLOR_BLT into out[0..5]. Pure: no MMIO, no allocation.
@@ -218,6 +235,17 @@ int gpu_intel_ringtest_blit(void);
 k_u32_t gpu_intel_blt_build_color_fill(k_u32_t out[GPU_INTEL_XY_COLOR_BLT_DWORDS], k_u32_t dst_gtt,
                                        k_u16_t dst_pitch, k_u16_t x1, k_u16_t y1, k_u16_t x2,
                                        k_u16_t y2, k_u32_t color, k_u8_t depth_code);
+
+/*
+ * Build an 8-dword XY_SRC_COPY_BLT into out[0..7]. Pure: no MMIO.
+ * Copies a rectangle from src to dst (both GGTT byte addresses, 32-bit).
+ * Returns 8 or 0 on invalid args.
+ */
+k_u32_t gpu_intel_blt_build_src_copy(k_u32_t out[GPU_INTEL_XY_SRC_COPY_BLT_DWORDS], k_u32_t dst_gtt,
+                                     k_u16_t dst_pitch, k_u16_t dst_x1, k_u16_t dst_y1,
+                                     k_u16_t dst_x2, k_u16_t dst_y2, k_u32_t src_gtt,
+                                     k_u16_t src_pitch, k_u16_t src_x1, k_u16_t src_y1,
+                                     k_u8_t depth_code);
 
 /* Optional subcommands for the shared `gpu` command. */
 int gpu_intel_command(int argc, char **argv);
