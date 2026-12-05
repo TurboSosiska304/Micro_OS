@@ -1749,6 +1749,124 @@ static void app_request_close(int index)
     say_title("wm: ask to leave ", app->title);
 }
 
+static void app_spawn(int index, const char *path, char *const argv[], const char *title, int x,
+                      int y, int w, int h);
+
+/*
+ * A client asked the server to start a program as a window of its own. The
+ * command in the message is "name [args...]" as the terminal typed it; the
+ * server resolves it the way /bin/term does and spawns it with a rectangle of
+ * the desktop. A program the server does not know gets a default window.
+ */
+static void app_spawn_command(const char *command)
+{
+    char copy[WM_TITLE_MAX];
+    char path[96];
+    char *argv[4];
+    char *words[4];
+    int argc = 0;
+    int slot = -1;
+    int x = 0;
+    int y = 0;
+    int w;
+    int h;
+    const char *title;
+    char *p;
+
+    if (command == NULL || command[0] == '\0') {
+        return;
+    }
+
+    for (int index = 0; index < WM_APPS; index++) {
+        if (!g_apps[index].used) {
+            slot = index;
+            break;
+        }
+    }
+
+    if (slot < 0) {
+        say("wm: no room for another window\n");
+        return;
+    }
+
+    (void)snprintf(copy, sizeof(copy), "%s", command);
+    p = copy;
+    while (*p != '\0' && argc < 3) {
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        words[argc++] = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t') {
+            p++;
+        }
+        if (*p != '\0') {
+            *p++ = '\0';
+        }
+    }
+    words[argc] = NULL;
+
+    if (argc == 0) {
+        return;
+    }
+
+    if (words[0][0] == '/') {
+        (void)snprintf(path, sizeof(path), "%s", words[0]);
+    } else {
+        (void)snprintf(path, sizeof(path), "/bin/%s", words[0]);
+    }
+
+    for (int i = 0; i < argc && i < 3; i++) {
+        argv[i] = words[i];
+    }
+    argv[argc] = NULL;
+
+    title = words[0];
+    w = g_width - 40;
+    h = panel_top() - 40;
+    x = 20;
+    y = 20;
+
+    if (strcmp(words[0], "photo") == 0 || strcmp(words[0], "/bin/photo") == 0) {
+        /* The photograph is a window of the desk: full width, above the panel,
+         * so the panel stays visible and the console never paints over it. */
+        x = 0;
+        y = 0;
+        w = g_width;
+        h = panel_top();
+        title = argc > 1 ? words[1] : "photo";
+    } else if (strcmp(words[0], "demo3d") == 0 || strcmp(words[0], "/bin/demo3d") == 0) {
+        x = 0;
+        y = 0;
+        w = g_width;
+        h = panel_top();
+        title = "demo3d";
+    }
+
+    if (w < 160) {
+        w = 160;
+    }
+    if (h < 120) {
+        h = 120;
+    }
+    if (x + w > g_width) {
+        x = g_width - w;
+    }
+    if (y + h > panel_top()) {
+        y = panel_top() - h;
+    }
+    if (x < 0) {
+        x = 0;
+    }
+    if (y < 0) {
+        y = 0;
+    }
+
+    app_spawn(slot, path, argv, title, x, y, w, h);
+}
+
 /* The messages of one window: the damage of a frame, a title, or bye.
  *
  * One read per turn of the loop and only after the `poll` said that the
@@ -1810,6 +1928,9 @@ static void app_requests(int index)
     }
     case WM_MSG_CLOSE:
         app_remove(index);
+        break;
+    case WM_MSG_SPAWN:
+        app_spawn_command(message.text);
         break;
     default:
         break;
@@ -2539,9 +2660,13 @@ int main(int argc, char *const argv[], char *const envp[])
 
     (void)envp;
 
+    int empty = 0;
+
     for (int index = 1; index < argc; index++) {
         if (strcmp(argv[index], "--trace") == 0) {
             g_frame_trace = 1;
+        } else if (strcmp(argv[index], "--empty") == 0) {
+            empty = 1;
         }
     }
 
@@ -2643,7 +2768,9 @@ int main(int argc, char *const argv[], char *const envp[])
         g_last_flush_ms = now_ms();
     }
 
-    desktop_open();
+    if (!empty) {
+        desktop_open();
+    }
 
     /* The picture with the windows in it, before the line that says so. */
     desktop_first_frames(1000u);
