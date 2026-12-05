@@ -715,6 +715,10 @@ static void test_ls(void)
     long pwd2_end;
     long pwd3_start;
     long pwd3_end;
+    long cd_nope_start;
+    long cd_nope_end;
+    long cd_notdir_start;
+    long cd_notdir_end;
     k_size_t i;
 
     ktest_begin("kshell: ls lists a directory, tree draws it");
@@ -839,6 +843,14 @@ static void test_ls(void)
     KT_CHECK_INT_EQ(kshell_execute("pwd"), KSHELL_OK);
     pwd3_end = ftell(sink);
     KT_CHECK_INT_EQ(kshell_execute("cd /"), KSHELL_OK);
+
+    /* cd reports the real error code, not a hardcoded ENOENT. */
+    cd_nope_start = ftell(sink);
+    KT_CHECK_INT_EQ(kshell_execute("cd /nope"), KSHELL_ERROR);
+    cd_nope_end = ftell(sink);
+    cd_notdir_start = ftell(sink);
+    KT_CHECK_INT_EQ(kshell_execute("cd /etc/hello/inside"), KSHELL_ERROR);
+    cd_notdir_end = ftell(sink);
 
     /* `-a` is accepted and changes nothing: there are no hidden names. */
     KT_CHECK_INT_EQ(kshell_execute("tree -a /tree"), KSHELL_OK);
@@ -972,6 +984,12 @@ static void test_ls(void)
     KT_CHECK(strstr(buf, "total,") != NULL);
     KT_CHECK(strstr(buf, "df: unknown option: -z") != NULL);
     KT_CHECK(strstr(buf, "df: /nope: no such file or directory") != NULL);
+
+    /* cd reports the real vfs_stat error, not a hardcoded ENOENT. */
+    KT_CHECK(range_has(buf, cd_nope_start, cd_nope_end, "cd: /nope: no such file or directory"));
+    KT_CHECK(
+        range_has(buf, cd_notdir_start, cd_notdir_end, "cd: /etc/hello/inside: not a directory"));
+    KT_CHECK(!range_has(buf, cd_notdir_start, cd_notdir_end, "no such file or directory"));
 
     /* rm: the sentence about a directory, then the tree is gone. */
     KT_CHECK(strstr(buf, "is a directory, use -r") != NULL);
