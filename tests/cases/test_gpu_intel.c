@@ -11,6 +11,8 @@
 
 #include "gpu_intel.h"
 #include "gpu_intel_ggtt.h"
+#include "gpu_intel_regs.h"
+#include "gpu_intel_panel.h"
 #include "kernel/errno.h"
 #include "kernel/fb_ops.h"
 #include "port_x86_64.h"
@@ -678,6 +680,110 @@ static void test_blt_color_fill_descriptor(void)
                     0u); /* bad depth */
 }
 
+static void test_panel_reference(void)
+{
+    struct gpu_intel_panel_snapshot p;
+    char line[160];
+
+    ktest_begin("gpu-intel: panel power reference (hw/gpu-regs.txt)");
+
+    memset(&p, 0, sizeof(p));
+    gpu_intel_panel_reference(&p);
+    KT_CHECK_INT_EQ(p.pp_status, 0x80000008u);
+    KT_CHECK_INT_EQ(p.pp_control, 0x00000007u);
+    KT_CHECK_INT_EQ(p.pp_on_delays, 0x07D00001u);
+    KT_CHECK_INT_EQ(p.pp_off_delays, 0x01F40001u);
+    KT_CHECK_INT_EQ(p.pp_divisor, 0x0004AF06u);
+    KT_CHECK_INT_EQ(p.blc_pwm_ctl2, 0x04240012u);
+    KT_CHECK(gpu_intel_panel_on_ready(p.pp_status));
+    KT_CHECK(!gpu_intel_panel_on_ready(0u));
+
+    line[0] = '\0';
+    gpu_intel_panel_format(&p, line, sizeof(line));
+    KT_CHECK(line[0] != '\0');
+}
+static void test_metal_reference_regs(void)
+{
+    ktest_begin("gpu-intel: metal reference register values (hw/gpu-regs.txt)");
+
+    /* Source: autopilot/laptop/hw/gpu-regs.txt (177 lines, this machine). */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_STATUS, 0xC7200u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_STATUS_ON_READY, 0x80000008u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_CONTROL, 0xC7204u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_CONTROL_REF, 0x00000007u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_ON_DELAYS_REF, 0x07D00001u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_OFF_DELAYS_REF, 0x01F40001u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_DIVISOR_REF, 0x0004AF06u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_BLC_PWM_PCH_CTL2, 0xC8254u);
+    KT_CHECK_INT_EQ(GPU_INTEL_BLC_PWM_PCH_CTL2_REF, 0x04240012u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_CDCLK_CTL, 0x46430u);
+    KT_CHECK_INT_EQ(GPU_INTEL_CDCLK_CTL_REF, 0xC0002008u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_DDI_BUF_CTL_A, 0x64000u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DDI_BUF_CTL_A_REF, 0x80000083u);
+    KT_CHECK_INT_EQ(GPU_INTEL_TRANS_HTOTAL_EDP_REF, 0x085D077Fu);
+    KT_CHECK_INT_EQ(GPU_INTEL_TRANS_VTOTAL_EDP_REF, 0x044B0437u);
+    KT_CHECK_INT_EQ(GPU_INTEL_TRANS_DDI_FUNC_CTL_EDP_REF, 0x82010002u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_CTRL1_REF, 0x000004C3u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_STATUS_REF, 0x00001011u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PLANE_CTL_1_A_REF, 0x8484B000u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PANEL_W, 1920u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PANEL_H, 1080u);
+}
+static void test_blt_src_copy_descriptor(void)
+{
+    k_u32_t d[GPU_INTEL_XY_SRC_COPY_BLT_DWORDS];
+    k_u32_t n;
+
+    ktest_begin("gpu-intel: XY_SRC_COPY_BLT descriptor has PRM field numbers");
+
+    /*
+     * PRM/i915 provenance (gpu_intel.h):
+     * DW0 BR00: 2<<29 client | 0x53<<22 opcode | WRITE_RGB bit20 | len 6 (8-2)
+     * DW1 BR13: dst_pitch[15:0] | ROP/SRCCOPY 0xCC[23:16] | depth 565=01[25:24]
+     * DW2 BR22: dst Y1[31:16] | X1[15:0]
+     * DW3 BR23: dst Y2[31:16] | X2[15:0] (exclusive)
+     * DW4 BR09: dst GGTT byte address
+     * DW5 BR26: src Y1[31:16] | X1[15:0]
+     * DW6 BR11: src pitch[15:0]
+     * DW7 BR12: src GGTT byte address
+     */
+    memset(d, 0xCC, sizeof(d));
+    n = gpu_intel_blt_build_src_copy(d, 0x00200000u, 128u, 0u, 0u, 64u, 32u, 0x00100000u, 128u, 0u,
+                                     0u, GPU_INTEL_BLT_DEPTH_16_565);
+    KT_CHECK_INT_EQ(n, 8);
+
+    /* DW0: 0x54C00000 (client/op 0x53) | 0x00100000 (WRITE_RGB) | 0x6 (len) */
+    KT_CHECK_INT_EQ(d[0], 0x54D00006u);
+    /* DW1 BR13: pitch 0x80 + ROP SRCCOPY 0xCC<<16 + depth 1<<24 */
+    KT_CHECK_INT_EQ(d[1], 0x01CC0080u);
+    KT_CHECK_INT_EQ(d[2], 0x00000000u); /* dst y1/x1 */
+    KT_CHECK_INT_EQ(d[3], 0x00200040u); /* dst y2/x2 */
+    KT_CHECK_INT_EQ(d[4], 0x00200000u); /* dst GGTT */
+    KT_CHECK_INT_EQ(d[5], 0x00000000u); /* src y1/x1 */
+    KT_CHECK_INT_EQ(d[6], 0x00000080u); /* src pitch */
+    KT_CHECK_INT_EQ(d[7], 0x00100000u); /* src GGTT */
+
+    /* 32bpp sets WRITE_RGBA and depth 3<<24; coordinates/pitches preserved. */
+    n = gpu_intel_blt_build_src_copy(d, 0x00400000u, 256u, 4u, 8u, 68u, 40u, 0x00300000u, 256u, 2u,
+                                     6u, GPU_INTEL_BLT_DEPTH_32);
+    KT_CHECK_INT_EQ(n, 8);
+    KT_CHECK_INT_EQ(d[0], 0x54F00006u); /* WRITE_RGBA | len */
+    KT_CHECK_INT_EQ(d[1], 0x03CC0100u); /* depth 3, ROP CC, pitch 256 */
+    KT_CHECK_INT_EQ(d[2], 0x00080004u);
+    KT_CHECK_INT_EQ(d[3], 0x00280044u);
+    KT_CHECK_INT_EQ(d[4], 0x00400000u);
+    KT_CHECK_INT_EQ(d[5], 0x00060002u); /* src y1=6 x1=2 */
+    KT_CHECK_INT_EQ(d[6], 0x00000100u);
+    KT_CHECK_INT_EQ(d[7], 0x00300000u);
+
+    KT_CHECK_INT_EQ(gpu_intel_blt_build_src_copy(NULL, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 0u, 0u, 0u, 0u),
+                    0u);
+    KT_CHECK_INT_EQ(gpu_intel_blt_build_src_copy(d, 0u, 0u, 1u, 0u, 1u, 1u, 0u, 0u, 0u, 0u, 0u),
+                    0u);
+    KT_CHECK_INT_EQ(gpu_intel_blt_build_src_copy(d, 0u, 0u, 0u, 0u, 1u, 1u, 0u, 0u, 0u, 0u, 99u),
+                    0u);
+}
+
 /* Forward declarations: the test hooks live in gpu_intel.c (host test build). */
 void gpu_intel_test_set_mmio(volatile k_u32_t *regs);
 void gpu_intel_test_clear_mmio(void);
@@ -731,5 +837,8 @@ void test_gpu_intel(void)
     test_two_sources_alternate_keep_slots();
     test_engine_table();
     test_blt_color_fill_descriptor();
+    test_metal_reference_regs();
+    test_panel_reference();
+    test_blt_src_copy_descriptor();
     test_forcewake_silent_device_times_out();
 }

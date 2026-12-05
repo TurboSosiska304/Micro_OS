@@ -322,6 +322,11 @@ static int cmd_gpu(int argc, char **argv)
         return g_gpu.present ? KSHELL_OK : KSHELL_ERROR;
     }
 
+    if (argc == 2 && strcmp(argv[1], "softtest") == 0) {
+        extern int gpu_intel_soft_selftest(void);
+        return gpu_intel_soft_selftest() == 0 ? KSHELL_OK : KSHELL_ERROR;
+    }
+
     if (argc >= 2 && strcmp(argv[1], "vramtest") == 0) {
         bool do_write = false;
         bool confirmed = false;

@@ -467,6 +467,10 @@ x86-run-serial: x86-disk
 		-initrd $(X86_BUILD)/microos64.bin -m 256 -nographic -no-reboot \
 		$(X86_DISK_DRIVE)
 
+x86-gpu-soft-smoke: build
+	@echo "gpu-soft smoke: host proof (modeset/fill/copy/readback/present/fence)"
+	cd build-host && ctest --output-on-failure -R ^unit$$
+
 x86-smoke: x86-disk x86-open-build
 	python3 tools/x86_smoke.py --image $(X86_PROGRAMS_IMAGE) --open-build $(X86_OPEN_BUILD) \
 		--disk $(X86_DISK_BUS) --timeout 180
