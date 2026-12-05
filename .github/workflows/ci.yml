@@ -167,7 +167,11 @@ jobs:
       # The steps of Actions run through docker exec and miss the
       # entrypoint of the image, the one that sources export.sh — the
       # shell of the step does it itself (IDF_PATH=/opt/esp/idf).
+      # The board is a compatibility port (ADR 0018): the firmware of the
+      # ESP32 is built here for information and does not gate a release while
+      # the port is kept rather than grown. A red build is a note, not a stop.
       - name: the build of the firmware
+        continue-on-error: true
         shell: bash
         run: |
           . /opt/esp/idf/export.sh >/dev/null
