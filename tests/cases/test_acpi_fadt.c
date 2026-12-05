@@ -260,4 +260,36 @@ void test_acpi_fadt(void)
         KT_CHECK(strstr(hex, "value=0x3400") != NULL);
         KT_CHECK(strstr(hex, "default 5") != NULL);
     }
+
+    /* SMI_CMD / ACPI_ENABLE / SCI_EN fields (ACPI 6.x, 5.2.9 / 4.8.3.3). */
+    {
+        k_u8_t t[256];
+        k_u32_t i;
+        k_u32_t smi = 0u;
+
+        for (i = 0; i < sizeof(t); i++) {
+            t[i] = 0u;
+        }
+        t[PORT_X86_64_ACPI_FADT_REVISION] = 3u;
+        put32(t, 0x04u, (k_u32_t)sizeof(t));
+        put32(t, PORT_X86_64_ACPI_FADT_SMI_CMD, 0x0000B2u);
+        t[PORT_X86_64_ACPI_FADT_ACPI_ENABLE] = 0xA0u;
+        t[PORT_X86_64_ACPI_FADT_ACPI_DISABLE] = 0xA1u;
+        KT_CHECK_INT_EQ(PORT_X86_64_ACPI_FADT_SMI_CMD, 0x30u);
+        KT_CHECK_INT_EQ(PORT_X86_64_ACPI_FADT_ACPI_ENABLE, 0x34u);
+        KT_CHECK_INT_EQ(PORT_X86_64_ACPI_FADT_ACPI_DISABLE, 0x35u);
+        KT_CHECK_INT_EQ(PORT_X86_64_ACPI_PM1_SCI_EN, 0x0001u);
+
+        memcpy(&smi, t + PORT_X86_64_ACPI_FADT_SMI_CMD, sizeof(smi));
+        KT_CHECK_INT_EQ(smi, 0xB2u);
+        KT_CHECK_INT_EQ(t[PORT_X86_64_ACPI_FADT_ACPI_ENABLE], 0xA0u);
+        KT_CHECK_INT_EQ(t[PORT_X86_64_ACPI_FADT_ACPI_DISABLE], 0xA1u);
+
+        /* S5 value preserves SCI_EN when given a current value that has it. */
+        {
+            k_u16_t v = port_x86_64_acpi_pm1_s5_value_typ(0x0001u, 5u);
+            KT_CHECK((v & PORT_X86_64_ACPI_PM1_SCI_EN) != 0u);
+            KT_CHECK(port_x86_64_acpi_pm1_s5_ok_typ(v, 5u));
+        }
+    }
 }

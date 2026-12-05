@@ -137,6 +137,75 @@ static void acpi_delay(void)
     }
 }
 
+static k_u32_t fadt_smi_cmd(void)
+{
+    k_u32_t v = 0u;
+
+    if (g_fadt == NULL || g_fadt_length < PORT_X86_64_ACPI_FADT_SMI_CMD + 4u) {
+        return 0u;
+    }
+    memcpy(&v, g_fadt + PORT_X86_64_ACPI_FADT_SMI_CMD, sizeof(v));
+    return v;
+}
+
+static k_u8_t fadt_acpi_enable(void)
+{
+    if (g_fadt == NULL || g_fadt_length < PORT_X86_64_ACPI_FADT_ACPI_ENABLE + 1u) {
+        return 0u;
+    }
+    return g_fadt[PORT_X86_64_ACPI_FADT_ACPI_ENABLE];
+}
+
+static k_u8_t fadt_acpi_disable(void)
+{
+    if (g_fadt == NULL || g_fadt_length < PORT_X86_64_ACPI_FADT_ACPI_DISABLE + 1u) {
+        return 0u;
+    }
+    return g_fadt[PORT_X86_64_ACPI_FADT_ACPI_DISABLE];
+}
+
+static bool pm1a_sci_en(k_u16_t pm1a)
+{
+    return (port_inw(pm1a) & PORT_X86_64_ACPI_PM1_SCI_EN) != 0u;
+}
+
+static bool acpi_try_enable(k_u16_t pm1a)
+{
+    k_u32_t smi_cmd = fadt_smi_cmd();
+    k_u8_t enable = fadt_acpi_enable();
+    k_u32_t i;
+
+    if (pm1a_sci_en(pm1a)) {
+        kinfo("acpi: SCI_EN=1, ACPI mode is already on");
+        return true;
+    }
+
+    kinfo("acpi: SCI_EN=0 (legacy mode), SMI_CMD=0x%x ACPI_ENABLE=0x%x ACPI_DISABLE=0x%x",
+          (unsigned)smi_cmd, (unsigned)enable, (unsigned)fadt_acpi_disable());
+
+    if (smi_cmd == 0u || smi_cmd > 0xFFFFu || enable == 0u) {
+        kwarn("acpi: cannot enable ACPI mode (no SMI_CMD/ACPI_ENABLE), SLP_EN may be ignored");
+        return false;
+    }
+
+    kinfo("acpi: enabling ACPI mode: outb(0x%x, 0x%x)", (unsigned)smi_cmd, (unsigned)enable);
+    port_outb((k_u16_t)smi_cmd, enable);
+
+    for (i = 0u; i < 2000000u; i++) {
+        if (pm1a_sci_en(pm1a)) {
+            kinfo("acpi: SCI_EN=1 after enable (iter=%u)", (unsigned)i);
+            return true;
+        }
+        if ((i & 0x3FFFu) == 0u) {
+            (void)port_inb(ACPI_DELAY_PORT);
+        }
+    }
+
+    kwarn("acpi: SCI_EN stayed 0 after ACPI_ENABLE (SMI_CMD=0x%x), SLP_EN may be ignored",
+          (unsigned)smi_cmd);
+    return false;
+}
+
 /*
  * Copy `len` bytes from a physical address of the ACPI area into `dst`.
  * The window behind acpi_readable is one 2 MiB page at a time, so the copy
@@ -303,13 +372,6 @@ int port_x86_64_acpi_off(void)
         }
     }
 
-    /*
-     * The sleep type of S5 comes from the \_S5_ package of the DSDT (ACPI
-     * 6.x, 7.4.2.2): SLP_TYPa for PM1a, SLP_TYPb for PM1b. A machine that
-     * has no DSDT or a package this parser cannot read keeps the default 5
-     * that every machine the project met used, and the log names the source
-     * so the person at the metal knows what was tried.
-     */
     {
         struct port_x86_64_acpi_s5 s5pkg;
         const char *source = "default 5";
@@ -317,6 +379,9 @@ int port_x86_64_acpi_off(void)
         k_u8_t typ_b = 5u;
         k_u16_t s5a;
         k_u16_t s5b;
+        k_u16_t pm1a_before;
+        k_u16_t pm1b_before = 0u;
+        int attempt;
         const k_u8_t *dt = dsdt();
 
         if (dt != NULL && port_x86_64_acpi_dsdt_s5(dt, g_dsdt_length, &s5pkg) == 0) {
@@ -327,8 +392,26 @@ int port_x86_64_acpi_off(void)
             typ_b = typ_a;
         }
 
-        s5a = port_x86_64_acpi_pm1_s5_value_typ(0u, typ_a);
-        s5b = port_x86_64_acpi_pm1_s5_value_typ(0u, typ_b);
+        pm1a_before = port_inw(pm1a);
+        if (pm1b != 0u) {
+            pm1b_before = port_inw(pm1b);
+        }
+
+        kinfo("acpi: PM1a_CNT port=0x%x value=0x%x (SCI_EN=%u) PM1b_CNT port=0x%x",
+              (unsigned)pm1a, (unsigned)pm1a_before,
+              (unsigned)(pm1a_before & PORT_X86_64_ACPI_PM1_SCI_EN), (unsigned)pm1b);
+        if (pm1b != 0u) {
+            kinfo("acpi: PM1b_CNT before=0x%x (SCI_EN=%u)", (unsigned)pm1b_before,
+                  (unsigned)(pm1b_before & PORT_X86_64_ACPI_PM1_SCI_EN));
+        }
+        kinfo("acpi: SMI_CMD=0x%x ACPI_ENABLE=0x%x ACPI_DISABLE=0x%x", (unsigned)fadt_smi_cmd(),
+              (unsigned)fadt_acpi_enable(), (unsigned)fadt_acpi_disable());
+        kinfo("acpi: SLP_TYP source=%s typ_a=%u typ_b=%u", source, (unsigned)typ_a, (unsigned)typ_b);
+
+        (void)acpi_try_enable(pm1a);
+
+        s5a = port_x86_64_acpi_pm1_s5_value_typ(pm1a_before, typ_a);
+        s5b = port_x86_64_acpi_pm1_s5_value_typ(pm1b_before, typ_b);
 
         if (!port_x86_64_acpi_pm1_s5_ok_typ(s5a, typ_a)) {
             kwarn("acpi: the S5 word 0x%x does not name SLP_TYP=%u with SLP_EN", (unsigned)s5a,
@@ -341,22 +424,32 @@ int port_x86_64_acpi_off(void)
             return -1;
         }
 
-        kinfo("acpi: S5: port=0x%x value=0x%x (typ=%u, en=1), %s", (unsigned)pm1a, (unsigned)s5a,
-              (unsigned)typ_a, source);
-        if (pm1b != 0u) {
-            kinfo("acpi: S5: port=0x%x value=0x%x (typ=%u, en=1), %s", (unsigned)pm1b,
-                  (unsigned)s5b, (unsigned)typ_b, source);
-        }
+        for (attempt = 0; attempt < 3; attempt++) {
+            k_u16_t ra;
+            k_u16_t rb = 0u;
 
-        port_outw(pm1a, s5a);
-        if (pm1b != 0u) {
-            port_outw(pm1b, s5b);
+            kinfo("acpi: S5 write[%d]: PM1a port=0x%x value=0x%x (typ=%u,en=1)", attempt + 1,
+                  (unsigned)pm1a, (unsigned)s5a, (unsigned)typ_a);
+            port_outw(pm1a, s5a);
+            ra = port_inw(pm1a);
+            kinfo("acpi: S5 readback[%d]: PM1a=0x%x (SCI_EN=%u)", attempt + 1, (unsigned)ra,
+                  (unsigned)(ra & PORT_X86_64_ACPI_PM1_SCI_EN));
+
+            if (pm1b != 0u) {
+                kinfo("acpi: S5 write[%d]: PM1b port=0x%x value=0x%x (typ=%u,en=1)", attempt + 1,
+                      (unsigned)pm1b, (unsigned)s5b, (unsigned)typ_b);
+                port_outw(pm1b, s5b);
+                rb = port_inw(pm1b);
+                kinfo("acpi: S5 readback[%d]: PM1b=0x%x (SCI_EN=%u)", attempt + 1, (unsigned)rb,
+                      (unsigned)(rb & PORT_X86_64_ACPI_PM1_SCI_EN));
+            }
+
+            (void)rb;
+            acpi_delay();
         }
     }
 
     /* The machine of a firmware that lied about S5 is still here. */
-    acpi_delay();
-
     return 0;
 }
 
@@ -589,6 +682,29 @@ int port_x86_64_acpi_dump(void)
     kinfo("acpi: FADT revision=%u length=%u", (unsigned)g_fadt[PORT_X86_64_ACPI_FADT_REVISION],
           (unsigned)g_fadt_length);
 
+    {
+        k_u32_t smi_cmd = fadt_smi_cmd();
+        k_u8_t acpi_enable = fadt_acpi_enable();
+        k_u8_t acpi_disable = fadt_acpi_disable();
+        k_u16_t pm1a_cnt_port = pm1_cnt_port(false);
+        k_u16_t pm1b_cnt_port_v = pm1_cnt_port(true);
+        k_u16_t pm1a_val = pm1a_cnt_port != 0u ? port_inw(pm1a_cnt_port) : 0u;
+        k_u16_t pm1b_val = pm1b_cnt_port_v != 0u ? port_inw(pm1b_cnt_port_v) : 0u;
+
+        kinfo("acpi: SMI_CMD=0x%x ACPI_ENABLE=0x%x ACPI_DISABLE=0x%x", (unsigned)smi_cmd,
+              (unsigned)acpi_enable, (unsigned)acpi_disable);
+        if (pm1a_cnt_port != 0u) {
+            kinfo("acpi: SCI_EN=%u (PM1a_CNT port=0x%x value=0x%x)", (unsigned)(pm1a_val & PORT_X86_64_ACPI_PM1_SCI_EN),
+                  (unsigned)pm1a_cnt_port, (unsigned)pm1a_val);
+        } else {
+            kinfo("acpi: SCI_EN=unknown (PM1a_CNT port unavailable)");
+        }
+        if (pm1b_cnt_port_v != 0u) {
+            kinfo("acpi: PM1b_CNT port=0x%x value=0x%x SCI_EN=%u", (unsigned)pm1b_cnt_port_v,
+                  (unsigned)pm1b_val, (unsigned)(pm1b_val & PORT_X86_64_ACPI_PM1_SCI_EN));
+        }
+    }
+
     if (g_fadt_length >= 0x30u) {
         k_u16_t sci = 0u;
         memcpy(&sci, g_fadt + 0x2Eu, sizeof(sci));
@@ -628,11 +744,25 @@ int port_x86_64_acpi_dump(void)
         st = port_x86_64_acpi_fadt_pm1_cnt_port(g_fadt, g_fadt_length, false, &port, &address);
         if (st == PORT_X86_64_ACPI_PM1_OK) {
             const char *why = "PM1a_CNT_BLK (0x40)";
+            struct port_x86_64_acpi_s5 pkg;
+            const char *src = "default 5";
+            k_u8_t typ = 5u;
+            k_u16_t word;
+            const k_u8_t *dt = dsdt();
+
             if (has_gas && gas_space == PORT_X86_64_ACPI_GAS_SPACE_IO && gas_addr != 0u &&
                 gas_addr <= 0xFFFFu && (k_u16_t)gas_addr == port) {
                 why = "X_PM1a_CNT_BLK GAS";
             }
             kinfo("acpi: S5 port=0x%x (selected, %s)", (unsigned)port, why);
+
+            if (dt != NULL && port_x86_64_acpi_dsdt_s5(dt, g_dsdt_length, &pkg) == 0) {
+                typ = pkg.typ_a;
+                src = "DSDT \\_S5";
+            }
+            word = port_x86_64_acpi_pm1_s5_value_typ(0u, typ);
+            kinfo("acpi: S5 write: value=0x%x (typ=%u, en=1), %s", (unsigned)word, (unsigned)typ, src);
+            kinfo("acpi: SLP_TYP source=%s typ_a=%u", src, (unsigned)typ);
         } else {
             kinfo("acpi: S5 port refused: st=%d addr=0x%x", st, (unsigned)address);
         }
@@ -699,6 +829,35 @@ const char *port_x86_64_acpi_format(char *buf, k_size_t size)
 
     n += snprintf(buf + n, size - (k_size_t)n, "acpi: FADT revision=%u length=%u\n",
                   (unsigned)g_fadt[PORT_X86_64_ACPI_FADT_REVISION], (unsigned)g_fadt_length);
+
+    {
+        k_u32_t smi_cmd = fadt_smi_cmd();
+        k_u8_t acpi_enable = fadt_acpi_enable();
+        k_u8_t acpi_disable = fadt_acpi_disable();
+        k_u16_t pm1a_cnt_port_v = pm1_cnt_port(false);
+        k_u16_t pm1b_cnt_port_v = pm1_cnt_port(true);
+        k_u16_t pm1a_val = pm1a_cnt_port_v != 0u ? port_inw(pm1a_cnt_port_v) : 0u;
+        k_u16_t pm1b_val = pm1b_cnt_port_v != 0u ? port_inw(pm1b_cnt_port_v) : 0u;
+
+        n += snprintf(buf + n, size - (k_size_t)n,
+                      "acpi: SMI_CMD=0x%x ACPI_ENABLE=0x%x ACPI_DISABLE=0x%x\n", (unsigned)smi_cmd,
+                      (unsigned)acpi_enable, (unsigned)acpi_disable);
+        if (pm1a_cnt_port_v != 0u) {
+            n += snprintf(buf + n, size - (k_size_t)n,
+                          "acpi: SCI_EN=%u (PM1a_CNT port=0x%x value=0x%x)\n",
+                          (unsigned)(pm1a_val & PORT_X86_64_ACPI_PM1_SCI_EN),
+                          (unsigned)pm1a_cnt_port_v, (unsigned)pm1a_val);
+        } else {
+            n += snprintf(buf + n, size - (k_size_t)n,
+                          "acpi: SCI_EN=unknown (PM1a_CNT port unavailable)\n");
+        }
+        if (pm1b_cnt_port_v != 0u) {
+            n += snprintf(buf + n, size - (k_size_t)n,
+                          "acpi: PM1b_CNT port=0x%x value=0x%x SCI_EN=%u\n",
+                          (unsigned)pm1b_cnt_port_v, (unsigned)pm1b_val,
+                          (unsigned)(pm1b_val & PORT_X86_64_ACPI_PM1_SCI_EN));
+        }
+    }
 
     if (g_fadt_length >= 0x30u) {
         k_u16_t sci = 0u;
