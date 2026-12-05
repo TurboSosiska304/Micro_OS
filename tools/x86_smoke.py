@@ -122,6 +122,14 @@ COMMANDS = [
     "ls /",
     "tree /",
     "tree -d /",
+    # A tree the gate owns: `tree` and `tree -d` must count the same entries,
+    # and the live root (/tmp, the logs) can change between two commands.
+    "mkdir /tmp/treecmp",
+    "mkdir /tmp/treecmp/d",
+    "write /tmp/treecmp/a x",
+    "write /tmp/treecmp/d/b x",
+    "tree /tmp/treecmp",
+    "tree -d /tmp/treecmp",
     # The virtual filesystems of the tree: the information about the system
     # and the devices, mounted by the boot like the board and the simulator
     # mount them. A machine of this system has the same root.
@@ -2530,17 +2538,15 @@ def check(output: str) -> list:
     # and the logs, and two runs over a live tree can see different content
     # (a log line written between them is enough), which made this check red
     # in the cloud and green on a quiet machine.
-    answer("mkdir /tmp/treecmp")
-    answer("mkdir /tmp/treecmp/d")
-    answer("write /tmp/treecmp/a x")
-    answer("write /tmp/treecmp/d/b x")
     tree_cmp = answer("tree /tmp/treecmp")
     tree_d_listing = answer("tree -d /tmp/treecmp")
     full_counts = re.search(r"(\d+) director(?:y|ies), (\d+) files?", tree_cmp)
     dirs_counts = re.search(r"(\d+) director(?:y|ies), (\d+) files?", tree_d_listing)
     expect(
         "tree -d draws the directories only",
-        "|-- " in tree_d_listing and "setting" not in tree_d_listing,
+        "-- d/" in tree_d_listing
+        and not re.search(r"-- a(?:\r?\n|$)", tree_d_listing)
+        and not re.search(r"-- b(?:\r?\n|$)", tree_d_listing),
         tree_d_listing,
     )
     expect(
