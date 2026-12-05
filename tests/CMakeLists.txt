@@ -739,6 +739,8 @@ target_compile_definitions(microos_tests PRIVATE
     KTEST_MOX_FIXTURE="${CMAKE_SOURCE_DIR}/tests/corpus/mox1/frozen-x86_64.hex"
     KTEST_GFX3D_CORPUS="${CMAKE_SOURCE_DIR}/tests/corpus/gfx3d/math.txt"
     KTEST_GFX3D_RASTER_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/gfx3d"
+    KTEST_VBT="${CMAKE_SOURCE_DIR}/tests/corpus/i915_vbt.bin"
+    KTEST_OPREGION="${CMAKE_SOURCE_DIR}/tests/corpus/i915_opregion.bin"
 )
 
     # --- the library of a program, the pure part --------------------------
