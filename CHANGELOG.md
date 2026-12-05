@@ -10,6 +10,30 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [3.1.0] - 2026-12-05
+
+The release of a system that can trust its own library and its own packages.
+
+The strong libc, part one: `x86-libc-posix-smoke` is 108 checks of behaviour -
+the fields of `stat`, a round trip of `utime`/`futimens` through the new calls
+`KSYS_UTIME` (62) and `KSYS_FUTIMENS` (63), `opendir`/`readdir` with `.` and
+`..`, `glob`, `mmap` of a file with `msync`, the widths of `printf` and the
+names of `strerror`.
+
+`pkg` installs a package only when its signature checks: 17 of 17, a signed
+package installs and a tampered one, an unsigned one, one signed by a foreign
+key and a broken signature are all refused. The gate is red when
+`pkg_signature_check` is removed (8 failed) - it is a gate that can fail.
+
+MOX v2 everywhere: `libc.mox` is one image of 408 symbols and its text is
+shared, so a program without the text of the library is 4016 bytes against
+85984; `x86-dyn-smoke` is 26 checks and `x86-nolib-smoke` 6, and `sh` and
+`installer` run without `libc.mox` at all. The loader binds eagerly, applies
+`R_X86_64_{64,GLOB_DAT,JUMP_SLOT,RELATIVE}` and never a `PC32` into text.
+
+The eight debts of `docs/plan-debts-3.0.md` are closed when a lane has the
+room, as the owner decided; they do not block this release.
+
 ## [3.0.0] - 2026-12-05
 
 The boundary. A program cannot read the memory of the kernel or of another

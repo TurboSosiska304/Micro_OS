@@ -14,16 +14,17 @@
 #endif
 
 #define KERNEL_VERSION_MAJOR 3
-#define KERNEL_VERSION_MINOR 0
+#define KERNEL_VERSION_MINOR 1
 #define KERNEL_VERSION_PATCH 0
 
 /* A pre-release carries a suffix ("-rc1", "-pre") until the release drops it:
  * the tag is vX.Y.Z or vX.Y.Z-suffix, and the integrity check of a release
  * compares the three numbers with the tag. 2.0.0 has dropped it. */
-/* 3.0 is released: a program cannot read the memory of the kernel or of
- * another program, and the gate that proves it fails before the fix (ADR
- * 0007, ADR 0052). The table of syscalls, MOX1 and the volume do not change:
- * the isolation is a promise of the map, not a format. */
+/* 3.1 is released: the library of a program is the one the tree builds and
+ * one image of it is shared (MOX v2, 408 symbols), `pkg` installs a package
+ * only when its signature checks, and the POSIX gate of the library is 108
+ * checks. The table of syscalls grew by adding utime (62) and futimens (63),
+ * the rule of ADR 0011. */
 #define KERNEL_VERSION_SUFFIX ""
 
 /* Size of the in-kernel log ring buffer (number of retained messages). */
