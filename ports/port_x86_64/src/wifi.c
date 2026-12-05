@@ -382,6 +382,9 @@ static int wifi_start(bool confirmed)
     const struct wifi_8265_state *state = wifi_8265_state();
     int rc;
 
+    kshell_printf("wifi: start%s: phase %s\n", confirmed ? " --yes" : "",
+                  wifi_8265_phase_name(state->phase));
+
     if (!state->present) {
         kshell_printf("wifi: no Intel 8265, nothing to start\n");
         return KSHELL_OK;
@@ -493,16 +496,21 @@ static int cmd_wifi(int argc, char **argv)
         wifi_print_info();
         return g_wifi_status == KMOD_FAIL ? KSHELL_ERROR : KSHELL_OK;
     }
-    if (argc == 2 && strcmp(argv[1], "start") == 0) {
-        return wifi_start(false);
+    if (argc >= 2 && strcmp(argv[1], "start") == 0) {
+        bool yes = false;
+        int i;
+
+        for (i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--yes") == 0) {
+                yes = true;
+            }
+        }
+        return wifi_start(yes);
     }
-    if (argc == 3 && strcmp(argv[1], "start") == 0 && strcmp(argv[2], "--yes") == 0) {
-        return wifi_start(true);
-    }
-    if (strcmp(argv[1], "trace") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "trace") == 0) {
         return wifi_print_trace(argc, argv);
     }
-    if (strcmp(argv[1], "scan") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "scan") == 0) {
         return wifi_scan_cmd(argc, argv);
     }
     kshell_printf("usage: wifi [info|start [--yes]|trace [count]|scan [--virtual]]\n");
