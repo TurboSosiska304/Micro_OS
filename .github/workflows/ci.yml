@@ -101,6 +101,14 @@ jobs:
       - name: the programs of the SDK, unmodified
         run: make ports-smoke
 
+      # The fork of a real process (ADR 0057): a program of 64 MiB is forked,
+      # the pages are shared and copied on write. The gate hung for a day
+      # because the allocator zeroed a frame through an identity entry that a
+      # program's space clears; the arena of the frames lives in the higher
+      # half since 83716dc3, and this line is the proof in the cloud.
+      - name: the fork of a program
+        run: make fork-smoke
+
       - name: the disk of a chipset, read-only
         run: make ahci-smoke
 

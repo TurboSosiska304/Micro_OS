@@ -859,14 +859,24 @@ this session because `/tmp/microos-qemu.lock` was held by another QEMU run;
 `less.mox` links (text 106464, data 53024, bss 548128). `x86-nano-smoke` not
 added (nano not ported).
 
-## fork-smoke hangs (2026-12-05)
+## fork-smoke hangs (2026-12-05) - closed 6 December
 
-- `fork-smoke hangs: the shell answers nothing in 240 s`.
-- Reproduced on the base commit `9591bac1` (clean worktree, fresh build) and
-  on `fix/three` (same symptom), so it is not caused by the cd/ci/smoke fixes.
-- The gate was listed in `CI_TARGETS` but had no step in `ci.yml`, so the cloud
-  never ran it; it is kept out of `CI_TARGETS`/`ci.yml` until the hang is fixed,
-  otherwise the cloud would go red for a pre-existing defect.
-- Known: `make fork-smoke` builds the x86 image, then
-  `tools/x86_fork_smoke.py` times out waiting for the shell prompt (240 s).
-  Root cause not isolated here (needs boot-log capture / bisection).
+- It hung: `fork-smoke hangs: the shell answers nothing in 240 s`, on the base
+  commit `9591bac1` and on `fix/three`.
+- The cause, found with the transcript of QEMU: after `exec /bin/forksmoke` the
+  first demand page of its 64 MiB `mmap` made the kernel fault in `memset`
+  inside `port_x86_64_frame_alloc()` - `exception 14, error 0x2` (write,
+  not-present, ring 0), `rip` in `memset`, `cr2=0x0000000008000000`, then
+  `x86-64: the machine stops here`. The allocator zeroed a new frame through
+  its physical address, and a program's space clears the identity entries of
+  the libc range (128-256 MiB): once the 64 MiB of the program used up
+  64-128 MiB, the next frame had no identity entry in that CR3.
+- The fix (`83716dc3`): the arena of the frames is mapped once, in the higher
+  half (`g_kernel_pd_high`, PD index 128, 96 x 2 MiB, supervisor, NX), shared
+  by every space; the allocator, the copy on write and the loader of `libc.mox`
+  write through it, and the DMA helpers translate back to the physical
+  address.
+- The gate: `make fork-smoke` 13 of 13 (`fork (pid 11) shares 16404 page(s) in
+  865 us`, ceiling 1000; `the task (pid 11) copied 5 page(s) on write`), with
+  `mmu-smoke` 53, `x86-isolation-smoke` 17 and `x86-smoke` 445 unchanged, and
+  it is a step of `ci.yml` again.
