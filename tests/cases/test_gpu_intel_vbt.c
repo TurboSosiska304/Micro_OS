@@ -14,8 +14,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *VBT_PATH = "/home/nik/microos/autopilot/laptop/extra/debugfs/i915_vbt";
-static const char *OPREGION_PATH = "/home/nik/microos/autopilot/laptop/extra/debugfs/i915_opregion";
+#ifndef KTEST_VBT
+#define KTEST_VBT "tests/corpus/i915_vbt.bin"
+#endif
+#ifndef KTEST_OPREGION
+#define KTEST_OPREGION "tests/corpus/i915_opregion.bin"
+#endif
+
+static const char *VBT_PATH = KTEST_VBT;
+static const char *OPREGION_PATH = KTEST_OPREGION;
 
 static k_u8_t *read_file(const char *path, k_size_t *out_size)
 {
