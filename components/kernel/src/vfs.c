@@ -1471,6 +1471,57 @@ int vfs_fstat(struct vfs_file *file, struct vfs_statx *out)
     return KERR_NOTSUP;
 }
 
+int vfs_utime(const char *path, k_u64_t atime, k_u64_t mtime)
+{
+    char persist_buf[VFS_PATH_MAX];
+    const struct mount *m;
+    int rc;
+
+    path = persist_path(path, persist_buf, sizeof(persist_buf));
+    m = resolve(path, NULL);
+    if (m == NULL) {
+        return KERR_NOENT;
+    }
+
+    rc = path_search_check(path);
+    if (rc != 0) {
+        return rc;
+    }
+
+    if (m->ops->utime == NULL) {
+        return KERR_NOTSUP;
+    }
+
+    if (!m->rw) {
+        return KERR_ROFS;
+    }
+
+    rc = dir_write_check(path);
+    if (rc != 0) {
+        /* Allow if the caller owns the object; simplify to write check failure -> EPERM/EROFS. */
+        return rc;
+    }
+
+    return m->ops->utime(m->ctx, path, atime, mtime);
+}
+
+int vfs_futimens(struct vfs_file *file, k_u64_t atime, k_u64_t mtime)
+{
+    if (file == NULL) {
+        return KERR_INVAL;
+    }
+    if (file->ops == NULL) {
+        return KERR_BADF;
+    }
+    if (file->ops->futimens == NULL) {
+        return KERR_NOTSUP;
+    }
+    if (file->flags == VFS_O_RDONLY) {
+        /* POSIX allows futimens on a read-only fd in some cases, but keep simple. */
+    }
+    return file->ops->futimens(file->fs, file, atime, mtime);
+}
+
 int vfs_mkdir(const char *path)
 {
     char persist_buf[VFS_PATH_MAX];

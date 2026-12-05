@@ -84,7 +84,9 @@
 #define KSYS_INSTALL 59       /* install(args) - run the disk installer of the machine */
 #define KSYS_SUSPEND 60       /* suspend(seconds) - S3 sleep, experimental */
 #define KSYS_GPURING 61       /* gpuring(batches, elapsed_ms) - GPU ring diagnostic */
-#define KSYS_COUNT 62         /* the number of the system calls */
+#define KSYS_UTIME 62         /* utime(path, times) - set mtime/atime by name */
+#define KSYS_FUTIMENS 63      /* futimens(fd, times) - set mtime/atime by descriptor */
+#define KSYS_COUNT 64         /* the number of the system calls */
 
 /*
  * The action of KSYS_POWER. The numbers are the ABI of the call and are not
@@ -98,6 +100,16 @@
 /* The flags of KSYS_POWER: skip the clean sequence and take the machine down
  * now. A caller that has no reason to lose data does not pass this. */
 #define KSYS_POWER_FORCE 1u
+
+/*
+ * The two times of a record, seconds since the epoch. A zero is a real
+ * moment (1970) and not "leave it alone": the call that sets the times sets
+ * both. Used by KSYS_UTIME and KSYS_FUTIMENS.
+ */
+struct ksys_times {
+    k_u64_t atime;
+    k_u64_t mtime;
+};
 
 /*
  * The resources of a limit. One number names one resource and the calls move

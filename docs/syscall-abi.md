@@ -166,6 +166,8 @@ chose.
 | 59 | `install` | `args` | 0, or a negative error |
 | 60 | `suspend` | `seconds` | 0 when the machine woke up, or a negative error |
 | 61 | `gpuring` | `batches` | the elapsed milliseconds, or a negative error |
+| 62 | `utime` | `path` | `times` | 0, or a negative error |
+| 63 | `futimens` | `fd` | `times` | 0, or a negative error |
 
 The numbers 0 to 22 are frozen, 23 to 26 were the next free ones; pipes took
 27 and 28 (ADR 0014), signals the three after them (ADR 0015), the limits of
