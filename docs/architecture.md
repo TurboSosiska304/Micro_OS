@@ -642,7 +642,7 @@ the port (`k_port_exec_arch`) before it enters a byte.
 
 ### `execve` belongs to the port
 
-`kernel/port/exec.h` is a subject of the contract (1.8) with eight calls:
+`kernel/port/exec.h` is a subject of the contract (1.20) with ten calls:
 `k_port_exec_supported()` (can this machine run a program at all),
 `k_port_exec_arch()` (which machine of the format it is, or -1),
 `k_port_exec_base()` (where the window is), `k_port_exec_enter()` (place the

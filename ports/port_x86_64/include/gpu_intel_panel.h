@@ -7,7 +7,7 @@
  *   PP_ON_DELAYS 0xC7208=0x07D00001 :165
  *   PP_OFF_DELAYS 0xC720C=0x01F40001 :166
  *   PP_DIVISOR 0xC7210=0x0004AF06 :167
- *   BLC_PWM_PCH_CTL2 0xC8254=0x04240012 :171
+ *   BLC_PWM_PCH_CTL2 0xC8254=0x04240424 :171
  *
  * Bitfield decode is TODO(PRM) (i915 intel_pps.c is the semantic source;
  * raw values are the ground truth). No MMIO writes here.
