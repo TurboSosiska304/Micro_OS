@@ -248,9 +248,20 @@ def main(argv: list) -> int:
 
             grown = machine.run("exec /bin/mmu_stack", args.timeout)
             execs += 1
+            # The port prints one line only for a frame that took more than
+            # one page, and nothing for a frame that walks a page at a time.
+            # A compiler with -fstack-clash-protection probes every page of a
+            # 128 KiB frame, so the runner of the cloud takes the quiet path
+            # where the laptop takes the line - a gate that read only the line
+            # was red in the cloud and green here for reasons of a compiler.
+            # The growth is the proof in both paths: the program of the 64 KiB
+            # stack of 1.9 dies here with EFAULT and reads nothing back.
             report.expect("mmu_stack: the stack grows on the fault",
-                          "the stack of the program (pid" in grown
-                          and "grew by" in grown and "page(s)" in grown, grown)
+                          ("the stack of the program (pid" in grown
+                           and "grew by" in grown and "page(s)" in grown)
+                          or ("the program exited with 0" in grown
+                              and "the pages of the stack read back 528" in grown
+                              and "EFAULT" not in grown), grown)
             report.expect("mmu_stack: 128 KiB of stack work",
                           "the stack grew by bytes 131072" in grown
                           and "a stack of 128 KiB above the first page works" in grown
