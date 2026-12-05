@@ -49,6 +49,8 @@ extern const char *port_x86_64_gpu_format(char *buf, k_size_t size) __attribute_
 extern const char *port_x86_64_acpi_format(char *buf, k_size_t size) __attribute__((weak));
 extern const char *port_x86_64_wifi_format(char *buf, k_size_t size) __attribute__((weak));
 extern const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size) __attribute__((weak));
+extern const char *port_x86_64_wifi_ctl(const char *cmd, char *buf, k_size_t size)
+    __attribute__((weak));
 
 #define PROCFS_TEXT_MAX 2048
 #define PROC_NAME_MAX 32
@@ -57,6 +59,7 @@ struct proc_file {
     const char *name;
     /* The task the file belongs to (0 for the files of the root). */
     int (*read)(char *buf, k_size_t size, k_u32_t pid);
+    int (*write)(const char *buf, k_size_t size);
 };
 
 /*
@@ -389,6 +392,37 @@ static int read_wifi_trace(char *buf, k_size_t size, k_u32_t pid)
     return snprintf(buf, size, "wifi: no wireless driver\n");
 }
 
+static char g_wifi_ctl_result[PROCFS_TEXT_MAX];
+
+static int read_wifi_ctl(char *buf, k_size_t size, k_u32_t pid)
+{
+    K_UNUSED(pid);
+
+    if (g_wifi_ctl_result[0] == '\0') {
+        return read_wifi(buf, size, 0);
+    }
+    return snprintf(buf, size, "%s", g_wifi_ctl_result);
+}
+
+static int write_wifi_ctl(const char *buf, k_size_t size)
+{
+    char cmd[128];
+    k_size_t n = size;
+
+    if (n >= sizeof(cmd)) {
+        n = sizeof(cmd) - 1u;
+    }
+    memcpy(cmd, buf, n);
+    cmd[n] = '\0';
+
+    if (port_x86_64_wifi_ctl != NULL) {
+        (void)port_x86_64_wifi_ctl(cmd, g_wifi_ctl_result, sizeof(g_wifi_ctl_result));
+    } else {
+        snprintf(g_wifi_ctl_result, sizeof(g_wifi_ctl_result), "wifi: no wireless driver\n");
+    }
+    return (int)size;
+}
+
 static int read_net(char *buf, k_size_t size, k_u32_t pid)
 {
     static const char *names[] = {"wifi", "e1000e", "http", "ntp", "mqtt", "tls", "httpd"};
@@ -432,12 +466,23 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_root_files[] = {
-    {"version", read_version},   {"uptime", read_uptime},   {"stat", read_stat},
-    {"cpuinfo", read_cpuinfo},   {"meminfo", read_meminfo}, {"tasks", read_tasks},
-    {"modules", read_modules},   {"kmsg", read_kmsg},       {"blockdev", read_blockdev},
-    {"sessions", read_sessions}, {"mounts", read_mounts},   {"gpu", read_gpu},
-    {"acpi", read_acpi},         {"wifi", read_wifi},       {"wifi_trace", read_wifi_trace},
-    {"net", read_net},
+    {"version", read_version, NULL},
+    {"uptime", read_uptime, NULL},
+    {"stat", read_stat, NULL},
+    {"cpuinfo", read_cpuinfo, NULL},
+    {"meminfo", read_meminfo, NULL},
+    {"tasks", read_tasks, NULL},
+    {"modules", read_modules, NULL},
+    {"kmsg", read_kmsg, NULL},
+    {"blockdev", read_blockdev, NULL},
+    {"sessions", read_sessions, NULL},
+    {"mounts", read_mounts, NULL},
+    {"gpu", read_gpu, NULL},
+    {"acpi", read_acpi, NULL},
+    {"wifi", read_wifi, NULL},
+    {"wifi_trace", read_wifi_trace, NULL},
+    {"wifi_ctl", read_wifi_ctl, write_wifi_ctl},
+    {"net", read_net, NULL},
 };
 
 static const k_size_t s_root_file_count = K_ARRAY_SIZE(s_root_files);
@@ -464,7 +509,7 @@ static int read_status(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_task_files[] = {
-    {"status", read_status},
+    {"status", read_status, NULL},
 };
 
 static const k_size_t s_task_file_count = K_ARRAY_SIZE(s_task_files);
@@ -677,6 +722,24 @@ static int procfs_read(void *ctx, struct vfs_file *file, void *buf, k_size_t siz
     return (int)size;
 }
 
+static int procfs_write(void *ctx, struct vfs_file *file, const void *buf, k_size_t size)
+{
+    const struct procfs_open *open = (const struct procfs_open *)file->priv;
+    const struct proc_file *proc;
+
+    K_UNUSED(ctx);
+
+    if (open == NULL || open->file == NULL || open->file->write == NULL) {
+        return -2;
+    }
+    if (buf == NULL || size == 0u) {
+        return 0;
+    }
+
+    proc = open->file;
+    return proc->write((const char *)buf, size);
+}
+
 static int procfs_list_from(void *ctx, const char *path, struct vfs_dirent *out, k_size_t max,
                             k_size_t *count, k_size_t skip)
 {
@@ -853,7 +916,7 @@ static int procfs_stat(void *ctx, const char *path, struct vfs_stat *out)
 static const struct vfs_operations g_operations = {
     .open = procfs_open,
     .read = procfs_read,
-    .write = NULL,
+    .write = procfs_write,
     .truncate = NULL, /* a file of procfs has no size a program may cut */
     .close = NULL,
     .list = procfs_list,
