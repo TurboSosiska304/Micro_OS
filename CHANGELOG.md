@@ -10,6 +10,26 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [2.9.0] - 2026-12-05
+
+The machine at rest. It goes to sleep, wakes at the hour it was given and
+returns to the state it had: `x86-sleep-smoke` is 16 of 16 - QEMU reports
+`suspended` after `suspend 5`, `system_wakeup` brings it back, the shell
+answers, the file written before the sleep is intact and the clock did not go
+backwards. Two real causes were found on the way: `SLP_TYP` was hardcoded to 3
+while the DSDT of the machine declares `_S3_` = 1, and IRQ8 was unmasked with
+no handler, so the resume died in the PIC.
+
+`poweroff` now enables ACPI mode through the FADT `SMI_CMD` and waits for
+`SCI_EN` before writing S5 to PM1a and PM1b, reading both back; `acpi` prints
+the same facts. The desk composes a finished frame: six idle frames are
+byte-identical, the remnants of a moved window fell from 28153 to 800 px and
+a closed window leaves none. `photo` and `demo3d` draw into a window of the
+desktop. `less` and `unzip` are ports with no change to the sources of `less`,
+`zipfile` integrity is checked by the gate. The 8265 has no APMG block, so the
+bring-up is five steps; the iGPU ring has forcewake and execlists and every wait
+now has a budget. MOX v2 has its format, its `libc.mox` and its first loader.
+
 ## [2.6.0-rc1] - 2026-11-30
 
 The candidate of the disk release. `ata_sync()` takes the lock of the channel and
