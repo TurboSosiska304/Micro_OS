@@ -25,6 +25,7 @@ void test_boot(void);
 void test_version(void);
 void test_gpu_intel(void);
 void test_gpu_intel_ggtt(void);
+void test_gpu_intel_soft(void);
 void test_gpu_ring(void);
 void test_wifi_8265_fw(void);
 void test_wifi_8265_fw_file(void);

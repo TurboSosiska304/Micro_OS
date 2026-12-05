@@ -2041,6 +2041,7 @@ add_executable(microos64
     src/gpu_intel.c
     src/gpu_intel_ggtt.c
     src/gpu_intel_panel.c
+    src/gpu_intel_soft.c
     src/wifi_8265.c
     src/wifi.c
     src/fb.c

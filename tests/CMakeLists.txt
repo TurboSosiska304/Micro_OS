@@ -8,6 +8,7 @@ if(NOT ESP_PLATFORM)
         cases/test_version.c
         cases/test_gpu_intel.c
         cases/test_gpu_intel_ggtt.c
+        cases/test_gpu_intel_soft.c
         cases/test_gpu_ring.c
         cases/test_board.c
         cases/test_log.c
@@ -163,6 +164,7 @@ if(NOT ESP_PLATFORM)
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_ggtt.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_panel.c"
+        "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_soft.c"
         ${MICRO_OS_TEST_CASES}
     )
 
