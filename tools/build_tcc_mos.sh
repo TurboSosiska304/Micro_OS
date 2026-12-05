@@ -65,7 +65,13 @@ sh "$WT/tools/sdk/build_libc.sh" --src "$WT/components/libc/user/src" --include 
 
 # Compile tcc (ONE_SOURCE) as MOS userland
 GCC_INC=$(gcc -print-file-name=include)
-CFLAGS="-Os -ffreestanding -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -march=x86-64 \
+# The build directory is made fresh for every build (`mktemp -d`), and the
+# compiler writes the name of a source into `__FILE__`: the six random
+# characters of tcc's `/tmp/mos-tcc-build.XXXXXX` then land in the binary and
+# two builds of the same sources are two different images (`make
+# reproducible`, 5 December 2026). The map names the build directory `.`, so
+# the bytes of tcc.mox are the bytes of the sources.
+CFLAGS="-Os -ffreestanding -ffile-prefix-map=$BLD=. -fno-stack-protector -fno-pic -fno-pie -mno-red-zone -march=x86-64 \
 -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections -Wall -Wextra \
 -Wno-unused-parameter -Wno-sign-compare -Wno-pointer-sign -Wno-unused-function \
 -Wno-missing-field-initializers -Wno-implicit-fallthrough -Wno-old-style-declaration -Wno-implicit-function-declaration \
