@@ -27,6 +27,7 @@ void test_gpu_intel(void);
 void test_gpu_intel_ggtt(void);
 void test_gpu_intel_soft(void);
 void test_gpu_intel_fb(void);
+void test_gpu_intel_dpll_ddi(void);
 void test_gpu_intel_power(void);
 void test_gpu_intel_vbt(void);
 void test_gpu_ring(void);

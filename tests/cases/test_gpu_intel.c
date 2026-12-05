@@ -694,7 +694,7 @@ static void test_panel_reference(void)
     KT_CHECK_INT_EQ(p.pp_on_delays, 0x07D00001u);
     KT_CHECK_INT_EQ(p.pp_off_delays, 0x01F40001u);
     KT_CHECK_INT_EQ(p.pp_divisor, 0x0004AF06u);
-    KT_CHECK_INT_EQ(p.blc_pwm_ctl2, 0x04240012u);
+    KT_CHECK_INT_EQ(p.blc_pwm_ctl2, 0x04240424u); /* regs.txt:9 */
     KT_CHECK(gpu_intel_panel_on_ready(p.pp_status));
     KT_CHECK(!gpu_intel_panel_on_ready(0u));
 
@@ -704,27 +704,56 @@ static void test_panel_reference(void)
 }
 static void test_metal_reference_regs(void)
 {
-    ktest_begin("gpu-intel: metal reference register values (hw/gpu-regs.txt)");
+    ktest_begin("gpu-intel: metal reference register values (hw-regs/gpu-regs/regs.txt)");
 
-    /* Source: autopilot/laptop/hw/gpu-regs.txt (177 lines, this machine). */
-    KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_STATUS, 0xC7200u);
-    KT_CHECK_INT_EQ(GPU_INTEL_PP_STATUS_ON_READY, 0x80000008u);
+    /* Source: autopilot/laptop/hw-regs/gpu-regs/regs.txt (this machine). */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_STATUS, 0xC7200u);         /* regs.txt:1 */
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_STATUS_ON_READY, 0x80000008u); /* regs.txt:1 */
     KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_CONTROL, 0xC7204u);
     KT_CHECK_INT_EQ(GPU_INTEL_PP_CONTROL_REF, 0x00000007u);
     KT_CHECK_INT_EQ(GPU_INTEL_PP_ON_DELAYS_REF, 0x07D00001u);
     KT_CHECK_INT_EQ(GPU_INTEL_PP_OFF_DELAYS_REF, 0x01F40001u);
     KT_CHECK_INT_EQ(GPU_INTEL_PP_DIVISOR_REF, 0x0004AF06u);
-    KT_CHECK_INT_EQ(GPU_INTEL_REG_BLC_PWM_PCH_CTL2, 0xC8254u);
-    KT_CHECK_INT_EQ(GPU_INTEL_BLC_PWM_PCH_CTL2_REF, 0x04240012u);
+
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_BLC_PWM_PCH_CTL1, 0xC8250u);    /* regs.txt:8 */
+    KT_CHECK_INT_EQ(GPU_INTEL_BLC_PWM_PCH_CTL1_REF, 0x80000000u); /* regs.txt:8 */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_BLC_PWM_PCH_CTL2, 0xC8254u);    /* regs.txt:9 */
+    KT_CHECK_INT_EQ(GPU_INTEL_BLC_PWM_PCH_CTL2_REF, 0x04240424u); /* regs.txt:9 */
+
     KT_CHECK_INT_EQ(GPU_INTEL_REG_CDCLK_CTL, 0x46430u);
     KT_CHECK_INT_EQ(GPU_INTEL_CDCLK_CTL_REF, 0xC0002008u);
-    KT_CHECK_INT_EQ(GPU_INTEL_REG_DDI_BUF_CTL_A, 0x64000u);
-    KT_CHECK_INT_EQ(GPU_INTEL_DDI_BUF_CTL_A_REF, 0x80000083u);
+
+    /* DPLL 0x6C000-0x6C060 (regs.txt:50-66). */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_DPLL0_CFGCR1, 0x6C000u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL0_CFGCR1_REF, 0x00000000u); /* regs.txt:50 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL0_CFGCR2_REF, 0x200001C6u); /* regs.txt:51 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL0_SSC_REF, 0x001052C6u);    /* regs.txt:52 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL0_WRAP_REF, 0x00800000u);   /* regs.txt:53 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL1_SSC_REF, 0x03002100u);    /* regs.txt:57 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL1_CFGCR1_REF, 0x00000000u); /* regs.txt:58 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL1_CFGCR2_REF, 0x00000000u); /* regs.txt:59 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL2_CFGCR1_REF, 0x00000000u); /* regs.txt:60 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL2_CFGCR2_REF, 0x00000000u); /* regs.txt:61 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL3_CFGCR1_REF, 0x00000000u); /* regs.txt:62 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL3_CFGCR2_REF, 0x00000000u); /* regs.txt:63 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_CTRL1_REF, 0x000004C3u);   /* regs.txt:64 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_CTRL2_REF, 0x00A30001u);   /* regs.txt:65 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_STATUS_REF, 0x00000011u);  /* regs.txt:66 */
+
+    /* DDI / AUX / DP TP 0x64000-0x64044 (regs.txt:16-27). */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_DDI_BUF_CTL_A, 0x64000u);      /* regs.txt:16 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DDI_BUF_CTL_A_REF, 0x80000083u);   /* regs.txt:16 */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_DDI_AUX_CTL_A, 0x64010u);      /* regs.txt:17 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DDI_AUX_CTL_A_REF, 0x2C10023Fu);   /* regs.txt:17 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DDI_AUX_DATA_A1_REF, 0x00000000u); /* regs.txt:18 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DDI_AUX_DATA_A6_REF, 0x04000000u); /* regs.txt:23 */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_DP_TP_CTL_A, 0x64040u);        /* regs.txt:26 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DP_TP_CTL_A_REF, 0x80040300u);     /* regs.txt:26 */
+    KT_CHECK_INT_EQ(GPU_INTEL_DP_TP_STATUS_A_REF, 0x00000000u);  /* regs.txt:27 */
+
     KT_CHECK_INT_EQ(GPU_INTEL_TRANS_HTOTAL_EDP_REF, 0x085D077Fu);
     KT_CHECK_INT_EQ(GPU_INTEL_TRANS_VTOTAL_EDP_REF, 0x044B0437u);
     KT_CHECK_INT_EQ(GPU_INTEL_TRANS_DDI_FUNC_CTL_EDP_REF, 0x82010002u);
-    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_CTRL1_REF, 0x000004C3u);
-    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_STATUS_REF, 0x00001011u);
     KT_CHECK_INT_EQ(GPU_INTEL_PLANE_CTL_1_A_REF, 0x8484B000u);
     KT_CHECK_INT_EQ(GPU_INTEL_PANEL_W, 1920u);
     KT_CHECK_INT_EQ(GPU_INTEL_PANEL_H, 1080u);
