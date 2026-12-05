@@ -1197,7 +1197,7 @@ int wifi_8265_attach(void)
     iwl8265_csr_write(IWL8265_CSR_FH_INT_STATUS, 0xFFFFFFFFu);
 
     g_state.error = KERR_NONE;
-    wifi_8265_set_phase(WIFI_8265_PHASE_ATTACHED, "bring-up complete, card answers");
+    wifi_8265_set_phase(WIFI_8265_PHASE_POWER_UP, "bring-up complete, MAC clock ready");
     kinfo("wifi: Intel 8265 (%04x:%04x rev %02x) at %02x:%02x.%x, CSR_HW_REV 0x%08x",
           (unsigned)g_state.vendor, (unsigned)g_state.device, (unsigned)g_state.revision,
           (unsigned)g_state.bus, (unsigned)g_state.slot, (unsigned)g_state.function,
@@ -1272,6 +1272,9 @@ int wifi_8265_power_up(void)
     int error;
 
     if (!g_state.present) {
+        return 0;
+    }
+    if (g_state.phase == WIFI_8265_PHASE_POWER_UP) {
         return 0;
     }
     if (g_state.phase != WIFI_8265_PHASE_ATTACHED) {

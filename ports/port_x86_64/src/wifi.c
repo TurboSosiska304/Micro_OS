@@ -157,12 +157,8 @@ static int wifi_mod_init(void)
         return 0;
     }
 
-    rc = wifi_8265_power_up();
-    if (rc != 0) {
-        wifi_set_kmod(KMOD_FAIL, state->reason);
-        return rc;
-    }
-
+    /* attach() already did the bring-up and left the card in POWER_UP.
+     * Do not run the legacy power_sequence() again. */
     wifi_set_kmod(KMOD_SKIP, "card powered; firmware not loaded");
     return 0;
 }
@@ -426,9 +422,6 @@ static int wifi_start(bool confirmed)
     int rc;
 
     wifi_note_reset();
-    wifi_note("wifi: start%s: phase %s\n", confirmed ? " --yes" : "",
-              wifi_8265_phase_name(state->phase));
-
     wifi_note("wifi: start%s: phase %s\n", confirmed ? " --yes" : "",
               wifi_8265_phase_name(state->phase));
 
