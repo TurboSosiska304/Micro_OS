@@ -9,6 +9,7 @@
 #include "ktest.h"
 #include "tests/tests.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -109,19 +110,19 @@ static bool send_all(k_socket_t *socket, const char *text)
     return off == len;
 }
 
-static int wait_for(int *flag, int want, k_u32_t timeout_ms)
+static int wait_for(const atomic_int *flag, int want, k_u32_t timeout_ms)
 {
     k_u64_t deadline = k_sysinfo_uptime_ms() + (k_u64_t)timeout_ms;
 
     while (k_sysinfo_uptime_ms() < deadline) {
-        if (*flag == want) {
+        if (atomic_load_explicit(flag, memory_order_acquire) == want) {
             return 1;
         }
 
         k_sched_sleep_ms(10);
     }
 
-    return *flag == want;
+    return atomic_load_explicit(flag, memory_order_acquire) == want;
 }
 
 struct stream_req {
@@ -132,7 +133,7 @@ struct stream_req {
     int rc;
     int status;
     k_size_t length;
-    int done;
+    atomic_int done;
 };
 
 static void stream_task(void *arg)
@@ -153,14 +154,14 @@ static void stream_task(void *arg)
     req->rc = http_stream(&stream);
     req->status = stream.status;
     req->length = (k_size_t)stream.length;
-    req->done = 1;
+    atomic_store_explicit(&req->done, 1, memory_order_release);
 }
 
 struct one_conn_srv {
     k_u16_t port;
     int accepts;
     int reqs;
-    int done;
+    atomic_int done;
     int ok;
 };
 
@@ -202,14 +203,14 @@ static void one_conn_server(void *arg)
     k_size_t used = 0;
 
     if (listener == NULL) {
-        srv->done = 1;
+        atomic_store_explicit(&srv->done, 1, memory_order_release);
         return;
     }
 
     client = k_server_accept(listener, 5000u);
     if (client == NULL) {
         k_server_close(listener);
-        srv->done = 1;
+        atomic_store_explicit(&srv->done, 1, memory_order_release);
         return;
     }
 
@@ -254,7 +255,7 @@ static void one_conn_server(void *arg)
     k_sched_sleep_ms(50);
     k_socket_close(client);
     k_server_close(listener);
-    srv->done = 1;
+    atomic_store_explicit(&srv->done, 1, memory_order_release);
 }
 
 static void test_two_requests_one_socket(void)
@@ -377,7 +378,7 @@ static void test_connection_close_resets(void)
 struct chunk_cl_srv {
     k_u16_t port;
     int reqs;
-    int done;
+    atomic_int done;
 };
 
 static void chunk_cl_server(void *arg)
@@ -389,14 +390,14 @@ static void chunk_cl_server(void *arg)
     k_size_t used = 0;
 
     if (listener == NULL) {
-        srv->done = 1;
+        atomic_store_explicit(&srv->done, 1, memory_order_release);
         return;
     }
 
     client = k_server_accept(listener, 5000u);
     if (client == NULL) {
         k_server_close(listener);
-        srv->done = 1;
+        atomic_store_explicit(&srv->done, 1, memory_order_release);
         return;
     }
 
@@ -430,7 +431,7 @@ static void chunk_cl_server(void *arg)
     k_sched_sleep_ms(50);
     k_socket_close(client);
     k_server_close(listener);
-    srv->done = 1;
+    atomic_store_explicit(&srv->done, 1, memory_order_release);
 }
 
 static void test_chunked_then_content_length(void)
@@ -494,7 +495,7 @@ struct drop_srv {
     k_u16_t port;
     int accepts;
     int reqs;
-    int done;
+    atomic_int done;
 };
 
 static void drop_server(void *arg)
@@ -506,7 +507,7 @@ static void drop_server(void *arg)
     k_size_t used = 0;
 
     if (listener == NULL) {
-        srv->done = 1;
+        atomic_store_explicit(&srv->done, 1, memory_order_release);
         return;
     }
 
@@ -538,7 +539,7 @@ static void drop_server(void *arg)
     }
 
     k_server_close(listener);
-    srv->done = 1;
+    atomic_store_explicit(&srv->done, 1, memory_order_release);
 }
 
 static void test_reopen_after_server_close(void)
