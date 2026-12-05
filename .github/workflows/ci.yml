@@ -125,6 +125,12 @@ jobs:
       - name: the policy of a page
         run: make mmu-smoke
 
+      # The isolation of 3.0: one program cannot read the memory of another
+      # program. iso_a writes a word at a fixed address and stays alive, iso_b
+      # reads the same address and takes a page fault - not the word.
+      - name: the isolation of 3.0
+        run: make x86-isolation-smoke
+
       - name: the same image twice
         run: make reproducible
 
