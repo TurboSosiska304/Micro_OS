@@ -964,6 +964,19 @@ void kmain(k_u64_t boot_info, k_u64_t boot_magic, k_u64_t kernel_phys)
         kinfo("x86-64: %d volume(s) mounted from %s", mounted, VFS_FSTAB_PATH);
     }
 
+    /*
+     * The phases of the bring-up went to the screen and COM1 while they
+     * happened. Say them once more into the log of the kernel now, at the end
+     * of the boot: `dmesg` keeps the newest lines, so a summary placed here
+     * survives the boot lines that follow, and a core that did not join the
+     * scheduler is named even on a machine without a serial wire.
+     *
+     * Printed before the init task is created: kinfo() writes the serial
+     * console, and the shell of init writes it too, so a message here that
+     * came after the task existed could land in the middle of a command.
+     */
+    port_x86_64_smp_log_bringup();
+
     if (task_create("init", init_task, NULL, TASK_PRIO_DEFAULT) == NULL) {
         /*
          * A machine without a task cannot switch: the boot says so and keeps
@@ -973,15 +986,6 @@ void kmain(k_u64_t boot_info, k_u64_t boot_magic, k_u64_t kernel_phys)
         kinfo("x86-64: no tasks yet");
         port_x86_64_idle();
     }
-
-    /*
-     * The phases of the bring-up went to the screen and COM1 while they
-     * happened. Say them once more into the log of the kernel now, at the end
-     * of the boot: `dmesg` keeps the newest lines, so a summary placed here
-     * survives the boot lines that follow, and a core that did not join the
-     * scheduler is named even on a machine without a serial wire.
-     */
-    port_x86_64_smp_log_bringup();
 
     /*
      * The init process owns the rest of the boot: the shell comes from it.

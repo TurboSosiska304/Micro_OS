@@ -489,6 +489,25 @@ def main(argv: list) -> int:
             if NAME_LINE.match(line.strip()) is not None
         ]
 
+    # The content of /etc/setting: the lines of the file, without the echo of
+    # the command and without a line the kernel printed into the serial console
+    # while the shell was running. A boot message that lands between the prompt
+    # and the answer (the AP bring-up is logged after the init task is created)
+    # is not the content of the file and must not make two identical roots look
+    # different.
+    def setting_lines(block: str) -> list:
+        keep = []
+        for raw in block.replace("\r", "").splitlines():
+            line = raw.strip()
+            if not line or line == "cat /etc/setting":
+                continue
+            if line.startswith("x86-64:") or line.startswith("smp:") or line.startswith("mfs:"):
+                continue
+            keep.append(line)
+        return keep
+
+    mfs_setting = setting_lines(microfs_answers[1])
+    ext2_setting = setting_lines(ext2_replies[1])
     checks.append(
         (
             "the two roots carry the same /bin",
@@ -499,8 +518,8 @@ def main(argv: list) -> int:
     checks.append(
         (
             "the two roots read the same /etc/setting",
-            microfs_answers[1] == ext2_replies[1],
-            f"mfs: {microfs_answers[1]}\next2: {ext2_replies[1]}",
+            len(mfs_setting) > 0 and mfs_setting == ext2_setting,
+            f"mfs: {mfs_setting}\next2: {ext2_setting}",
         )
     )
     checks.append(
