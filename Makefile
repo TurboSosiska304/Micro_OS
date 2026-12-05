@@ -481,6 +481,11 @@ x86-gpu-soft-smoke: build
 	@echo "gpu-soft smoke: host proof (modeset/fill/copy/readback/present/fence)"
 	cd build-host && ctest --output-on-failure -R ^unit$$
 
+
+.PHONY: term-commands-smoke
+term-commands-smoke: x86-disk
+	flock -w 3600 /tmp/microos-qemu.lock python3 tools/term_commands_smoke.py --build build-x86 --image build-x86/programs.img
+
 x86-smoke: x86-disk x86-open-build
 	python3 tools/x86_smoke.py --image $(X86_PROGRAMS_IMAGE) --open-build $(X86_OPEN_BUILD) \
 		--disk $(X86_DISK_BUS) --timeout 180
