@@ -104,3 +104,45 @@ The release of the second processor, if the debts let it.
    new one and a note says how to migrate.
 4. An achievement never blocks a release; a release note that hides a red gate
    is worse than a late release.
+
+## 3.6 — the voice of the machine
+
+This release is not in the title of this file yet, and it is written here so the
+audio work has a home and a gate with a number in it.
+
+* **The HDA controller** of the laptop (`8086:9d71`): PCI BAR0, `GCAP`, `GCTL`,
+  `STATESTS`, `INTCTL`, reset and enumeration of the codec on the link.
+* **The codec verbs**: `GET_PARAMETER`, `SET_STREAM_FORMAT`,
+  `SET_CONVERTER_STREAM_CHANNEL`, `SET_AMP_GAIN`, `SET_PIN_WIDGET_CONTROL` - one
+  output, one format, 48 kHz, 16 bit, stereo.
+* **PCM**: buffers in memory, a buffer descriptor list, the interrupt of the
+  end of a buffer, and a program that writes a WAV file.
+* **`/bin/music`**: the generator of the gate - see below. It is ours: a few
+  hundred lines of additive synthesis, no dependency.
+
+### The gate of 3.6: ten seconds of music, not a sine
+
+A single sine proves a wire; music proves a stream, a clock and a mixer.
+
+1. `/bin/music` writes ten seconds of **Bach** - the first bars of the Prelude
+   in C major (BWV 846), each note a sum of **two or three sinusoids** (the
+   fundamental and its first harmonics, with a short attack and release), 48
+   kHz, 16 bit, stereo, a WAV of 1 920 000 bytes.
+2. The machine plays it through the speakers.
+3. The laptop records it with **its own microphone** for those ten seconds.
+4. The gate compares the recording with the score: for every 100 ms window the
+   **strongest spectral peaks** must fall on the frequencies of the notes
+   written for that window (tolerance 1 %), and the **order** of the notes must
+   match. A single peak, a wrong octave or silence fails the gate.
+5. The file itself is checked before playing: length, rate, channels, and the
+   number of non-zero samples.
+
+A gate that cannot fail is not a gate: if the speakers are muted, if the stream
+stops at the second bar, or if the notes come out in the wrong order, the
+recording disagrees with the score and the gate is red.
+
+### What is not in 3.6
+
+No mixer UI, no volume policy beyond one gain, no HDMI audio, no microphone
+capture as a feature (it is used by the gate and only there), no sound on the
+board beyond the buzzer it has.
