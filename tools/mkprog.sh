@@ -481,7 +481,9 @@ elif [ -n "$base" ]; then
             exit 1
         fi
         bss_gap=$((bss_address - expected_bss))
-        if [ "$bss_gap" -gt 64 ]; then
+        # Same reason as the data gap above: alignment can place bss a page
+        # away (observed on small ports programs). Carry the gap as padding.
+        if [ "$bss_gap" -gt 8192 ]; then
             printf "mkprog: %s has its bss %d byte(s) after the data, the window cannot pad that\n" \
                 "$object" "$bss_gap" >&2
             exit 1
