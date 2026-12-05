@@ -107,6 +107,11 @@ jobs:
       - name: the disk of a laptop, read-only
         run: make nvme-smoke
 
+      # The boot of a UEFI machine: the firmware starts the loader, the
+      # loader starts the kernel, and the shell answers on the frame.
+      - name: the boot of a UEFI machine
+        run: make uefi-smoke
+
       # The stick of a UEFI machine: the file of a person survives the power,
       # and a foreign second partition is refused by the kernel, not by a hang.
       - name: the stick of a person

@@ -290,8 +290,9 @@ static int cmd_cd(int argc, char **argv)
         return path_too_long("cd");
     }
 
-    if (vfs_stat(path, &stat) != 0) {
-        kshell_printf("cd: %s: %s\n", path, vfs_strerror(-2));
+    int rc = vfs_stat(path, &stat);
+    if (rc != 0) {
+        kshell_printf("cd: %s: %s\n", path, vfs_strerror(rc));
         return KSHELL_ERROR;
     }
 
