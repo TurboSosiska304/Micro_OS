@@ -2525,9 +2525,18 @@ def check(output: str) -> list:
         re.search(r"\d+ director(?:y|ies), \d+ files?", tree_listing) is not None,
     )
     # `-d` draws the directories and counts every entry: the summary of the
-    # two runs is the same, and no file of the tree is drawn by `-d`.
-    tree_d_listing = answer("tree -d /")
-    full_counts = re.search(r"(\d+) director(?:y|ies), (\d+) files?", tree_listing)
+    # two runs is the same, and no file of the tree is drawn by `-d`. The
+    # comparison is made on a directory the gate owns: the root carries /tmp
+    # and the logs, and two runs over a live tree can see different content
+    # (a log line written between them is enough), which made this check red
+    # in the cloud and green on a quiet machine.
+    answer("mkdir /tmp/treecmp")
+    answer("mkdir /tmp/treecmp/d")
+    answer("write /tmp/treecmp/a x")
+    answer("write /tmp/treecmp/d/b x")
+    tree_cmp = answer("tree /tmp/treecmp")
+    tree_d_listing = answer("tree -d /tmp/treecmp")
+    full_counts = re.search(r"(\d+) director(?:y|ies), (\d+) files?", tree_cmp)
     dirs_counts = re.search(r"(\d+) director(?:y|ies), (\d+) files?", tree_d_listing)
     expect(
         "tree -d draws the directories only",
