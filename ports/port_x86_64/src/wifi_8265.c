@@ -729,8 +729,10 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
     wifi_8265_csr_set_bits(io, IWL8265_CSR_HW_IF_CONFIG, IWL8265_HW_IF_HAP_WAKE_L1A);
     wifi_8265_csr_set_bits(io, IWL8265_CSR_GIO_REG, IWL8265_GIO_VAL_L0S_DISABLED);
 
-    /* Request MAC access (bit 31) and keep INIT_DONE set: the 8000 family
-     * answers CLOCK_READY only after the access request is visible. */
+    /* Request MAC access (bit 31) and keep INIT_DONE set. CLOCK_READY (bit 0)
+     * is the only readback that proves D0A: MAC_ACCESS_REQ is written but is
+     * not reflected on some 8000-family cards (8086:24fd, Lenovo), so reading
+     * it back as a condition would reject a working card. */
     wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL,
                          io->read(IWL8265_CSR_GP_CNTRL, io->opaque) | IWL8265_GP_INIT_DONE |
                              IWL8265_GP_MAC_ACCESS_REQ);
@@ -738,9 +740,8 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
     wifi_8265_delay_ms(1u);
 
     if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after INIT_DONE",
-                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
-                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
-                        WIFI_8265_CLOCK_READY_MS, &value, &out->clock_us)) {
+                        IWL8265_GP_CLOCK_READY, IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS,
+                        &value, &out->clock_us)) {
         out->gp_cntrl = value;
         wifi_8265_bringup_reasonf(out,
                                   "2/5 D0A clock: GP_CNTRL 0x024 read 0x%08x, expected "
@@ -752,8 +753,9 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
     out->gp_cntrl = value;
     out->steps |= WIFI_8265_STEP_APM;
     klog(K_LOG_LEVEL_INFO,
-         "wifi: apm_init MAC clock ready: GP_CNTRL 0x%08x (INIT_DONE+CLOCK_READY) in %u us",
-         (unsigned)value, (unsigned)out->clock_us);
+         "wifi: apm_init MAC clock ready: GP_CNTRL 0x%08x (CLOCK_READY) in %u us (ACCESS_REQ "
+         "written, readback 0x%08x)",
+         (unsigned)value, (unsigned)out->clock_us, (unsigned)value);
     return true;
 }
 
@@ -842,10 +844,10 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     }
     out->gp_cntrl = value;
     klog(K_LOG_LEVEL_INFO,
-         "wifi: bring-up MAC access: CSR_GP_CNTRL 0x%08x (REQ %s, CLOCK_READY "
-         "%s) before the reset",
-         (unsigned)value, (value & IWL8265_GP_MAC_ACCESS_REQ) != 0u ? "set" : "clear",
-         (value & IWL8265_GP_CLOCK_READY) != 0u ? "set" : "clear");
+         "wifi: bring-up MAC access: CSR_GP_CNTRL 0x%08x (CLOCK_READY %s, ACCESS_REQ bit31 "
+         "readback=%u) before the reset",
+         (unsigned)value, (value & IWL8265_GP_CLOCK_READY) != 0u ? "set" : "clear",
+         (unsigned)((value & IWL8265_GP_MAC_ACCESS_REQ) != 0u));
 
     /*
      * The 8265 is IWL_DEVICE_8265 of the 8000 family, whose config sets
@@ -864,16 +866,15 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
      * clock drops while the bit is held and comes back when it is cleared.
      * After the reset the 8000 family does not answer CLOCK_READY until
      * the MAC access is requested again on CSR_GP_CNTRL (bit 31). INIT_DONE
-     * must stay set, so the request preserves it. */
+     * must stay set, so the request preserves it. CLOCK_READY is the only
+     * readback condition: MAC_ACCESS_REQ may not be reflected (8086:24fd). */
     wifi_8265_mmio_write(io, IWL8265_CSR_RESET, IWL8265_RESET_SW_RESET);
     wifi_8265_delay_ms(WIFI_8265_RESET_SETTLE_MS);
     wifi_8265_mmio_write(io, IWL8265_CSR_RESET, 0u);
     wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL,
                          IWL8265_GP_MAC_ACCESS_REQ | IWL8265_GP_INIT_DONE);
-    if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset",
-                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
-                        IWL8265_GP_CLOCK_READY | IWL8265_GP_MAC_ACCESS_REQ,
-                        WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
+    if (!wifi_8265_wait(io, IWL8265_CSR_GP_CNTRL, "MAC clock after reset", IWL8265_GP_CLOCK_READY,
+                        IWL8265_GP_CLOCK_READY, WIFI_8265_CLOCK_READY_MS, &value, NULL)) {
         wifi_8265_bringup_reasonf(out,
                                   "4/5 MAC reset: GP_CNTRL 0x024 read 0x%08x, expected CLOCK_READY "
                                   "0x%08x after CSR_RESET",
@@ -883,7 +884,8 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     }
     out->steps |= WIFI_8265_STEP_RESET;
     klog(K_LOG_LEVEL_INFO,
-         "wifi: bring-up MAC reset: CSR_RESET 0x80 -> 0, access 0x%08x, clock ready",
+         "wifi: bring-up MAC reset: CSR_RESET 0x80 -> 0, GP_CNTRL 0x%08x (CLOCK_READY; ACCESS_REQ "
+         "written, bit31 may not read back)",
          (unsigned)value);
 
     out->steps |= WIFI_8265_STEP_READY;

@@ -462,9 +462,11 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
     }
 
     /* INIT_DONE is the move from D0U to D0A of iwl_finish_nic_init(). The
-     * 8000 family answers CLOCK_READY only while the MAC access request
-     * (bit 31) is also set, so a bring-up that forgets the request never
-     * sees the clock - the same failure the metal reported. */
+     * 8000 family raises CLOCK_READY when INIT_DONE is set and the MAC
+     * access request (bit 31) is written, but the metal (8086:24fd, Lenovo)
+     * does not reflect bit 31 on readback. The mock keeps the trigger but
+     * clears REQ from the readable word, so a wait that wrongly requires
+     * REQ fails here the same way it fails on the laptop. */
     if (off == V_CSR_GP_CNTRL) {
         if ((value & V_CSR_GP_INIT_DONE) != 0u) {
             v->init_done = !v->ignore_init && !v->mac_access_denied;
@@ -476,6 +478,7 @@ static void v_csr_write(struct virtual_8265 *v, k_u32_t off, k_u32_t value)
         } else {
             v->csr[off / 4u] &= ~V_CSR_GP_CLOCK_READY;
         }
+        v->csr[off / 4u] &= ~V_CSR_GP_MAC_ACCESS_REQ;
     }
 
     /* FH DMA on queue 9. */
@@ -993,7 +996,7 @@ static void test_virtual_mac_access_denied(void)
 
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK_STR_EQ(brought.reason,
-                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x80000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
@@ -1005,7 +1008,7 @@ static void test_virtual_mac_access_denied(void)
     KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
     KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
     KT_CHECK_STR_EQ(sm.reason,
-                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x80000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* No firmware was parsed or DMA'd into a card we do not own. */
     KT_CHECK_INT_EQ(v.dma_chunks, 0u);
@@ -1130,7 +1133,7 @@ static void test_virtual_mac_stays_in_d0u(void)
     KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) == 0u);
     KT_CHECK_STR_EQ(brought.reason,
-                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x80000004, expected CLOCK_READY "
+                    "2/5 D0A clock: GP_CNTRL 0x024 read 0x00000004, expected CLOCK_READY "
                     "0x00000001 (MAC in D0U: BIOS/rfkill/ME)");
     /* Nothing was written through a door that never opened. */
     KT_CHECK_INT_EQ(v.prph_writes_before_init, 0u);
@@ -1202,15 +1205,42 @@ static void test_virtual_mac_access_required(void)
     /* No access request after reset -> CLOCK_READY never returns. */
     KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_CLOCK_READY) == 0u);
 
-    /* The same reset, but with the access request (and INIT_DONE kept). */
+    /* The same reset, but with the access request (and INIT_DONE kept).
+     * CLOCK_READY rises, but MAC_ACCESS_REQ is not reflected on readback -
+     * the metal (8086:24fd) reports 0x00000005, not 0x80000005. */
     v_wait_write(V_CSR_GP_CNTRL, V_CSR_GP_MAC_ACCESS_REQ | V_CSR_GP_INIT_DONE, &v);
     KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_CLOCK_READY) != 0u);
-    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) != 0u);
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
+    KT_CHECK((v.csr[V_CSR_GP_CNTRL / 4u] & V_CSR_GP_INIT_DONE) != 0u);
 
     /* With the request the real bring-up passes end to end. */
     v_reset(&v);
     KT_CHECK_INT_EQ(wifi_8265_bringup(&ok, &brought), KERR_NONE);
     KT_CHECK((brought.steps & WIFI_8265_STEP_READY) != 0u);
+}
+
+static void test_virtual_req_not_reflected_but_clock_ready_passes(void)
+{
+    static struct virtual_8265 v;
+    struct wifi_8265_bringup brought;
+    struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
+
+    ktest_begin("wifi: bring-up passes when MAC_ACCESS_REQ is not reflected but CLOCK_READY rises");
+
+    /* This is the Lenovo 8086:24fd case: the driver writes MAC_ACCESS_REQ
+     * (bit 31) + INIT_DONE, the card answers CLOCK_READY (bit 0) + INIT_DONE
+     * but never reflects bit 31 on readback. Waiting for bit 31 would reject
+     * a working card. */
+    v_reset(&v);
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_READY) != 0u);
+    /* The bring-up releases MAC access at the end, so the final readback has
+     * neither INIT_DONE nor CLOCK_READY; the key fact is that REQ was never
+     * reflected and the bring-up still passed. */
+    KT_CHECK((brought.gp_cntrl & V_CSR_GP_MAC_ACCESS_REQ) == 0u);
+    KT_CHECK_STR_EQ(brought.reason, "");
 }
 
 /*
@@ -1357,6 +1387,7 @@ void test_wifi_8265_virtual(void)
     test_virtual_door_ignores_d0u();
     test_virtual_bringup_ok();
     test_virtual_mac_access_required();
+    test_virtual_req_not_reflected_but_clock_ready_passes();
     test_virtual_bringup_skips_apmg();
     test_virtual_mac_stays_in_d0u();
     test_virtual_alive_numbers();
