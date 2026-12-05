@@ -115,6 +115,7 @@ void gpu_intel_test_clear_mmio(void);
  * took to see the ack (0 when already acked). Returns 0 on success, negative
  * KERR_* on honest refusal (no MMIO, timeout). */
 int gpu_intel_forcewake_render(k_u32_t *ack_us);
+int gpu_intel_forcewake_media(k_u32_t *ack_us);
 
 /*
  * Engine selection for Gen8 execlists submission. The engine is chosen by the

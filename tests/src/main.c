@@ -137,6 +137,7 @@ static void run_tests(void *arg)
     test_gpu_intel();
     test_gpu_intel_ggtt();
     test_gpu_intel_soft();
+    test_gpu_intel_power();
     test_gpu_intel_vbt();
     test_gpu_ring();
 #if MICRO_OS_NET

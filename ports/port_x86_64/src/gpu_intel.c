@@ -261,6 +261,11 @@ int gpu_intel_forcewake_render(k_u32_t *ack_us)
     return gpu_intel_forcewake_wait(GPU_INTEL_FORCEWAKE_RENDER, ack_us);
 }
 
+int gpu_intel_forcewake_media(k_u32_t *ack_us)
+{
+    return gpu_intel_forcewake_wait(GPU_INTEL_FORCEWAKE_MEDIA, ack_us);
+}
+
 /* A bounded, read-only capability walk; a missing power capability is unsafe. */
 static bool gpu_intel_power_state(const struct port_x86_64_pci_device *card, k_u8_t *state)
 {
