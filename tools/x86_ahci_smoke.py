@@ -228,7 +228,8 @@ def boot_writable(machine: Machine, boot: str, checks: list) -> None:
 
 def boot_after_reset(machine: Machine, boot: str, checks: list) -> None:
     """The second boot of the positive image: the file outlives the machine."""
-    expect(checks, "the second boot reaches the shell", PROMPT in boot or boot != "", boot[:200])
+    expect(checks, "the second boot reaches the shell",
+           PROMPT in machine.transcript.decode("utf-8", errors="replace"), boot[-400:])
     expect(checks, "the second boot mounts the volume it finds",
            f"root: the root is mfs on {ROOT_DEVICE}" in boot)
 
