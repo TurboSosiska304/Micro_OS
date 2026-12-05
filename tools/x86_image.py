@@ -98,6 +98,7 @@ PROGRAMS = [
     "mkdir",
     "mv",
     "rm",
+    "kcmd",
     "rmdir",
     "pwd",
     "tree",

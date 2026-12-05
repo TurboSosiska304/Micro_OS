@@ -447,19 +447,36 @@ static int sh_builtin_exec(int argc, char **argv, const char *in_path, const cha
 
 static int sh_run_external(char **argv, const char *in_path, const char *out_path)
 {
-    char path[SH_PATH_MAX];
+    static char path[SH_PATH_MAX];
     pid_t pid;
     int status = 0;
+    int rc;
+    static char *kav[SH_ARGS_MAX + 2];
+    static char **run_argv;
 
-    {
-        int rc = sh_resolve(argv[0], path, sizeof(path));
+    run_argv = argv;
+    rc = sh_resolve(argv[0], path, sizeof(path));
 
-        if (rc == -2) {
-            fprintf(stderr, "sh: %s: Permission denied\n", argv[0]);
-            fprintf(stderr, "sh: exit 126\n");
-            return 126;
+    if (rc == -2) {
+        fprintf(stderr, "sh: %s: Permission denied\n", argv[0]);
+        fprintf(stderr, "sh: exit 126\n");
+        return 126;
+    }
+    if (rc != 0) {
+        /* Generic fallback: any kernel command via /proc/cmd. */
+        int i;
+        int n = 0;
+        while (argv[n] != NULL && n < SH_ARGS_MAX) {
+            n++;
         }
-        if (rc != 0) {
+        kav[0] = (char *)"kcmd";
+        for (i = 0; i < n; i++) {
+            kav[i + 1] = argv[i];
+        }
+        kav[n + 1] = NULL;
+        if (sh_resolve("kcmd", path, sizeof(path)) == 0) {
+            run_argv = kav;
+        } else {
             fprintf(stderr, "sh: %s: not found\n", argv[0]);
             fprintf(stderr, "sh: exit 127\n");
             return 127;
@@ -476,9 +493,9 @@ static int sh_run_external(char **argv, const char *in_path, const char *out_pat
         if (sh_apply_redir(in_path, out_path) != 0) {
             _exit(1);
         }
-        execve(path, argv, environ);
+        execve(path, run_argv, environ);
         if (errno == ENOENT) {
-            fprintf(stderr, "sh: %s: not found\n", argv[0]);
+            fprintf(stderr, "sh: %s: not found\n", run_argv[0]);
             _exit(127);
         }
         fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));

@@ -705,7 +705,8 @@ add_libc_program(tree SOURCES "${LIBC_USER_DIR}/src/dirent.c"
 # same facts out of /proc instead of calling a builtin.
 add_libc_program(dmesg)
 add_libc_program(gpu)
-add_libc_program(wifi)
+add_libc_program(wifi MAIN "${CMAKE_CURRENT_SOURCE_DIR}/programs/kcmd.c")
+add_libc_program(kcmd)
 add_libc_program(acpi)
 add_libc_program(gpuring SOURCES "${LIBC_USER_DIR}/src/stdlib.c"
                                "${LIBC_USER_DIR}/src/malloc.c")
@@ -731,11 +732,11 @@ add_libc_program(ulimit SOURCES "${LIBC_USER_DIR}/src/resource.c"
 add_libc_program(clear)
 add_libc_program(sync)
 add_libc_program(shutdown)
-add_libc_program(mount)
-add_libc_program(umount)
-add_libc_program(df)
+add_libc_program(mount MAIN "${CMAKE_CURRENT_SOURCE_DIR}/programs/kcmd.c")
+add_libc_program(umount MAIN "${CMAKE_CURRENT_SOURCE_DIR}/programs/kcmd.c")
+add_libc_program(df MAIN "${CMAKE_CURRENT_SOURCE_DIR}/programs/kcmd.c")
 add_libc_program(lsblk)
-add_libc_program(fsck)
+add_libc_program(fsck MAIN "${CMAKE_CURRENT_SOURCE_DIR}/programs/kcmd.c")
 add_libc_program(installer SOURCES "${LIBC_USER_DIR}/src/file.c"
                                   "${LIBC_USER_DIR}/src/stdlib.c"
                                   "${LIBC_USER_DIR}/src/malloc.c")

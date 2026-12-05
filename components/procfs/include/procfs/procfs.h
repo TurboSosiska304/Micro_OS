@@ -9,4 +9,10 @@
 /* Mount the procfs at the given point of the tree. */
 int procfs_register(const char *point);
 
+/*
+ * Register the kernel command runner used by /proc/cmd. The runner takes a
+ * command line (as typed in the console) and returns the command status.
+ */
+void procfs_set_command_runner(int (*fn)(const char *line));
+
 #endif /* MICRO_OS_PROCFS_PROCFS_H */

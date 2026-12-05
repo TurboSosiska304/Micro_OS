@@ -1393,6 +1393,12 @@ static const struct builtin_command {
      cmd_acpi},
 };
 
+void procfs_set_command_runner(int (*fn)(const char *line)) __attribute__((weak));
+void procfs_set_command_runner(int (*fn)(const char *line))
+{
+    (void)fn;
+}
+
 int kshell_init(void)
 {
     k_size_t i;
@@ -1409,6 +1415,11 @@ int kshell_init(void)
     rc |= kshell_register_time();
     rc |= kshell_register_gpuring();
     rc |= kshell_register_ringtest();
+
+    /* Expose the kernel command dispatcher to /proc/cmd so /bin/sh can
+     * run any kernel command through one generic node. The weak default is
+     * a no-op when procfs is not linked. */
+    procfs_set_command_runner(kshell_execute);
 
     return rc;
 }

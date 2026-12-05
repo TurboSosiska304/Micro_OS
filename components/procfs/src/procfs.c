@@ -57,7 +57,21 @@ struct proc_file {
     const char *name;
     /* The task the file belongs to (0 for the files of the root). */
     int (*read)(char *buf, k_size_t size, k_u32_t pid);
+    int (*write)(const char *buf, k_size_t size);
 };
+
+/*
+ * The generic command door: /proc/cmd writes a command line and the kernel
+ * runs it through the same dispatcher as the console. A userspace wrapper
+ * uses this so that any kernel command is callable from /bin/sh without
+ * duplicating the command logic. The runner is registered by kshell at init.
+ */
+static int (*g_cmd_runner)(const char *line);
+
+void procfs_set_command_runner(int (*fn)(const char *line))
+{
+    g_cmd_runner = fn;
+}
 
 /*
  * The context of an open file: the file of the table and the task it
@@ -431,13 +445,59 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
     return n;
 }
 
+static char g_cmd_last[128] = "ready\n";
+
+static int read_cmd(char *buf, k_size_t size, k_u32_t pid)
+{
+    K_UNUSED(pid);
+    return snprintf(buf, size, "%s", g_cmd_last);
+}
+
+static int write_cmd(const char *buf, k_size_t size)
+{
+    char line[256];
+    k_size_t n = size;
+    int rc;
+
+    if (g_cmd_runner == NULL) {
+        snprintf(g_cmd_last, sizeof(g_cmd_last), "rc=-1 no runner\n");
+        return -2;
+    }
+    if (n >= sizeof(line)) {
+        n = sizeof(line) - 1u;
+    }
+    memcpy(line, buf, n);
+    while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+        n--;
+    }
+    line[n] = '\0';
+    if (line[0] == '\0') {
+        return (int)size;
+    }
+
+    rc = g_cmd_runner(line);
+    snprintf(g_cmd_last, sizeof(g_cmd_last), "rc=%d\n", rc);
+    return (int)size;
+}
+
 static const struct proc_file s_root_files[] = {
-    {"version", read_version},   {"uptime", read_uptime},   {"stat", read_stat},
-    {"cpuinfo", read_cpuinfo},   {"meminfo", read_meminfo}, {"tasks", read_tasks},
-    {"modules", read_modules},   {"kmsg", read_kmsg},       {"blockdev", read_blockdev},
-    {"sessions", read_sessions}, {"mounts", read_mounts},   {"gpu", read_gpu},
-    {"acpi", read_acpi},         {"wifi", read_wifi},       {"wifi_trace", read_wifi_trace},
-    {"net", read_net},
+    {"version", read_version, NULL},
+    {"uptime", read_uptime, NULL},
+    {"stat", read_stat, NULL},
+    {"cpuinfo", read_cpuinfo, NULL},
+    {"meminfo", read_meminfo, NULL},
+    {"tasks", read_tasks, NULL},
+    {"modules", read_modules, NULL},
+    {"kmsg", read_kmsg, NULL},
+    {"blockdev", read_blockdev, NULL},
+    {"sessions", read_sessions, NULL},
+    {"mounts", read_mounts, NULL},
+    {"gpu", read_gpu, NULL},
+    {"acpi", read_acpi, NULL},
+    {"wifi", read_wifi, NULL},
+    {"wifi_trace", read_wifi_trace, NULL},
+    {"net", read_net, NULL},
+    {"cmd", read_cmd, write_cmd},
 };
 
 static const k_size_t s_root_file_count = K_ARRAY_SIZE(s_root_files);
@@ -464,7 +524,7 @@ static int read_status(char *buf, k_size_t size, k_u32_t pid)
 }
 
 static const struct proc_file s_task_files[] = {
-    {"status", read_status},
+    {"status", read_status, NULL},
 };
 
 static const k_size_t s_task_file_count = K_ARRAY_SIZE(s_task_files);
@@ -850,10 +910,28 @@ static int procfs_stat(void *ctx, const char *path, struct vfs_stat *out)
     return -2;
 }
 
+static int procfs_write(void *ctx, struct vfs_file *file, const void *buf, k_size_t size)
+{
+    const struct procfs_open *open = (const struct procfs_open *)file->priv;
+    const struct proc_file *proc;
+
+    K_UNUSED(ctx);
+
+    if (open == NULL || open->file == NULL || open->file->write == NULL) {
+        return -2;
+    }
+    if (buf == NULL || size == 0u) {
+        return 0;
+    }
+
+    proc = open->file;
+    return proc->write((const char *)buf, size);
+}
+
 static const struct vfs_operations g_operations = {
     .open = procfs_open,
     .read = procfs_read,
-    .write = NULL,
+    .write = procfs_write,
     .truncate = NULL, /* a file of procfs has no size a program may cut */
     .close = NULL,
     .list = procfs_list,
