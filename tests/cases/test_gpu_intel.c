@@ -11,6 +11,7 @@
 
 #include "gpu_intel.h"
 #include "gpu_intel_ggtt.h"
+#include "gpu_intel_regs.h"
 #include "kernel/errno.h"
 #include "kernel/fb_ops.h"
 #include "port_x86_64.h"
@@ -678,6 +679,33 @@ static void test_blt_color_fill_descriptor(void)
                     0u); /* bad depth */
 }
 
+static void test_metal_reference_regs(void)
+{
+    ktest_begin("gpu-intel: metal reference register values (hw/gpu-regs.txt)");
+
+    /* Source: autopilot/laptop/hw/gpu-regs.txt (177 lines, this machine). */
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_STATUS, 0xC7200u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_STATUS_ON_READY, 0x80000008u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_PP_CONTROL, 0xC7204u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_CONTROL_REF, 0x00000007u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_ON_DELAYS_REF, 0x07D00001u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_OFF_DELAYS_REF, 0x01F40001u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PP_DIVISOR_REF, 0x0004AF06u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_BLC_PWM_PCH_CTL2, 0xC8254u);
+    KT_CHECK_INT_EQ(GPU_INTEL_BLC_PWM_PCH_CTL2_REF, 0x04240012u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_CDCLK_CTL, 0x46430u);
+    KT_CHECK_INT_EQ(GPU_INTEL_CDCLK_CTL_REF, 0xC0002008u);
+    KT_CHECK_INT_EQ(GPU_INTEL_REG_DDI_BUF_CTL_A, 0x64000u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DDI_BUF_CTL_A_REF, 0x80000083u);
+    KT_CHECK_INT_EQ(GPU_INTEL_TRANS_HTOTAL_EDP_REF, 0x085D077Fu);
+    KT_CHECK_INT_EQ(GPU_INTEL_TRANS_VTOTAL_EDP_REF, 0x044B0437u);
+    KT_CHECK_INT_EQ(GPU_INTEL_TRANS_DDI_FUNC_CTL_EDP_REF, 0x82010002u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_CTRL1_REF, 0x000004C3u);
+    KT_CHECK_INT_EQ(GPU_INTEL_DPLL_STATUS_REF, 0x00001011u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PLANE_CTL_1_A_REF, 0x8484B000u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PANEL_W, 1920u);
+    KT_CHECK_INT_EQ(GPU_INTEL_PANEL_H, 1080u);
+}
 static void test_blt_src_copy_descriptor(void)
 {
     k_u32_t d[GPU_INTEL_XY_SRC_COPY_BLT_DWORDS];
@@ -786,6 +814,7 @@ void test_gpu_intel(void)
     test_two_sources_alternate_keep_slots();
     test_engine_table();
     test_blt_color_fill_descriptor();
+    test_metal_reference_regs();
     test_blt_src_copy_descriptor();
     test_forcewake_silent_device_times_out();
 }
