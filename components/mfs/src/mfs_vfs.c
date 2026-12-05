@@ -492,6 +492,25 @@ static int vfs_fstat_file(void *ctx, struct vfs_file *file, struct vfs_statx *ou
     return MFS_OK;
 }
 
+static int vfs_utime_file(void *ctx, const char *path, k_u64_t atime, k_u64_t mtime)
+{
+    K_UNUSED(ctx);
+    return mfs_to_kerr(mfs_utime(vfs_path(path), atime, mtime));
+}
+
+static int vfs_futimens_file(void *ctx, struct vfs_file *file, k_u64_t atime, k_u64_t mtime)
+{
+    struct mfs_vfs_file *f = (struct mfs_vfs_file *)file->priv;
+
+    K_UNUSED(ctx);
+
+    if (f == NULL) {
+        return mfs_to_kerr(MFS_EINVAL);
+    }
+
+    return mfs_to_kerr(mfs_futimens(&f->file, atime, mtime));
+}
+
 static const struct vfs_operations g_mfs_operations = {
     .open = vfs_open_file,
     .read = vfs_read_file,
@@ -504,6 +523,8 @@ static const struct vfs_operations g_mfs_operations = {
     .stat = vfs_stat_file,
     .statx = vfs_statx_file,
     .fstat = vfs_fstat_file,
+    .utime = vfs_utime_file,
+    .futimens = vfs_futimens_file,
     .mkdir = vfs_make_dir,
     .unlink = vfs_remove,
     .rmdir = vfs_remove_dir,

@@ -104,4 +104,11 @@ int chgrp(const char *path, gid_t group);
 mode_t umask(mode_t mask);
 int mkdir(const char *path, ...);
 
+/* The time of a record. UTIME_NOW/UTIME_OMIT are the sentinels of futimens. */
+#define UTIME_NOW ((1l << 30) - 1l)
+#define UTIME_OMIT ((1l << 30) - 2l)
+
+int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags);
+int futimens(int fd, const struct timespec times[2]);
+
 #endif /* MICRO_OS_LIBC_USER_SYS_STAT_H */

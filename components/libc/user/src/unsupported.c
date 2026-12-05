@@ -10,6 +10,7 @@
  * clone - and the debt is a row in docs/debts.md, not a fake success.
  */
 #include "ulibc.h"
+#include "ulibc_internal.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -17,6 +18,8 @@
 #include <sys/time.h>
 #include <unistd.h>
 #include <utime.h>
+#include <sys/stat.h>
+#include <time.h>
 
 int symlink(const char *target, const char *path)
 {
@@ -38,11 +41,96 @@ int utimes(const char *path, const struct timeval times[2])
 
 int utime(const char *path, const struct utimbuf *times)
 {
-    (void)path;
-    (void)times;
+    const char *resolved = __ulibc_path(path);
+    struct ksys_times tv;
 
-    errno = ENOSYS;
-    return -1;
+    if (resolved == NULL) {
+        return -1;
+    }
+
+    if (times == NULL) {
+        return (int)__ulibc_result(
+            __ulibc_syscall6(KSYS_UTIME, (long)(unsigned long)resolved, 0, 0, 0, 0, 0));
+    }
+
+    tv.atime = (k_u64_t)(long)times->actime;
+    tv.mtime = (k_u64_t)(long)times->modtime;
+    return (int)__ulibc_result(__ulibc_syscall6(KSYS_UTIME, (long)(unsigned long)resolved,
+                                                (long)(unsigned long)&tv, 0, 0, 0, 0));
+}
+
+int utimensat(int dirfd, const char *path, const struct timespec times[2], int flags)
+{
+    (void)dirfd;
+    (void)flags;
+
+    if (path == NULL) {
+        errno = EINVAL;
+        return -1;
+    }
+
+    if (times == NULL) {
+        return utime(path, NULL);
+    }
+
+    {
+        struct utimbuf ut;
+        ut.actime = (time_t)times[0].tv_sec;
+        ut.modtime = (time_t)times[1].tv_sec;
+        if (times[0].tv_nsec == UTIME_NOW) {
+            ut.actime = time(NULL);
+        }
+        if (times[1].tv_nsec == UTIME_NOW) {
+            ut.modtime = time(NULL);
+        }
+        if (times[0].tv_nsec == UTIME_OMIT || times[1].tv_nsec == UTIME_OMIT) {
+            struct stat st;
+            if (stat(path, &st) == 0) {
+                if (times[0].tv_nsec == UTIME_OMIT) {
+                    ut.actime = st.st_atime;
+                }
+                if (times[1].tv_nsec == UTIME_OMIT) {
+                    ut.modtime = st.st_mtime;
+                }
+            }
+        }
+        return utime(path, &ut);
+    }
+}
+
+int futimens(int fd, const struct timespec times[2])
+{
+    struct ksys_times tv;
+
+    if (times == NULL) {
+        return (int)__ulibc_result(__ulibc_syscall6(KSYS_FUTIMENS, fd, 0, 0, 0, 0, 0));
+    }
+
+    tv.atime = (k_u64_t)(long)times[0].tv_sec;
+    tv.mtime = (k_u64_t)(long)times[1].tv_sec;
+    if (times[0].tv_nsec == UTIME_NOW || times[1].tv_nsec == UTIME_NOW) {
+        k_u64_t now = (k_u64_t)time(NULL);
+        if (times[0].tv_nsec == UTIME_NOW) {
+            tv.atime = now;
+        }
+        if (times[1].tv_nsec == UTIME_NOW) {
+            tv.mtime = now;
+        }
+    }
+    if (times[0].tv_nsec == UTIME_OMIT || times[1].tv_nsec == UTIME_OMIT) {
+        struct stat st;
+        if (fstat(fd, &st) == 0) {
+            if (times[0].tv_nsec == UTIME_OMIT) {
+                tv.atime = (k_u64_t)st.st_atime;
+            }
+            if (times[1].tv_nsec == UTIME_OMIT) {
+                tv.mtime = (k_u64_t)st.st_mtime;
+            }
+        }
+    }
+
+    return (int)__ulibc_result(
+        __ulibc_syscall6(KSYS_FUTIMENS, fd, (long)(unsigned long)&tv, 0, 0, 0, 0));
 }
 
 /*

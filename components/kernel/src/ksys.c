@@ -1462,6 +1462,75 @@ static k_ssize_t sys_rmdir(ksys_arg_t path, ksys_arg_t a1, ksys_arg_t a2, ksys_a
     return vfs_rmdir(name);
 }
 
+static k_ssize_t sys_utime(ksys_arg_t path, ksys_arg_t times, ksys_arg_t a2, ksys_arg_t a3,
+                           ksys_arg_t a4, ksys_arg_t a5)
+{
+    char name[KSYS_PATH_MAX + 1];
+    struct ksys_times tv;
+    k_u64_t now;
+    int rc;
+
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    rc = path_copy(name, path);
+    if (rc != 0) {
+        return rc;
+    }
+
+    if (times == 0) {
+        now = k_clock_now_unix();
+        tv.atime = now;
+        tv.mtime = now;
+    } else {
+        if (!user_range(times, sizeof(tv), false)) {
+            return KERR_FAULT;
+        }
+        k_port_exec_user_access_begin();
+        memcpy(&tv, (const void *)(uintptr_t)times, sizeof(tv));
+        k_port_exec_user_access_end();
+    }
+
+    return vfs_utime(name, tv.atime, tv.mtime);
+}
+
+static k_ssize_t sys_futimens(ksys_arg_t fd, ksys_arg_t times, ksys_arg_t a2, ksys_arg_t a3,
+                              ksys_arg_t a4, ksys_arg_t a5)
+{
+    struct kfile *file = fd_get(fd);
+    struct ksys_times tv;
+    k_u64_t now;
+
+    K_UNUSED(a2);
+    K_UNUSED(a3);
+    K_UNUSED(a4);
+    K_UNUSED(a5);
+
+    if (file == NULL) {
+        return KERR_BADF;
+    }
+    if (file->kind == KFILE_PIPE) {
+        return KERR_SPIPE;
+    }
+
+    if (times == 0) {
+        now = k_clock_now_unix();
+        tv.atime = now;
+        tv.mtime = now;
+    } else {
+        if (!user_range(times, sizeof(tv), false)) {
+            return KERR_FAULT;
+        }
+        k_port_exec_user_access_begin();
+        memcpy(&tv, (const void *)(uintptr_t)times, sizeof(tv));
+        k_port_exec_user_access_end();
+    }
+
+    return vfs_futimens(&file->file, tv.atime, tv.mtime);
+}
+
 static k_ssize_t sys_mkdir(ksys_arg_t path, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_t a3,
                            ksys_arg_t a4, ksys_arg_t a5)
 {
@@ -3443,6 +3512,8 @@ void ksys_init(void)
     ksys_register(KSYS_SETGID, "setgid", sys_setgid);
     ksys_register(KSYS_RMDIR, "rmdir", sys_rmdir);
     ksys_register(KSYS_FSTAT, "fstat", sys_fstat);
+    ksys_register(KSYS_UTIME, "utime", sys_utime);
+    ksys_register(KSYS_FUTIMENS, "futimens", sys_futimens);
     ksys_register(KSYS_POLL, "poll", sys_poll);
     ksys_register(KSYS_MMAP, "mmap", sys_mmap);
     ksys_register(KSYS_MUNMAP, "munmap", sys_munmap);

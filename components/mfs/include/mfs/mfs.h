@@ -675,6 +675,8 @@ k_u32_t mfs_inode_mode(const struct mfs_inode *inode);
 k_u32_t mfs_inode_owner(const struct mfs_inode *inode);
 k_u32_t mfs_inode_group(const struct mfs_inode *inode);
 int mfs_chmod(const char *path, k_u32_t mode);
+int mfs_utime(const char *path, k_u64_t atime, k_u64_t mtime);
+int mfs_futimens(struct mfs_file *file, k_u64_t atime, k_u64_t mtime);
 int mfs_chown(const char *path, k_u32_t owner);
 int mfs_chgrp(const char *path, k_u32_t group);
 

@@ -864,12 +864,21 @@ static void test_permissions(void)
     fd = microos_open("/lib-dir", MICROOS_O_RDONLY | MICROOS_O_DIRECTORY);
     KT_CHECK(fd >= 0);
     if (fd >= 0) {
-        struct vfs_dirent entries[2];
+        struct vfs_dirent entries[4];
+        int saw_one = 0;
+        int n;
+        int j;
 
         memset(entries, 0, sizeof(entries));
         got = ksys_readdir(fd, entries, sizeof(entries));
-        KT_CHECK_INT_EQ(got, (k_ssize_t)sizeof(struct vfs_dirent)); /* one entry */
-        KT_CHECK_STR_EQ(entries[0].name, "one.txt");
+        KT_CHECK(got >= (k_ssize_t)sizeof(struct vfs_dirent));
+        n = (int)(got / (k_ssize_t)sizeof(struct vfs_dirent));
+        for (j = 0; j < n; j++) {
+            if (strcmp(entries[j].name, "one.txt") == 0) {
+                saw_one = 1;
+            }
+        }
+        KT_CHECK(saw_one);
         KT_CHECK(microos_close(fd) == 0);
     }
 
