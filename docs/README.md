@@ -1,51 +1,317 @@
-# Micro OS documentation
+# Документация Micro OS / Micro OS documentation
 
-Micro OS is a Linux-like **kernel** for small machines: one portable core,
-and a port per kind of machine. The board (M5Stack StickC Plus2) is one of
-those ports, not the project. This folder documents the kernel; the quirks of
-the board live in `hardware/`.
+Micro OS — переносимое Linux-подобное ядро (чистый C11) для нескольких машин.
+Плата M5Stack StickC Plus2 — один из портов, не проект. Канонический язык
+документации — английский; русские переводы лежат в `ru/` и в `*_ru.md` и могут
+отставать (если расходятся — верен английский). Текущая версия ядра — **2.8.0**
+(см. `components/kernel/include/kernel/config.h`).
 
-## Where to start
+## Архитектура
 
-| If you want to... | Read |
+| Документ | Описание |
 |---|---|
-| know what the system is | [../README.md](../README.md) |
-| put the system on a laptop, from a USB stick | [install.md](install.md) |
-| use the system, not read about it | [wiki/](wiki/README.md) (build, shell, files, programs, ports, troubleshooting) |
-| contribute, build, run the checks | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
-| understand the design | [architecture.md](architecture.md) |
-| know what is done and what is next | [roadmap.md](roadmap.md) (the kernel) and [ports/esp32/roadmap.md](ports/esp32/roadmap.md) (the board) |
-| know the plan of a release of the line to 2.0 | [plan-1.8.md](plan-1.8.md), [plan-1.9.md](plan-1.9.md), [plan-2.0.md](plan-2.0.md) |
-| know what the gate of 3.0 asks | [roadmap-to-3.0.md](roadmap-to-3.0.md) |
-| know the name a version carries | [release-names.md](release-names.md) |
-| know whether WiFi on a laptop is possible, and what it costs | [plan-wifi.md](plan-wifi.md) |
-| bring the kernel to another machine | [porting.md](porting.md) |
-| port a program (zlib, PCRE2, Lua, sbase) to the userland, or build one with the SDK | [porting-programs.md](porting-programs.md) |
-| move a machine from 0.x to 1.0 | [migration.md](migration.md) |
-| know what a release changed | [../CHANGELOG.md](../CHANGELOG.md) |
-| report a vulnerability | [../SECURITY.md](../SECURITY.md) |
-| see the system call contract | [syscall-abi.md](syscall-abi.md) |
-| see the memory model | [memory.md](memory.md) |
-| see the libc subset | [libc.md](libc.md) |
-| know how fast the machine is, and compare two releases | [bench.md](bench.md) |
-| read why a decision was made | [adr/](adr/) |
-| read what a phase delivered | [phases/](phases/) |
-| know the license of a byte of a distribution | [licensing.md](licensing.md) |
-| read about a port | [ports/esp32](ports/esp32/README.md), [ports/x86_64](ports/x86_64/README.md), [ports/host](ports/host/README.md), [ports/null](ports/null/README.md) |
-| know the board: pins, chips, quirks | [ports/esp32/hardware.md](ports/esp32/hardware.md) |
-| review the portability work | [review.md](review.md) |
+| [architecture.md](architecture.md) ([ru](ru/architecture_ru.md)) | Устройство ядра, граница порта, загрузка, подсистемы и инварианты. |
+| [memory.md](memory.md) ([ru](ru/memory_ru.md)) | Модель памяти: слэбы, куча, бюджеты SRAM/PSRAM. |
+| [roadmap.md](roadmap.md) | План ядра и открытые пункты (источник правды о «что дальше»). |
+| [debts.md](debts.md) | Технический долг и известные ограничения. |
+| [achievements.md](achievements.md) | Достижения/вехи, которые можно увидеть (не блокируют релиз). |
+| [release-names.md](release-names.md) | Имена версий. |
+| [review.md](review.md) | Заметки по ревью переносимости. |
+| [../CHANGELOG.md](../CHANGELOG.md) | Изменения по релизам. |
+| [../SECURITY.md](../SECURITY.md) | Модель безопасности и как сообщить о проблеме. |
+| [migration.md](migration.md) | Переход машины с 0.x на 1.0+. |
 
-## Language
+## ABI
 
-English is canonical: the documents here are written in it and the code
-comments are in it. The Russian translations live in [ru/](ru/README.md) and
-may lag behind - when they disagree with a document here, this one is right.
+| Документ | Описание |
+|---|---|
+| [syscall-abi.md](syscall-abi.md) ([ru](ru/syscall-abi_ru.md)) | ABI системных вызовов: номера (заморожены), аргументы, ошибки. |
+| [libc.md](libc.md) ([ru](ru/libc_ru.md)) | Подмножество libc поверх ABI. |
+| [porting-programs.md](porting-programs.md) | Как портировать/собирать пользовательские программы и SDK. |
 
-## The shape of the tree
+## Порты
 
-* `adr/` - architecture decision records, one file per decision;
-* `phases/` - the report of each phase: what it delivered and what it cost;
-* `ports/` - one directory per port, with its notes and its plan: `esp32`
-  (the board), `x86_64` (bare metal in QEMU), `host` (the tests and the
-  simulator), `null` (no machine: the proof of the boundary);
-* `ru/` - the Russian translations of the documents above.
+| Документ | Описание |
+|---|---|
+| [porting.md](porting.md) | Как добавить новый порт (контракт `kernel/port/*.h`). |
+| [ports-table.md](ports-table.md) | Таблица портов и их состояние. |
+| [ports/esp32/](ports/esp32/README.md) | Порт платы M5Stack StickC Plus2 (ESP32, ESP-IDF). |
+| [ports/x86_64/](ports/x86_64/README.md) | Порт x86-64 bare metal в QEMU. |
+| [ports/host/](ports/host/README.md) | Host-субстрат (Linux): тесты и симулятор. |
+| [ports/null/](ports/null/README.md) | Null-субстрат: доказательство границы контракта. |
+| [ports/x86/](ports/x86/) | Заметки по железу/драйверам x86 (GPU, WiFi, NVMe и т.д.). |
+
+## Планы
+
+| Документ | Описание |
+|---|---|
+| [roadmap-to-3.0.md](roadmap-to-3.0.md) | Что считается вратами к 3.0. |
+| [plan-1.8.md](plan-1.8.md), [plan-1.9.md](plan-1.9.md), [plan-2.0.md](plan-2.0.md) | Исторические планы линии к 2.0. |
+| [plan-2.1.md](plan-2.1.md) | План линии 2.1. |
+| [plan-2.8.md](plan-2.8.md) | План релиза 2.8. |
+| [plan-3.0.md](plan-3.0.md) | План релиза 3.0. |
+| [plan-gpu.md](plan-gpu.md) | План графики/GPU. |
+| [plan-wifi.md](plan-wifi.md) | План WiFi на ноутбуке. |
+| [autopilot.md](autopilot.md) | Заметки об автопилоте разработки. |
+
+## ADR
+
+| Документ | Описание |
+|---|---|
+| [adr/](adr/) | Architecture Decision Records — по одному файлу на решение (ADR 0001+). |
+
+## Wiki
+
+| Документ | Описание |
+|---|---|
+| [wiki/](wiki/README.md) | Руководство пользователя: сборка, шелл, файлы, программы, порты, troubleshooting. |
+
+## Релизы и история
+
+| Документ | Описание |
+|---|---|
+| [releases/](releases/) | Заметки по релизам (1.0 … 2.8). |
+| [phases/](phases/) | Отчёты фаз 0–6 (история). |
+| [cleanroom/](cleanroom/) | Отчёты cleanroom-проверок. |
+| [lanes/](lanes/) | Отчёты рабочих веток/лейнов (исторические). |
+
+## Прочее
+
+| Документ | Описание |
+|---|---|
+| [install.md](install.md) | Установка на ноутбук (USB → диск), повседневная работа. |
+| [desktop.md](desktop.md) | Десктоп/окна/композитор. |
+| [bench.md](bench.md) | Производительность и сравнение релизов. |
+| [licensing.md](licensing.md) | Лицензии компонентов в дистрибутиве. |
+| [porting-gpl.md](porting-gpl.md) | Заметки о переносе GPL-кода (границы). |
+
+## Аудит (5 декабря 2026, база 2.8.0)
+
+Проверены все `.md` в корне и `docs/` (кроме `third_party/`). Статус — факт на 5 декабря 2026.
+
+| Файл | Статус |
+|---|---|
+| `AGENTS.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `CHANGELOG.md` | проверен (актуален/историчен по назначению) |
+| `CONTRIBUTING.md` | проверен (актуален/историчен по назначению) |
+| `CONTRIBUTING_ru.md` | проверен (актуален/историчен по назначению) |
+| `CREDITS.md` | проверен (актуален/историчен по назначению) |
+| `NOTICE.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `README.md` | исправлен (версия контракта 1.20) |
+| `README_ru.md` | исправлен (обновлён до 2.8.0 по смыслу) |
+| `SECURITY.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `commands.md` | проверен (актуален/историчен по назначению) |
+| `commands_ru.md` | проверен (актуален/историчен по назначению) |
+| `docs/README.md` | исправлен (индекс + аудит) |
+| `docs/achievements.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/adr/0001-portable-kernel-core.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0002-scheduler-substrate.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0003-wifi-driver.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0004-portable-boundary.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0005-programs-and-protection.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0006-program-entry.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0007-paging-and-user-mode.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0008-block-devices.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0009-filesystem-types.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0010-feature-flags.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0011-versioning-and-1.0.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0012-many-cores.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0013-file-times.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0014-pipes.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0015-signals.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0016-userland.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0017-shell-pipelines.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0018-esp32-programs.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0019-ext2.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0020-signed-image.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0021-settings-in-etc.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0022-layout-of-1.1.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0023-screen-of-x86-64.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0024-stream-and-installer.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0025-copyleft-outside-the-tree.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0026-bios-iso.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0027-a-root-that-is-not-microfs.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0028-a-ui-is-a-program.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0029-ext2-write.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0030-a-window-is-a-library.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0031-license-mpl-2.0.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0032-a-buffer-a-device-can-read.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0033-users-and-the-console.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0034-the-interrupts-of-many-cores.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0035-the-fast-door-of-a-call.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0035-the-grain-of-the-io.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0036-a-server-and-an-update.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0037-ext2-fast.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0037-the-firmware-boot.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0037-the-second-disk.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0038-a-table-of-records.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0039-wifi-on-a-laptop.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0040-the-keyboard-of-the-usb.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0041-a-disk-nobody-formatted.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0042-nvme-one-pair-of-rings.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0043-the-grain-of-a-volume.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0044-a-session-and-the-group.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0046-the-wake-that-preempts.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0047-a-file-that-survives-a-cut.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0048-the-guard-of-a-stack.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0050-the-machine-that-switches-itself-off.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0051-a-terminal-for-a-program.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0052-the-policy-of-a-page.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0053-the-setuid-bit-of-an-image.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0054-the-desk-of-a-person.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0055-the-wire-of-a-laptop.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0056-the-stick-of-a-person-is-a-disk.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0057-the-copy-of-a-process.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0058-the-language-of-the-tree.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0059-lists-and-jobs-in-the-shell.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0059-the-order-of-a-durable-write.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0060-the-author-of-a-commit.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/adr/0061-mox-v2-dynamic-linking.md` | актуален (ADR; по существу не менялся, битых ссылок нет) |
+| `docs/agents.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/architecture.md` | исправлен (контракт 1.20, 10 вызовов exec) |
+| `docs/autopilot.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/bench.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/cleanroom/2.0.2.md` | актуален (исторический отчёт) |
+| `docs/debts.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/desktop.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/hangs.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/install.md` | исправлен (2.8.0, контракт 1.20) |
+| `docs/lanes/README.md` | актуален (исторический отчёт лейна) |
+| `docs/lanes/sh-basics.md` | актуален (исторический отчёт лейна) |
+| `docs/libc.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/licensing.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/memory.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/migration.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/mox-v2.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/phases/README.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase0.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase1.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase1f.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase2.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase3.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase4.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase5.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase6.md` | актуален (исторический отчёт фазы) |
+| `docs/phases/phase7.md` | актуален (исторический отчёт фазы) |
+| `docs/plan-1.4.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-1.6.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-1.7.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-1.8.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-1.9.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.0.2.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.0.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.1.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.3.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.4.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.5.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.6.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.7.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.8.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-2.9.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-3.0.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-arm64.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-debts-3.0.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-gpu.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-install.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-pq.md` | актуален (план/история; по существу не менялся) |
+| `docs/plan-wifi.md` | актуален (план/история; по существу не менялся) |
+| `docs/porting-gpl.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/porting-programs.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/porting.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/ports-table.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/ports/esp32/README.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/esp32/hardware.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/esp32/roadmap.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/host/README.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/null/README.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/gpu-amd-recon.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/gpu-amd-surface.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/gpu-amd-write-plan.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/gpu-intel-mode-backlight-plan.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/gpu-intel-recon.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/wifi-8265-stage1.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/wifi-8265-stage2.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86/wifi-bt-recon.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86_64/README.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86_64/boot.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86_64/iso.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86_64/metal-ap-checklist.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86_64/metal-ap-checklist_ru.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/ports/x86_64/uefi.md` | проверен (актуален; числа/версии не менялись) |
+| `docs/release-names.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/releases/1.0.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.1.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.1.2.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.2.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.2.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.3.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.3.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.4.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.5.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.6.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.7.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.8.md` | актуален (историческая запись релиза) |
+| `docs/releases/1.9.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.0.2.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.0.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.2.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.3.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.4.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.4.2.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.4.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.5.1.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.5.2.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.5.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.6.0-rc1.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.6.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.7.md` | актуален (историческая запись релиза) |
+| `docs/releases/2.8.md` | актуален (историческая запись релиза) |
+| `docs/review.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/roadmap-to-2.0.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/roadmap-to-3.0.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/roadmap-to-3.5.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/roadmap.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/ru/README.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/adr/0001-portable-kernel-core_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/adr/0002-scheduler-substrate_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/adr/0003-wifi-driver_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/architecture_ru.md` | исправлен (перевод по смыслу, 2026-12-05) |
+| `docs/ru/libc_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/memory_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase0_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase1_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase1f_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase2_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase3_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase4_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase5_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/phases/phase6_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/ports/esp32/hardware_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/roadmap_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/ru/syscall-abi_ru.md` | проверен (перевод есть; может отставать по деталям) |
+| `docs/shells.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/syscall-abi.md` | проверен (актуален; исторические версии/числа в контексте) |
+| `docs/wiki/README.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/build.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/files.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/getting-started.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/install.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/kernel-abi.md` | исправлен (контракт 1.20) |
+| `docs/wiki/network.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/pkg.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/porting.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/ports.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/programs.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/release-1.0.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/release-1.1.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/release-1.2.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/screen.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/settings.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/shell.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/testing.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `docs/wiki/troubleshooting.md` | проверен (актуален для 2.8; битых ссылок нет) |
+| `logos.md` | проверен (актуален; исторические версии/числа в контексте) |
+
+Итого: 222 файлов.

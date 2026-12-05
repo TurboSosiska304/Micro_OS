@@ -2227,6 +2227,131 @@ def check_version(root: str, report: Report, expected: str, suffix: str | None =
 VENDORED_PREFIXES = ("third_party/", "tests/ports/sbase/", "tests/ports/kilo/")
 
 
+def _kernel_version(root: str) -> str | None:
+    path = os.path.join(root, "components", "kernel", "include", "kernel", "config.h")
+    if not os.path.isfile(path):
+        return None
+    text = read_text(path)
+    parts = []
+    for key in ("MAJOR", "MINOR", "PATCH"):
+        m = re.search(r"#define\s+KERNEL_VERSION_%s\s+(\d+)" % key, text)
+        if m is None:
+            return None
+        parts.append(m.group(1))
+    return ".".join(parts)
+
+
+def check_doc_freshness(root: str, report: Report) -> None:
+    """Current-facing docs name the current version and do not point at missing files.
+
+    Historical records (CHANGELOG, releases/, adr/, phases/, cleanroom/, lanes/,
+    plan-*.md) may mention old versions by nature, so the version check is limited
+    to the documents a person reads as "what the system is now".
+    """
+    group = "docs"
+    version = _kernel_version(root)
+    if version is None:
+        report.add(group, "the kernel version is known for the doc check", False,
+                   "config.h is missing or has no version")
+        return
+
+    # Version freshness: current-facing docs must not name a different 2.x.y
+    # kernel version as the project's version. (Other numbers like 1.0.0 in
+    # migration examples are not kernel versions and are ignored by the 2.x
+    # prefix.)
+    version_files = [
+        "README.md",
+        "README_ru.md",
+        "docs/README.md",
+        "docs/architecture.md",
+        "docs/ru/architecture_ru.md",
+        "docs/install.md",
+        "docs/syscall-abi.md",
+        "docs/libc.md",
+        "docs/memory.md",
+        "docs/porting.md",
+    ]
+    version_files += [os.path.relpath(p, root) for p in sorted(glob.glob(os.path.join(root, "docs", "wiki", "*.md")))]
+    version_files += [os.path.relpath(p, root) for p in sorted(glob.glob(os.path.join(root, "docs", "wiki", "ru", "*.md")))]
+
+    stale = []
+    ver_re = re.compile(r"\b2\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b")
+    for rel in version_files:
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        for lineno, line in enumerate(read_text(path).splitlines(), 1):
+            for m in ver_re.finditer(line):
+                found = m.group(0)
+                core = found.split("-")[0]
+                if core == version:
+                    continue
+                # Ignore versions that name a file/artefact, not the running
+                # system: plan filenames (plan-2.1.1.md), image names
+                # (MicroOS-2.4.1-uefi.img.xz), and third-party versions
+                # (Spleen 8x16 2.3.0).
+                before = line[:m.start()]
+                after = line[m.end():]
+                if before.rstrip().endswith("plan-") or after.lstrip().startswith(".md"):
+                    continue
+                if "MicroOS-" in before[-20:] or after.startswith("-uefi"):
+                    continue
+                if "Spleen" in line or "spleen" in line or "8x16" in line:
+                    continue
+                stale.append(f"{rel}:{lineno}: {found}")
+    report.add(
+        group,
+        f"current docs name kernel version {version}",
+        len(stale) == 0,
+        "" if not stale else "stale version mentions:\n" + "\n".join(stale[:20]),
+    )
+
+    # Broken relative links in README.md and docs/**/*.md.
+    md_files = [os.path.join(root, "README.md"), os.path.join(root, "README_ru.md")]
+    md_files += sorted(glob.glob(os.path.join(root, "docs", "*.md")))
+    md_files += sorted(glob.glob(os.path.join(root, "docs", "*", "*.md")))
+    md_files += sorted(glob.glob(os.path.join(root, "docs", "*", "*", "*.md")))
+    md_files += sorted(glob.glob(os.path.join(root, "docs", "*", "*", "*", "*.md")))
+    # de-dup, keep existing
+    seen = set()
+    uniq = []
+    for p in md_files:
+        if p not in seen and os.path.isfile(p):
+            seen.add(p)
+            uniq.append(p)
+
+    link_re = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+    broken = []
+    for path in uniq:
+        rel = os.path.relpath(path, root)
+        # skip vendored / third_party just in case
+        if rel.startswith("third_party/"):
+            continue
+        text = read_text(path)
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for m in link_re.finditer(line):
+                target = m.group(1).strip()
+                if not target or target.startswith(("http://", "https://", "mailto:", "#")):
+                    continue
+                # strip anchor and optional title
+                target = target.split("#")[0].strip()
+                if not target or target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                # ignore obvious non-paths
+                if "{" in target or "}" in target or target.startswith("<"):
+                    continue
+                # resolve
+                target_path = os.path.normpath(os.path.join(os.path.dirname(path), target))
+                if not os.path.exists(target_path):
+                    broken.append(f"{rel}:{lineno}: {target}")
+    report.add(
+        group,
+        "markdown links in README/docs point to existing files",
+        len(broken) == 0,
+        "" if not broken else "broken links:\n" + "\n".join(broken[:30]),
+    )
+
+
 # --- the entry point ---------------------------------------------------------
 
 
@@ -2450,6 +2575,7 @@ def main(argv: list) -> int:
     check_pkg_index(root, report)
     check_commit_authors(root, report)
     check_gates(root, report)
+    check_doc_freshness(root, report)
     check_sources(root, report, files)
     if not args.skip_format:
         check_format(root, report, files, "clang-format")
