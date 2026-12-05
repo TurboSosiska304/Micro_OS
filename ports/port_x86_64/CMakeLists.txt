@@ -2039,6 +2039,7 @@ add_executable(microos64
     src/vbe.c
     src/gop.c
     src/gpu_intel.c
+    src/gpu_intel_dpll.c
     src/gpu_intel_fb.c
     src/gpu_intel_ggtt.c
     src/gpu_intel_panel.c

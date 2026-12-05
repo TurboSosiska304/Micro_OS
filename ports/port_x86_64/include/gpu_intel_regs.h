@@ -46,23 +46,65 @@
 #define GPU_INTEL_PP_OFF_DELAYS_REF 0x01F40001u
 #define GPU_INTEL_PP_DIVISOR_REF 0x0004AF06u
 
-/* Backlight (hw/gpu-regs.txt :171). */
-#define GPU_INTEL_REG_BLC_PWM_PCH_CTL2 0xC8254u
-#define GPU_INTEL_BLC_PWM_PCH_CTL2_REF 0x04240012u
+/* Backlight (hw-regs/gpu-regs/regs.txt). */
+#define GPU_INTEL_REG_BLC_PWM_PCH_CTL1 0xC8250u    /* regs.txt:8 */
+#define GPU_INTEL_REG_BLC_PWM_PCH_CTL2 0xC8254u    /* regs.txt:9 */
+#define GPU_INTEL_BLC_PWM_PCH_CTL1_REF 0x80000000u /* regs.txt:8 */
+#define GPU_INTEL_BLC_PWM_PCH_CTL2_REF 0x04240424u /* regs.txt:9 */
 
 /* CDCLK (hw/gpu-regs.txt :33). */
 #define GPU_INTEL_REG_CDCLK_CTL 0x46430u
 #define GPU_INTEL_CDCLK_CTL_REF 0xC0002008u
 
-/* DPLL (intel_reg_dump.txt). */
-#define GPU_INTEL_REG_DPLL_CTRL1 0x6C058u
-#define GPU_INTEL_REG_DPLL_STATUS 0x6C060u
-#define GPU_INTEL_DPLL_CTRL1_REF 0x000004C3u
-#define GPU_INTEL_DPLL_STATUS_REF 0x00001011u
+/* DPLL (hw-regs/gpu-regs/regs.txt). Source lines noted per value. */
+#define GPU_INTEL_REG_DPLL_CTRL1 0x6C058u      /* regs.txt:64 */
+#define GPU_INTEL_REG_DPLL_CTRL2 0x6C05Cu      /* regs.txt:65 */
+#define GPU_INTEL_REG_DPLL_STATUS 0x6C060u     /* regs.txt:66 */
+#define GPU_INTEL_REG_DPLL1_CFGCR1 0x6C040u    /* regs.txt:58 */
+#define GPU_INTEL_REG_DPLL1_CFGCR2 0x6C044u    /* regs.txt:59 */
+#define GPU_INTEL_REG_DPLL2_CFGCR1 0x6C048u    /* regs.txt:60 */
+#define GPU_INTEL_REG_DPLL2_CFGCR2 0x6C04Cu    /* regs.txt:61 */
+#define GPU_INTEL_REG_DPLL3_CFGCR1 0x6C050u    /* regs.txt:62 */
+#define GPU_INTEL_REG_DPLL3_CFGCR2 0x6C054u    /* regs.txt:63 */
+#define GPU_INTEL_REG_DPLL0_CFGCR1 0x6C000u    /* regs.txt:50 */
+#define GPU_INTEL_REG_DPLL0_CFGCR2 0x6C004u    /* regs.txt:51 */
+#define GPU_INTEL_REG_DPLL0_SSC 0x6C008u       /* regs.txt:52 */
+#define GPU_INTEL_REG_DPLL0_WRAP 0x6C00Cu      /* regs.txt:53 */
+#define GPU_INTEL_REG_DPLL1_SSC 0x6C01Cu       /* regs.txt:57 */
+#define GPU_INTEL_DPLL0_CFGCR1_REF 0x00000000u /* regs.txt:50 */
+#define GPU_INTEL_DPLL0_CFGCR2_REF 0x200001C6u /* regs.txt:51 */
+#define GPU_INTEL_DPLL0_SSC_REF 0x001052C6u    /* regs.txt:52 */
+#define GPU_INTEL_DPLL0_WRAP_REF 0x00800000u   /* regs.txt:53 */
+#define GPU_INTEL_DPLL1_CFGCR1_REF 0x00000000u /* regs.txt:58 */
+#define GPU_INTEL_DPLL1_CFGCR2_REF 0x00000000u /* regs.txt:59 */
+#define GPU_INTEL_DPLL2_CFGCR1_REF 0x00000000u /* regs.txt:60 */
+#define GPU_INTEL_DPLL2_CFGCR2_REF 0x00000000u /* regs.txt:61 */
+#define GPU_INTEL_DPLL3_CFGCR1_REF 0x00000000u /* regs.txt:62 */
+#define GPU_INTEL_DPLL3_CFGCR2_REF 0x00000000u /* regs.txt:63 */
+#define GPU_INTEL_DPLL1_SSC_REF 0x03002100u    /* regs.txt:57 */
+#define GPU_INTEL_DPLL_CTRL1_REF 0x000004C3u   /* regs.txt:64 */
+#define GPU_INTEL_DPLL_CTRL2_REF 0x00A30001u   /* regs.txt:65 */
+#define GPU_INTEL_DPLL_STATUS_REF 0x00000011u  /* regs.txt:66 */
 
-/* DDI / eDP (hw/gpu-regs.txt :53, :94). */
-#define GPU_INTEL_REG_DDI_BUF_CTL_A 0x64000u
-#define GPU_INTEL_DDI_BUF_CTL_A_REF 0x80000083u
+/* DDI / AUX / eDP (hw-regs/gpu-regs/regs.txt). */
+#define GPU_INTEL_REG_DDI_BUF_CTL_A 0x64000u      /* regs.txt:16 */
+#define GPU_INTEL_REG_DDI_AUX_CTL_A 0x64010u      /* regs.txt:17 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A1 0x64014u    /* regs.txt:18 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A2 0x64018u    /* regs.txt:19 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A3 0x6401Cu    /* regs.txt:20 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A4 0x64020u    /* regs.txt:21 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A5 0x64024u    /* regs.txt:22 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A6 0x64028u    /* regs.txt:23 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A7 0x6402Cu    /* regs.txt:24 */
+#define GPU_INTEL_REG_DDI_AUX_DATA_A8 0x64030u    /* regs.txt:25 */
+#define GPU_INTEL_REG_DP_TP_CTL_A 0x64040u        /* regs.txt:26 */
+#define GPU_INTEL_REG_DP_TP_STATUS_A 0x64044u     /* regs.txt:27 */
+#define GPU_INTEL_DDI_BUF_CTL_A_REF 0x80000083u   /* regs.txt:16 */
+#define GPU_INTEL_DDI_AUX_CTL_A_REF 0x2C10023Fu   /* regs.txt:17 */
+#define GPU_INTEL_DDI_AUX_DATA_A1_REF 0x00000000u /* regs.txt:18 */
+#define GPU_INTEL_DDI_AUX_DATA_A6_REF 0x04000000u /* regs.txt:23 */
+#define GPU_INTEL_DP_TP_CTL_A_REF 0x80040300u     /* regs.txt:26 */
+#define GPU_INTEL_DP_TP_STATUS_A_REF 0x00000000u  /* regs.txt:27 */
 #define GPU_INTEL_REG_TRANS_DDI_FUNC_CTL_EDP 0x6F400u
 #define GPU_INTEL_TRANS_DDI_FUNC_CTL_EDP_REF 0x82010002u
 
