@@ -111,7 +111,7 @@ static void test_vbt_headers_and_panel(void)
     /* Backlight block present (BDB 43). */
     KT_CHECK(info.backlight.present);
     KT_CHECK_INT_EQ((int)info.backlight.entry_size, 6);
-    KT_CHECK_INT_EQ((int)info.backlight.pwm_ctl2, (int)0x04240012u);
+    KT_CHECK_INT_EQ((int)info.backlight.pwm_ctl2, (int)0x04240424u); /* regs.txt:9 */
 
     /* OPREGION header. */
     opr = read_file(OPREGION_PATH, &opr_sz);
