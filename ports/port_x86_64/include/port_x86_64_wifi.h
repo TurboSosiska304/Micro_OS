@@ -299,6 +299,14 @@ int wifi_8265_power_sequence(const struct iwl8265_wait_io *io, k_u32_t *hw_confi
 int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out);
 
 /*
+ * Stop the card after ALIVE (Linux iwl_pcie_apm_stop, dmesg-watch.txt
+ * 1759.472294: "Stop card, put in low power state"). The restart that follows
+ * is apm_init + apm_config, as Linux does before loading the runtime image.
+ */
+void wifi_8265_apm_stop(void);
+int wifi_8265_apm_restart(void);
+
+/*
  * Format the same diagnostic text as `wifi info` into buf. The buffer is
  * always NUL-terminated when size is not zero. Returns buf so callers can
  * print it directly.

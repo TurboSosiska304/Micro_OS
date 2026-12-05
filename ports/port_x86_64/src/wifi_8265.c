@@ -713,10 +713,16 @@ static bool wifi_8265_prepare_card_hw(const struct iwl8265_wait_io *io,
  * its APMG door before this bit, and the door had nothing to answer with.
  * MAC_ACCESS_REQ is the *other* bit: it grabs the register window of a card
  * already in D0A and is not the one that wakes it.
+ *
+ * Log names follow the Linux iwlwifi trace (dmesg-watch.txt, lines 1437-1445,
+ * 1759.348962s: "iwl_pcie_apm_init Init card's basic functions") so the metal
+ * log can be compared line by line.
  */
 static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_8265_bringup *out)
 {
     k_u32_t value = 0u;
+
+    klog(K_LOG_LEVEL_INFO, "wifi: apm_init Init card's basic functions");
 
     wifi_8265_csr_set_bits(io, IWL8265_CSR_GIO_CHICKEN_BITS, IWL8265_GIO_CHICKEN_L1A_NO_L0S_RX);
     wifi_8265_csr_set_bits(io, IWL8265_CSR_DBG_HPET_MEM_REG, IWL8265_DBG_HPET_MEM_VALUE);
@@ -745,9 +751,51 @@ static bool wifi_8265_apm_init(const struct iwl8265_wait_io *io, struct wifi_826
 
     out->gp_cntrl = value;
     out->steps |= WIFI_8265_STEP_APM;
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up APM: INIT_DONE, MAC_CLOCK_READY 0x%08x in %u us",
+    klog(K_LOG_LEVEL_INFO,
+         "wifi: apm_init MAC clock ready: GP_CNTRL 0x%08x (INIT_DONE+CLOCK_READY) in %u us",
          (unsigned)value, (unsigned)out->clock_us);
     return true;
+}
+
+/*
+ * Linux iwl_pcie_apm_config() (dmesg-watch.txt 1759.349026: "iwl_pcie_apm_config
+ * L1 Enabled - LTR Enabled"). For the 8000 family (apmg_not_supported) Linux
+ * still applies the PCIe link/LTR configuration after apm_init; the exact
+ * register writes are the L1/L0s GIO bits already set in apm_init and the
+ * platform LTR that the bus already negotiated (dmesg-watch.txt line 400:
+ * "OS native features ... LTR+"). We name the step explicitly so the bring-up
+ * reads the same as Linux.
+ */
+static void wifi_8265_apm_config(const struct iwl8265_wait_io *io)
+{
+    /*
+     * Keep the link state the same as apm_init established: L1A allowed without
+     * L0s on RX, L0s disabled on GIO. LTR is enabled by the PCIe capability the
+     * OS already owns (dmesg-watch.txt 0.673908: "OS native features ... LTR+"),
+     * which is the same precondition Linux logs as "LTR Enabled".
+     */
+    wifi_8265_csr_set_bits(io, IWL8265_CSR_GIO_CHICKEN_BITS, IWL8265_GIO_CHICKEN_L1A_NO_L0S_RX);
+    wifi_8265_csr_set_bits(io, IWL8265_CSR_GIO_REG, IWL8265_GIO_VAL_L0S_DISABLED);
+    klog(K_LOG_LEVEL_INFO, "wifi: apm_config L1 Enabled - LTR Enabled");
+}
+
+/*
+ * Linux iwl_pcie_apm_stop() (dmesg-watch.txt 1759.472294: "iwl_pcie_apm_stop
+ * Stop card, put in low power state", 1759.472301: "iwl_pcie_apm_stop_master
+ * stop master"). On 8000 family (no APMG) Linux clears MAC_ACCESS_REQ and
+ * drops INIT_DONE so the device can be re-initialised cleanly. This is the
+ * restart point Linux uses after ALIVE before loading the runtime image.
+ */
+static void wifi_8265_apm_stop_io(const struct iwl8265_wait_io *io)
+{
+    k_u32_t value;
+
+    klog(K_LOG_LEVEL_INFO, "wifi: apm_stop Stop card, put in low power state");
+    /* stop master: clear MAC access request and INIT_DONE (8000-family path). */
+    value = io->read(IWL8265_CSR_GP_CNTRL, io->opaque);
+    value &= ~(IWL8265_GP_MAC_ACCESS_REQ | IWL8265_GP_INIT_DONE);
+    wifi_8265_mmio_write(io, IWL8265_CSR_GP_CNTRL, value);
+    klog(K_LOG_LEVEL_INFO, "wifi: apm_stop stop master (GP_CNTRL 0x%08x)", (unsigned)value);
 }
 
 /* --- the bring-up itself --------------------------------------------------- */
@@ -773,6 +821,8 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     if (!wifi_8265_apm_init(io, out)) {
         return KERR_IO;
     }
+    /* Linux: apm_config follows apm_init (dmesg-watch.txt 1759.349026). */
+    wifi_8265_apm_config(io);
 
     /* __iwl_trans_pcie_grab_nic_access: Linux takes MAC_ACCESS_REQ around
      * every register access - iwl_read_prph()/iwl_write_prph() grab it and
@@ -931,6 +981,34 @@ int wifi_8265_bringup(const struct iwl8265_wait_io *io, struct wifi_8265_bringup
         kerror("wifi: bring-up failed: %s", out->reason);
     }
     return error;
+}
+
+void wifi_8265_apm_stop(void)
+{
+    if (g_regs == NULL) {
+        return;
+    }
+    wifi_8265_apm_stop_io(&g_wait_io);
+}
+
+int wifi_8265_apm_restart(void)
+{
+    struct wifi_8265_bringup out = {0};
+
+    if (g_regs == NULL) {
+        return KERR_INVAL;
+    }
+    /* Linux restart after ALIVE (dmesg-watch.txt 1759.516698..516766): apm_init
+     * then apm_config. The card was stopped by apm_stop. */
+    if (!wifi_8265_apm_init(&g_wait_io, &out)) {
+        g_state.error = KERR_IO;
+        wifi_8265_set_phase(WIFI_8265_PHASE_FAILED, out.reason);
+        return KERR_IO;
+    }
+    wifi_8265_apm_config(&g_wait_io);
+    g_state.gp_cntrl = out.gp_cntrl;
+    g_state.error = KERR_NONE;
+    return KERR_NONE;
 }
 
 /* --- attach ---------------------------------------------------------------- */
