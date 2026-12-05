@@ -46,7 +46,7 @@ xz -dc MicroOS-<version>-uefi.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync stat
 ```
 
 Replace `<version>` with the number of the release you downloaded (for example
-`MicroOS-2.8.0-uefi.img.xz`). The pipe is on purpose: the decompressed image is
+`MicroOS-2.9.0-uefi.img.xz`). The pipe is on purpose: the decompressed image is
 a gigabyte and is never written to a file of the laptop. No `mkfs`, no
 `parted`, no separate unpacking step: the image already carries the two
 partitions, and `xz` feeding `dd` is the whole preparation. When `dd` says it
@@ -124,7 +124,7 @@ writable root instead of the live image (ADR 0041, plan 2.5/2.6).
 The boot ends with the shell:
 
 ```text
-MicroOS 2.8.0 (build ...)
+MicroOS 2.9.0 (build ...)
 board: x86_64 — the x86-64 machine of this port
 arch: x86_64, compiler: gcc ...
 port: x86_64, contract 1.20
@@ -136,7 +136,7 @@ MicroOS shell ready. Type 'help' for the list of commands.
 microos>
 ```
 
-`MicroOS 2.8.0` is the version of the image you wrote - an image built from
+`MicroOS 2.9.0` is the version of the image you wrote - an image built from
 the sources of this tree says the number of those sources, and `uname` prints
 it again.
 
@@ -149,7 +149,7 @@ you have:
 
 ```text
 microos> uname
-MicroOS 2.8.0 x86_64 (build ...)
+MicroOS 2.9.0 x86_64 (build ...)
 microos> date
 2026-11-25 04:27:05
 microos> ls /

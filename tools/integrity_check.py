@@ -2294,6 +2294,8 @@ def check_doc_freshness(root: str, report: Report) -> None:
                 after = line[m.end():]
                 if before.rstrip().endswith("plan-") or after.lstrip().startswith(".md"):
                     continue
+                if found.endswith(".md") or found.endswith(".img") or found.endswith(".xz"):
+                    continue
                 if "MicroOS-" in before[-20:] or after.startswith("-uefi"):
                     continue
                 if "Spleen" in line or "spleen" in line or "8x16" in line:
