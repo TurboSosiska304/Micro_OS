@@ -73,6 +73,10 @@ def align4(n: int) -> int:
     return (n + 3) & ~3
 
 
+def align_page(n: int) -> int:
+    return (n + 4095) & ~4095
+
+
 def read_section(elf: str, name: str) -> bytes:
     objcopy = tool("objcopy")
     import tempfile, os
@@ -479,6 +483,9 @@ def build(args) -> int:
             text_aligned = align16(text_size)
     else:
         text_aligned = align16(text_size)
+    # W^X: text must end on a page boundary so the loader can map RX and RW
+    # without a shared page. Pad the text segment in the file to a page.
+    text_aligned = align_page(MOX2_HEADER_SIZE + text_aligned) - MOX2_HEADER_SIZE
     data_aligned = align16(data_size)
 
     image_base = args.base if args.base is not None else (text_vaddr - MOX2_HEADER_SIZE)

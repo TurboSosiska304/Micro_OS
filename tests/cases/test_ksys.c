@@ -443,6 +443,20 @@ static const struct abi_field g_k_exec_image_fields[] = {
     {"bss_size", offsetof(struct k_exec_image, bss_size)},
     {"envp", offsetof(struct k_exec_image, envp)},
     {"path", offsetof(struct k_exec_image, path)},
+    {"magic", offsetof(struct k_exec_image, magic)},
+    {"version", offsetof(struct k_exec_image, version)},
+    {"flags", offsetof(struct k_exec_image, flags)},
+    {"abi", offsetof(struct k_exec_image, abi)},
+    {"text_vaddr", offsetof(struct k_exec_image, text_vaddr)},
+    {"data_vaddr", offsetof(struct k_exec_image, data_vaddr)},
+    {"export_off", offsetof(struct k_exec_image, export_off)},
+    {"export_cnt", offsetof(struct k_exec_image, export_cnt)},
+    {"reloc_off", offsetof(struct k_exec_image, reloc_off)},
+    {"reloc_cnt", offsetof(struct k_exec_image, reloc_cnt)},
+    {"strtab_off", offsetof(struct k_exec_image, strtab_off)},
+    {"strtab_size", offsetof(struct k_exec_image, strtab_size)},
+    {"image_base", offsetof(struct k_exec_image, image_base)},
+    {"data_file_off", offsetof(struct k_exec_image, data_file_off)},
 };
 
 static const struct abi_field g_ksys_pollfd_fields[] = {

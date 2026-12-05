@@ -270,10 +270,14 @@ text_address()
     "$OBJDUMP" -h "$elf" 2>/dev/null | awk '$2 == ".text" { print "0x" $4; exit }'
 }
 
-# The address the format needs: the header of 32 bytes is in front of the
-# first byte of the text, and the port copies the image to the start of the
-# window.
-expected=$((base + K_EXEC_HEADER_SIZE))
+# The address the format needs: the header is in front of the first byte of
+# the text, and the port copies the image to the start of the window. MOX2
+# has an 80-byte header; MOX1 has 32.
+header_size=$K_EXEC_HEADER_SIZE
+if [ "$mox2" -eq 1 ]; then
+    header_size=80
+fi
+expected=$((base + header_size))
 
 attempt=1
 target=$expected

@@ -68,7 +68,19 @@ SECTIONS
      * so mkprog.sh copies it and the header says where the data starts; the
      * port refuses an image whose text does not end on a page.
      */
-    .text __image_text : SUBALIGN(4) { *(.text .text.*) . = ALIGN(4096); } :text
+    .text __image_text : SUBALIGN(4) { *(.text .text.*) } :text
+    /* Read-only ELF metadata for dynamic MOX2 programs. Kept as separate
+     * sections in the RX segment so readelf/mkprog_mox2.py can still read
+     * them, but they live before the page boundary that separates text from
+     * writable data. */
+    .interp : { *(.interp) } :text
+    .note.gnu.property : { *(.note.gnu.property) } :text
+    .dynsym : { *(.dynsym) } :text
+    .dynstr : { *(.dynstr) } :text
+    .gnu.hash : { *(.gnu.hash) *(.hash) } :text
+    .rela.dyn : { *(.rela.dyn) *(.rela.plt) } :text
+    .plt : { *(.plt) *(.plt.got) } :text
+    .text.pad : { . = ALIGN(4096); } :text
 
     /*
      * The initialised data and the read-only data are one segment in the
@@ -86,7 +98,11 @@ SECTIONS
      * names.
      */
     . = ALIGN(16);
-    .data : { *(.data .data.*) *(.rodata .rodata.*) *(.data.rel.ro .data.rel.ro.*) *(.got .got.*) *(.got.plt .got.plt.*) } :data
+    .data : {
+        *(.data .data.*) *(.rodata .rodata.*) *(.data.rel.ro .data.rel.ro.*)
+        *(.got .got.*) *(.got.plt .got.plt.*)
+        *(.dynamic)
+    } :data
 
     /*
      * The bss is not in the image: the port clears this many bytes right

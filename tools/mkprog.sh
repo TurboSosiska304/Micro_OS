@@ -447,10 +447,15 @@ elif [ -n "$base" ]; then
         # obeys SUBALIGN the same way). The image can carry that gap as
         # padding of the text segment: the header says where the data starts,
         # and the port copies the zeros as part of the text.
+        #
+        # MOX2 dynamic programs also place read-only ELF metadata
+        # (.note.gnu.property, .dynsym, .rela.dyn, ...) and a .text.pad that
+        # rounds the RX segment up to a page boundary before .data. The gap
+        # is therefore up to one page plus the metadata, not 64 bytes.
         data_offset=$((data_address - expected_text))
         if [ "$data_offset" -lt "$text_size" ] ||
            [ $((data_offset % 4)) -ne 0 ] ||
-           [ "$data_offset" -gt "$((text_aligned + 64))" ]; then
+           [ "$data_offset" -gt "$((text_aligned + 8192))" ]; then
             printf "mkprog: %s has its data %d byte(s) after the text, the window cannot pad that\n" \
                 "$object" "$data_offset" >&2
             exit 1
@@ -476,7 +481,9 @@ elif [ -n "$base" ]; then
             exit 1
         fi
         bss_gap=$((bss_address - expected_bss))
-        if [ "$bss_gap" -gt 64 ]; then
+        # Same reason as the data gap above: alignment can place bss a page
+        # away (observed on small ports programs). Carry the gap as padding.
+        if [ "$bss_gap" -gt 8192 ]; then
             printf "mkprog: %s has its bss %d byte(s) after the data, the window cannot pad that\n" \
                 "$object" "$bss_gap" >&2
             exit 1

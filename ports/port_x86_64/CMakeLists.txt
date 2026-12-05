@@ -582,6 +582,9 @@ function(add_program_image name entry)
 endfunction()
 
 add_program_image(hello hello_main)
+# MOX2 dynamic hello: imports libc from libc.mox (D9).
+microos_add_mox2_program(hello2)
+microos_add_mox2_program(libcw)
 add_program_image(door bench_main)
 add_program_image(crash crash_main)
 add_program_image(fork fork_main)
