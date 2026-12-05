@@ -603,6 +603,13 @@ add_program_image(mmu_stray mmu_stray_main)
 add_program_image(mmu_stack mmu_stack_main)
 add_program_image(mmu_io mmu_io_main)
 
+# The gate of the isolation of 3.0 (`make x86-isolation-smoke`): one program
+# writes a word at a fixed address in its own space and stays alive, the other
+# reads the same address and must not see the word - the page fault is the
+# proof that the two programs have two page tables.
+add_program_image(iso_a iso_a_main)
+add_program_image(iso_b iso_b_main)
+
 # The fork of a program of 64 MiB (ADR 0057): the pages are shared and not
 # copied, the child writes four of them, the parent reads the old ones, and
 # the port's line carries the count of the shared pages and the time of the
