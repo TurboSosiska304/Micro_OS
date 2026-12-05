@@ -1024,27 +1024,32 @@ static void test_virtual_eeprom_garbage_after_access(void)
     struct wifi_8265_bringup brought;
     struct iwl8265_wait_io io = {v_wait_read, v_wait_write, v_wait_ticks, &v, v_wait_us};
     k_size_t fw_size;
+    int rc;
 
-    ktest_begin("wifi: EEPROM 0x555555d5 after APM is garbage, not firmware API 0");
+    ktest_begin("wifi: floating EEPROM/OTP does not block firmware load (NVM after ALIVE)");
 
     v_reset(&v);
     v_answer_garbage(&v);
     v_ops(&v, &ops);
     memset(&sm, 0, sizeof(sm));
 
-    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_IO);
-    KT_CHECK_STR_EQ(brought.reason, "5/5 identity: HW_REV 0x000024fd HW_IF 0x00480000 EEPROM "
-                                    "0x555555d5, expected live words (not 0/ff/55)");
+    /* HW_REV/HW_IF_CONFIG are sane; EEPROM/OTP float (0x555555d5) on 8265
+     * before firmware ALIVE. Bring-up must succeed and record the fact. */
+    KT_CHECK_INT_EQ(wifi_8265_bringup(&io, &brought), KERR_NONE);
     KT_CHECK((brought.steps & WIFI_8265_STEP_APM) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_RESET) != 0u);
     KT_CHECK((brought.steps & WIFI_8265_STEP_READY) != 0u);
-    KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) == 0u);
+    KT_CHECK((brought.steps & WIFI_8265_STEP_EEPROM) != 0u);
+    KT_CHECK_INT_EQ(brought.hw_rev, 0x000024fdu);
+    KT_CHECK(iwl8265_garbage_word(brought.eeprom));
 
+    /* Firmware load must not be gated on EEPROM status words. */
     fw_size = make_runtime_fw(g_fw_buf, 36u);
-    KT_CHECK_INT_EQ(sm_start(&sm, &v, &ops, g_fw_buf, fw_size), -1);
-    KT_CHECK_INT_EQ(sm.state, IWL_SM_FAILED);
-    KT_CHECK_INT_EQ(v.dma_chunks, 0u);
-    (void)fw_size;
+    rc = sm_start(&sm, &v, &ops, g_fw_buf, fw_size);
+    KT_CHECK_INT_EQ(rc, 0);
+    KT_CHECK_INT_EQ(sm.state, IWL_SM_READY);
+    KT_CHECK(v.alive_posted);
+    KT_CHECK(v.dma_chunks > 0u);
 }
 
 /*

@@ -326,8 +326,7 @@ const char *port_x86_64_wifi_format(char *buf, k_size_t size)
                         (unsigned)g_firmware.api, (unsigned)g_firmware.build, g_firmware.version,
                         (unsigned)g_firmware_file.size, (unsigned)g_firmware_crc);
     } else {
-        n = wifi_append(buf, size, n,
-                        "wifi: firmware not read; no validated card to load it into\n");
+        n = wifi_append(buf, size, n, "wifi: firmware not loaded\n");
     }
 
     wifi_append(buf, size, n, "wifi: state %s, module %s, %s\n", wifi_8265_phase_name(state->phase),

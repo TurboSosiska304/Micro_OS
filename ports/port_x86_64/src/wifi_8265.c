@@ -900,25 +900,32 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     out->otp_gp = io->read(IWL8265_CSR_OTP_GP_REG, io->opaque);
     out->gp_cntrl = value;
 
-    if (iwl8265_garbage_word(out->hw_rev) || iwl8265_garbage_word(out->hw_if_config) ||
-        iwl8265_garbage_word(out->eeprom) || iwl8265_garbage_word(out->eeprom_gp) ||
-        iwl8265_garbage_word(out->otp_gp)) {
-        kerror("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x, EEPROM 0x%08x, EEPROM_GP 0x%08x, "
-               "OTP_GP 0x%08x after MAC access",
-               (unsigned)out->hw_rev, (unsigned)out->hw_if_config, (unsigned)out->eeprom,
-               (unsigned)out->eeprom_gp, (unsigned)out->otp_gp);
+    /* HW_REV/HW_IF_CONFIG identify the card. EEPROM/OTP status words are a
+     * fact only: on 8265 they can float (0x555555d5) before firmware ALIVE and
+     * the real NVM/MAC comes from firmware, so they must not block loading. */
+    if (iwl8265_garbage_word(out->hw_rev) || iwl8265_garbage_word(out->hw_if_config)) {
+        kerror("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x after MAC access (floating bus)",
+               (unsigned)out->hw_rev, (unsigned)out->hw_if_config);
         wifi_8265_bringup_reasonf(out,
-                                  "5/5 identity: HW_REV 0x%08x HW_IF 0x%08x EEPROM 0x%08x, "
+                                  "5/5 identity: HW_REV 0x%08x HW_IF 0x%08x, "
                                   "expected live words (not 0/ff/55)",
-                                  (unsigned)out->hw_rev, (unsigned)out->hw_if_config,
-                                  (unsigned)out->eeprom);
+                                  (unsigned)out->hw_rev, (unsigned)out->hw_if_config);
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
 
     out->steps |= WIFI_8265_STEP_EEPROM;
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x, OTP_GP 0x%08x",
-         (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->otp_gp);
+    if (iwl8265_garbage_word(out->eeprom) || iwl8265_garbage_word(out->eeprom_gp) ||
+        iwl8265_garbage_word(out->otp_gp)) {
+        klog(K_LOG_LEVEL_INFO,
+             "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x/0x%08x OTP_GP 0x%08x "
+             "(floating status, NVM after ALIVE)",
+             (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->eeprom_gp,
+             (unsigned)out->otp_gp);
+    } else {
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x, OTP_GP 0x%08x",
+             (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->otp_gp);
+    }
 
     /* Clear the wake bit only once every register the card had to answer has
      * been read; iwl-csr.h warns that the NVM words need the device awake. */
