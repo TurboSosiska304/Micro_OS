@@ -28,6 +28,12 @@ The installer of a person | `x86-installer-smoke`, `x86_install_smoke`, `x86_ins
 
 ## 3.1 — the update (the debts and the proof)
 
+**Priority of the owner (5 December 2026):** the release is about **the strong
+libc** and **`pkg` with a checked signature**. Both are the requirement, with a
+gate each. The debts are closed **when the chance comes** - they are not a
+promise of this release any more and they never block it.
+
+
 The release of a system that can be trusted to change itself.
 
 * **The eight debts of `docs/plan-debts-3.0.md`** (D3 permissions on the way
