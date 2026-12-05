@@ -83,7 +83,7 @@ jobs:
         # host tool of the tree and an ext2 volume by mke2fs, and the ext2
         # image carries a FAT32 volume as its second partition (ADR 0027).
         # OVMF boots the stick gate of a UEFI machine.
-        run: sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 e2fsprogs dosfstools ovmf clang lld
+        run: sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 e2fsprogs dosfstools mtools ovmf clang lld
 
       - name: the kernel boots on x86-64
         run: make x86-smoke
