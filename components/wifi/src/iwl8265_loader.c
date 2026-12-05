@@ -479,6 +479,12 @@ static int wait_alive(const struct wifi_iwl8265_load_ops *ops, const k_u8_t *rbd
                 alive->umac_minor = get_le32(packet + 48u);
                 alive->scd_base = get_le32(packet + 36u);
                 alive->valid = true;
+                /* Linux names (dmesg-watch.txt 1759.400844-1759.400860). */
+                klog(K_LOG_LEVEL_INFO, "wifi: alive Alive interrupt / UCODE_ALIVE_NTFY");
+                klog(K_LOG_LEVEL_INFO, "wifi: alive Alive ucode status 0x%04x",
+                     (unsigned)alive->status);
+                klog(K_LOG_LEVEL_INFO, "wifi: alive UMAC version: Major - 0x%x, Minor - 0x%x",
+                     (unsigned)alive->umac_major, (unsigned)alive->umac_minor);
             }
             *read_index = (*read_index + 1u) & 255u;
             ops->write_prph(ops->context, IWL_PRPH_RFH_Q0_FRBDCB_WIDX_TRG, *read_index);

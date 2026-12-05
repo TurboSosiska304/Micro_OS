@@ -430,12 +430,31 @@ static int wifi_start(bool confirmed)
     }
 
     wifi_state_set(WIFI_8265_PHASE_ALIVE, "alive notification received");
-    wifi_state_set(WIFI_8265_PHASE_READY, "transport ready, no radio backend");
-    wifi_set_kmod(KMOD_DEGRADED, "firmware alive; no scan/association backend");
-    kshell_printf("wifi: ALIVE status 0x%04x, LMAC %u.%u, UMAC %u.%u, SCD 0x%08x\n",
+    kshell_printf("wifi: alive Alive ucode status 0x%04x, LMAC %u.%u, UMAC %u.%u\n",
                   (unsigned)g_alive.status, (unsigned)g_alive.lmac_major,
                   (unsigned)g_alive.lmac_minor, (unsigned)g_alive.umac_major,
-                  (unsigned)g_alive.umac_minor, (unsigned)g_alive.scd_base);
+                  (unsigned)g_alive.umac_minor);
+
+    /*
+     * Linux sequence after ALIVE (dmesg-watch.txt 1759.472294..1759.516766):
+     * apm_stop ("Stop card, put in low power state", "stop master") then
+     * apm_init + apm_config restart before the next firmware stage. We follow
+     * the same stop->init->config order so the log matches Linux line by line.
+     * The single-stage runtime load is already done, so after restart the card
+     * is back in a powered, no-firmware state (the honest state).
+     */
+    wifi_8265_apm_stop();
+    rc = wifi_8265_apm_restart();
+    if (rc != 0) {
+        wifi_state_set(WIFI_8265_PHASE_FAILED, "apm_restart after ALIVE failed");
+        wifi_set_kmod(KMOD_FAIL, "apm restart after ALIVE failed");
+        kshell_printf("wifi: apm_stop/apm_init restart after ALIVE failed\n");
+        return KSHELL_ERROR;
+    }
+    wifi_state_set(WIFI_8265_PHASE_POWER_UP, "apm restart after ALIVE (stop->init->config)");
+    wifi_set_kmod(KMOD_DEGRADED, "alive seen; restarted after ALIVE (no 2nd-stage load)");
+    kshell_printf("wifi: apm_stop -> apm_init/apm_config after ALIVE (restart), SCD 0x%08x\n",
+                  (unsigned)g_alive.scd_base);
     return KSHELL_OK;
 }
 
