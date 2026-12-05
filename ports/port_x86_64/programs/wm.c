@@ -149,6 +149,10 @@ struct wm_app {
      * has sent the damage of a frame. */
     bool first_frame;
 
+    /* The program exited before it drew. The window stays with an error title
+     * so the failure is visible on the desktop, not only on the serial log. */
+    bool dead;
+
     unsigned char inbox[WM_MESSAGE_BYTES];
     unsigned inbox_bytes;
 };
@@ -2567,17 +2571,43 @@ static void desktop_open(void)
 }
 
 /* The children that are gone: a window whose program exited without saying
- * so is a window of the server that is not there any more. */
+ * so is a window of the server that is not there any more. A window that
+ * never drew a frame keeps its rectangle with an error title, so the user
+ * sees why it did not open instead of an empty flash. */
 static void children_reap(void)
 {
     for (int index = 0; index < WM_APPS; index++) {
         int status = 0;
+        struct wm_app *app = &g_apps[index];
 
-        if (!g_apps[index].used) {
+        if (!app->used || app->dead || app->pid <= 0) {
             continue;
         }
 
-        if (waitpid((int)g_apps[index].pid, &status, KSYS_WNOHANG) == (int)g_apps[index].pid) {
+        if (waitpid((int)app->pid, &status, KSYS_WNOHANG) == (int)app->pid) {
+            if (!app->first_frame) {
+                char line[160];
+                int n = snprintf(line, sizeof(line), "wm: %s exited before drawing (status %d)\n",
+                                 app->title[0] != '\0' ? app->title : "window", status);
+                if (n > 0) {
+                    (void)write(ULIBC_STDOUT, line, (size_t)n);
+                }
+
+                (void)snprintf(app->title, sizeof(app->title), "%s: exit %d",
+                               app->title[0] != '\0' ? app->title : "app", status);
+                {
+                    int model = ui_screen_find(&g_model, app->id);
+                    if (model != UI_WINDOW_NONE) {
+                        (void)snprintf(g_model.windows[model].title,
+                                       sizeof(g_model.windows[model].title), "%s", app->title);
+                    }
+                }
+                app_damage_window(app);
+                damage_add(0, panel_top(), g_width, WM_PANEL_HEIGHT);
+                app->pid = 0;
+                app->dead = true;
+                continue;
+            }
             app_remove(index);
         }
     }

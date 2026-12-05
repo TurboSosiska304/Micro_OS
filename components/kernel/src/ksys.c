@@ -2172,16 +2172,15 @@ static k_ssize_t sys_fork(ksys_arg_t a0, ksys_arg_t a1, ksys_arg_t a2, ksys_arg_
         return 0;
     }
 
-    /* The name of the child is the name of the parent with a mark. */
+    /* The child keeps the parent's name; the PID tells them apart. */
     {
         k_size_t len = strlen(self->name);
 
-        if (len + 2 > sizeof(name)) {
-            len = sizeof(name) - 2;
+        if (len >= sizeof(name)) {
+            len = sizeof(name) - 1u;
         }
         memcpy(name, self->name, len);
-        name[len] = '\'';
-        name[len + 1] = '\0';
+        name[len] = '\0';
     }
 
     /*

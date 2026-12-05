@@ -105,6 +105,9 @@ static void test_procfs(void)
     KT_CHECK(rc > 0);
     KT_CHECK(strstr(buffer, "PPID") != NULL);
     KT_CHECK(strstr(buffer, "NAME") != NULL);
+    /* Task names are plain identifiers; a quote means the fork name mark
+     * or a corrupted NUL terminator leaked into the output. */
+    KT_CHECK(strchr(buffer, '\'') == NULL);
 
     /* The ring of the log is a file too, and the line the test just wrote is
      * in it: that is what `dmesg` of the machine reads. The buffer is the one

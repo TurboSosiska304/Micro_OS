@@ -44,6 +44,7 @@ static bool g_active;
 static bool g_ram;
 static bool g_flushing;
 static bool g_suspended;
+static bool g_flush_error_reported;
 static k_u64_t g_last_flush_ms;
 
 static int pending_buffers_alloc(void)
@@ -428,6 +429,7 @@ int k_logfile_start(const char *boot, k_size_t boot_size, bool storage)
     bool root_ro = !root_is_writable();
     bool disk = false;
     int rc;
+    int disk_rc = 0;
 
     if (g_active) {
         k_logfile_stop();
@@ -436,6 +438,7 @@ int k_logfile_start(const char *boot, k_size_t boot_size, bool storage)
     pending_clear();
     g_last_flush_ms = k_sched_uptime_ms();
     g_ram = false;
+    g_flush_error_reported = false;
 
     rc = pending_buffers_alloc();
     if (rc != 0) {
@@ -446,7 +449,12 @@ int k_logfile_start(const char *boot, k_size_t boot_size, bool storage)
         boot_size = 0;
     }
 
-    if (storage && !root_ro) {
+    /*
+     * Try the volume even when the root is read-only: a live system keeps the
+     * root immutable and redirects /etc to the persistence volume, so the path
+     * is writable while the root mount is not. The VFS makes that decision.
+     */
+    if (storage) {
         rc = vfs_mkdir_p("/etc");
         if (rc == 0) {
             rc = file_replace_boot(boot, boot_size);
@@ -454,6 +462,7 @@ int k_logfile_start(const char *boot, k_size_t boot_size, bool storage)
         if (rc == 0) {
             rc = file_append(K_LOGFILE_RUN_PATH, K_LOGFILE_RUN_PREVIOUS_PATH, "", 0);
         }
+        disk_rc = rc;
         disk = rc == 0;
     }
 
@@ -474,12 +483,24 @@ int k_logfile_start(const char *boot, k_size_t boot_size, bool storage)
     g_active = true;
 
     if (g_ram) {
-        char line[128];
-        const char *reason = !storage
-                                 ? "there is no append volume"
-                                 : (root_ro ? "the root is read-only" : "/etc cannot be written");
-        int len = snprintf(line, sizeof(line), "log: %s, %s and %s are in RAM\n", reason,
+        char line[192];
+        const char *reason = !storage ? "there is no append volume" : vfs_strerror(disk_rc);
+        int len;
+
+        if (storage) {
+            if (root_ro) {
+                len = snprintf(line, sizeof(line),
+                               "log: the root is read-only, %s and %s are in RAM (%s)\n",
+                               K_LOGFILE_BOOT_PATH, K_LOGFILE_RUN_PATH, reason);
+            } else {
+                len =
+                    snprintf(line, sizeof(line), "log: %s and %s are in RAM (could not open: %s)\n",
+                             K_LOGFILE_BOOT_PATH, K_LOGFILE_RUN_PATH, reason);
+            }
+        } else {
+            len = snprintf(line, sizeof(line), "log: %s, %s and %s are in RAM\n", reason,
                            K_LOGFILE_BOOT_PATH, K_LOGFILE_RUN_PATH);
+        }
 
         if (len > 0) {
             k_size_t used = (k_size_t)len < sizeof(line) ? (k_size_t)len : sizeof(line) - 1u;
@@ -488,10 +509,14 @@ int k_logfile_start(const char *boot, k_size_t boot_size, bool storage)
             k_console_write(line, used);
         }
     } else {
-        static const char line[] =
-            "log: " K_LOGFILE_BOOT_PATH " and " K_LOGFILE_RUN_PATH " are on the root volume\n";
+        char line[160];
+        const char *where = root_ro ? "persistence" : "root volume";
+        int len = snprintf(line, sizeof(line), "log: %s and %s are on the %s\n",
+                           K_LOGFILE_BOOT_PATH, K_LOGFILE_RUN_PATH, where);
 
-        k_console_write(line, sizeof(line) - 1u);
+        if (len > 0) {
+            k_console_write(line, (k_size_t)len);
+        }
     }
 
     return 0;
@@ -680,13 +705,18 @@ void k_logfile_resume(void)
 void k_logfile_tick(void)
 {
     k_u64_t now = k_sched_uptime_ms();
+    int rc;
 
     if (k_logfile_pending() == 0 || now - g_last_flush_ms < K_LOGFILE_FLUSH_MS) {
         return;
     }
 
     g_last_flush_ms = now;
-    (void)flush_pending();
+    rc = flush_pending();
+    if (rc != 0 && !g_flush_error_reported) {
+        g_flush_error_reported = true;
+        kerror("log: the console log could not be written (%s)", vfs_strerror(rc));
+    }
 }
 
 void k_logfile_stop(void)
@@ -698,6 +728,7 @@ void k_logfile_stop(void)
     k_port_enter_critical();
     g_active = false;
     g_ram = false;
+    g_flush_error_reported = false;
     pending_clear();
     k_port_exit_critical();
 

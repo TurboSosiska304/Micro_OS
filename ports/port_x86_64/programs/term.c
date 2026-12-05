@@ -473,7 +473,15 @@ static void command_run(const char *line)
         }
 
         wm_message_spawn(&message, command);
-        (void)write(WM_FD_REQUESTS, &message, sizeof(message));
+        if (write(WM_FD_REQUESTS, &message, sizeof(message)) == (long)sizeof(message)) {
+            char line[WM_TITLE_MAX + 32];
+            int n = snprintf(line, sizeof(line), "term: opened %s in a window\n", command);
+            if (n > 0) {
+                (void)write(ULIBC_STDOUT, line, (size_t)n);
+            }
+        } else {
+            print_line("term: could not ask the window server");
+        }
         return;
     }
 
