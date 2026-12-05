@@ -489,6 +489,9 @@ static int shell_dir_next(struct shell_dir *dir, const char *path, struct vfs_di
 
                 if (dir->at < dir->count) {
                     *entry = dir->chunk[dir->at++];
+                    if (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0) {
+                        continue;
+                    }
                     shell_dir_note_mount(dir, path, entry->name);
                     return 1;
                 }
@@ -519,13 +522,15 @@ static int shell_dir_next(struct shell_dir *dir, const char *path, struct vfs_di
                 dir->done = true;
                 return rc;
             }
-            if (dir->fallback_index >= count) {
-                dir->done = true;
-            } else {
+            while (dir->fallback_index < count) {
                 *entry = list[dir->fallback_index++];
+                if (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0) {
+                    continue;
+                }
                 shell_dir_note_mount(dir, path, entry->name);
                 return 1;
             }
+            dir->done = true;
         }
     }
 

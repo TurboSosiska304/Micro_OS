@@ -1716,13 +1716,19 @@ static void test_directory_descriptor(void)
     /* One entry at a time: the position is the one of the open file. */
     KT_CHECK_INT_EQ(mfs_readdir(&file, entries, 1, &count), MFS_OK);
     KT_CHECK_INT_EQ(count, 1);
-    KT_CHECK_STR_EQ(entries[0].name, "etc");
+    KT_CHECK_STR_EQ(entries[0].name, ".");
     KT_CHECK_INT_EQ(entries[0].type & MFS_INODE_DIR, MFS_INODE_DIR);
 
-    KT_CHECK_INT_EQ(mfs_readdir(&file, entries, 8, &count), MFS_OK);
+    KT_CHECK_INT_EQ(mfs_readdir(&file, entries, 1, &count), MFS_OK);
     KT_CHECK_INT_EQ(count, 1);
-    KT_CHECK_STR_EQ(entries[0].name, "readme");
-    KT_CHECK_INT_EQ(entries[0].type & MFS_INODE_DIR, 0);
+    KT_CHECK_STR_EQ(entries[0].name, "..");
+
+    KT_CHECK_INT_EQ(mfs_readdir(&file, entries, 8, &count), MFS_OK);
+    KT_CHECK_INT_EQ(count, 2);
+    KT_CHECK_STR_EQ(entries[0].name, "etc");
+    KT_CHECK_INT_EQ(entries[0].type & MFS_INODE_DIR, MFS_INODE_DIR);
+    KT_CHECK_STR_EQ(entries[1].name, "readme");
+    KT_CHECK_INT_EQ(entries[1].type & MFS_INODE_DIR, 0);
 
     /* The end of the directory is an empty answer, not an error. */
     KT_CHECK_INT_EQ(mfs_readdir(&file, entries, 8, &count), MFS_OK);

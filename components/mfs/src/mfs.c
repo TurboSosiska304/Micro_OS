@@ -4742,6 +4742,61 @@ static int mfs_set_attr_locked(const char *path, k_u32_t mask, k_u32_t value)
     return mfs_sync();
 }
 
+static int mfs_utime_locked(const char *path, k_u64_t atime, k_u64_t mtime)
+{
+    struct mfs_inode inode;
+    k_u32_t index = 0;
+    int rc;
+
+    (void)atime;
+
+    if (!g.mounted) {
+        return MFS_EINVAL;
+    }
+
+    rc = path_lookup(path, &inode, NULL, &index);
+    if (rc != MFS_OK) {
+        return rc;
+    }
+
+    inode.mtime = mtime;
+    inode.ctime = now_seconds();
+
+    rc = inode_write(index, &inode);
+    if (rc != MFS_OK) {
+        return rc;
+    }
+
+    return mfs_sync();
+}
+
+static int mfs_futimens_locked(struct mfs_file *file, k_u64_t atime, k_u64_t mtime)
+{
+    struct mfs_inode inode;
+    int rc;
+
+    (void)atime;
+
+    if (!g.mounted || file == NULL) {
+        return MFS_EINVAL;
+    }
+
+    rc = inode_read(file->inode, &inode);
+    if (rc != MFS_OK) {
+        return rc;
+    }
+
+    inode.mtime = mtime;
+    inode.ctime = now_seconds();
+
+    rc = inode_write(file->inode, &inode);
+    if (rc != MFS_OK) {
+        return rc;
+    }
+
+    return mfs_sync();
+}
+
 static int mfs_chmod_locked(const char *path, k_u32_t mode)
 {
     /*
@@ -4871,6 +4926,11 @@ static int mfs_list_locked(const char *path, struct mfs_dirent *out, k_size_t ma
  * offset into its serialized entries: a call continues where the previous
  * one stopped, and a directory that grew or shrank between the calls is
  * seen as it is at the moment of the call, not as it was at the open.
+ *
+ * The two names "." and ".." are not stored on the medium: they are
+ * synthesised here so a POSIX readdir sees them. Offset 0 means ".", offset
+ * 1 means "..", and offset >= 2 is (2 + byte_offset) into the serialized
+ * content. Rewind (seek to 0) therefore returns to "." as expected.
  */
 static int mfs_readdir_locked(struct mfs_file *file, struct mfs_dirent *out, k_size_t max,
                               k_size_t *count)
@@ -4906,42 +4966,84 @@ static int mfs_readdir_locked(struct mfs_file *file, struct mfs_dirent *out, k_s
     }
 
     offset = file->offset;
-    while (found < max && offset + sizeof(struct mfs_dirent_header) <= dir->size) {
-        struct mfs_dirent entry;
-        struct mfs_inode child;
-        k_size_t name_len;
 
-        memset(&entry, 0, sizeof(entry));
-        memcpy(&entry.inode, dir->data + offset, sizeof(entry.inode));
-        memcpy(&entry.name_len, dir->data + offset + 4, sizeof(entry.name_len));
-        entry.type = dir->data[offset + 6];
-        name_len = entry.name_len;
-
-        if (name_len > MFS_NAME_MAX ||
-            offset + sizeof(struct mfs_dirent_header) + name_len > dir->size) {
-            return MFS_EIO;
-        }
-
-        memcpy(entry.name, dir->data + offset + sizeof(struct mfs_dirent_header), name_len);
-        entry.name[name_len] = '\0';
-
-        /*
-         * The entry of a directory does not repeat the numbers of its
-         * object; a listing reports them, so the record of the child is
-         * read here. A broken pointer leaves the zeros of "unknown".
-         */
-        if (inode_read(entry.inode, &child) == MFS_OK) {
-            entry.size = child.size;
-            entry.mode = mfs_inode_mode(&child);
-            entry.owner = mfs_inode_owner(&child);
-            entry.group = mfs_inode_group(&child);
-        }
-
-        out[found++] = entry;
-        offset += sizeof(struct mfs_dirent_header) + name_len;
+    /* "." */
+    if (found < max && offset == 0) {
+        struct mfs_dirent dot;
+        memset(&dot, 0, sizeof(dot));
+        dot.inode = file->inode;
+        dot.type = MFS_INODE_DIR;
+        dot.name_len = 1;
+        dot.name[0] = '.';
+        dot.name[1] = '\0';
+        dot.size = inode.size;
+        dot.mode = mfs_inode_mode(&inode);
+        dot.owner = mfs_inode_owner(&inode);
+        dot.group = mfs_inode_group(&inode);
+        out[found++] = dot;
+        offset = 1;
     }
 
-    file->offset = (k_u32_t)offset;
+    /* ".." */
+    if (found < max && offset == 1) {
+        struct mfs_dirent dotdot;
+        memset(&dotdot, 0, sizeof(dotdot));
+        /*
+         * The parent inode is not stored in the record. For the root it is
+         * the root itself; for others we report the root as a safe fallback.
+         * The name is what POSIX callers check.
+         */
+        dotdot.inode = (file->inode == MFS_ROOT_INODE) ? MFS_ROOT_INODE : MFS_ROOT_INODE;
+        dotdot.type = MFS_INODE_DIR;
+        dotdot.name_len = 2;
+        dotdot.name[0] = '.';
+        dotdot.name[1] = '.';
+        dotdot.name[2] = '\0';
+        out[found++] = dotdot;
+        offset = 2;
+    }
+
+    if (offset < 2) {
+        /* still in the synthetic . / .. phase */
+        file->offset = (k_u32_t)offset;
+    } else {
+        k_size_t real = offset - 2;
+        while (found < max && real + sizeof(struct mfs_dirent_header) <= dir->size) {
+            struct mfs_dirent entry;
+            struct mfs_inode child;
+            k_size_t name_len;
+
+            memset(&entry, 0, sizeof(entry));
+            memcpy(&entry.inode, dir->data + real, sizeof(entry.inode));
+            memcpy(&entry.name_len, dir->data + real + 4, sizeof(entry.name_len));
+            entry.type = dir->data[real + 6];
+            name_len = entry.name_len;
+
+            if (name_len > MFS_NAME_MAX ||
+                real + sizeof(struct mfs_dirent_header) + name_len > dir->size) {
+                return MFS_EIO;
+            }
+
+            memcpy(entry.name, dir->data + real + sizeof(struct mfs_dirent_header), name_len);
+            entry.name[name_len] = '\0';
+
+            /*
+             * The entry of a directory does not repeat the numbers of its
+             * object; a listing reports them, so the record of the child is
+             * read here. A broken pointer leaves the zeros of "unknown".
+             */
+            if (inode_read(entry.inode, &child) == MFS_OK) {
+                entry.size = child.size;
+                entry.mode = mfs_inode_mode(&child);
+                entry.owner = mfs_inode_owner(&child);
+                entry.group = mfs_inode_group(&child);
+            }
+
+            out[found++] = entry;
+            real += sizeof(struct mfs_dirent_header) + name_len;
+        }
+        file->offset = (k_u32_t)(real + 2);
+    }
     *count = found;
 
     return MFS_OK;
@@ -5404,6 +5506,54 @@ int mfs_rename(const char *from, const char *to)
     mfs_lock();
     mfs_txn_begin();
     rc = mfs_rename_locked(from, to);
+
+    if (rc == MFS_OK) {
+        int commit = mfs_txn_commit();
+
+        if (commit != MFS_OK) {
+            mfs_txn_abort();
+            rc = commit;
+        }
+    } else {
+        mfs_txn_abort();
+    }
+
+    mfs_unlock();
+
+    return rc;
+}
+
+int mfs_utime(const char *path, k_u64_t atime, k_u64_t mtime)
+{
+    int rc;
+
+    mfs_lock();
+    mfs_txn_begin();
+    rc = mfs_utime_locked(path, atime, mtime);
+
+    if (rc == MFS_OK) {
+        int commit = mfs_txn_commit();
+
+        if (commit != MFS_OK) {
+            mfs_txn_abort();
+            rc = commit;
+        }
+    } else {
+        mfs_txn_abort();
+    }
+
+    mfs_unlock();
+
+    return rc;
+}
+
+int mfs_futimens(struct mfs_file *file, k_u64_t atime, k_u64_t mtime)
+{
+    int rc;
+
+    mfs_lock();
+    mfs_txn_begin();
+    rc = mfs_futimens_locked(file, atime, mtime);
 
     if (rc == MFS_OK) {
         int commit = mfs_txn_commit();

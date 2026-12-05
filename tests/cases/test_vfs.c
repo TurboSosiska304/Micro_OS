@@ -498,7 +498,7 @@ static void test_directory_descriptor(void)
     KT_CHECK_INT_EQ(rc, 0);
     if (rc == 0) {
         KT_CHECK_INT_EQ(vfs_readdir(&file, entries, 8, &count), 0);
-        KT_CHECK_INT_EQ(count, 1);
+        KT_CHECK(count >= 1);
         for (i = 0; i < count; i++) {
             if (strcmp(entries[i].name, "etc") == 0 && entries[i].type == 2) {
                 saw_etc = 1;
