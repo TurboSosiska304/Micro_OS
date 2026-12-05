@@ -849,3 +849,15 @@ Gates: `x86-less-smoke` added (`tools/x86_less_smoke.py`, Makefile). Not run in
 this session because `/tmp/microos-qemu.lock` was held by another QEMU run;
 `less.mox` links (text 106464, data 53024, bss 548128). `x86-nano-smoke` not
 added (nano not ported).
+
+## fork-smoke hangs (2026-12-05)
+
+- `fork-smoke hangs: the shell answers nothing in 240 s`.
+- Reproduced on the base commit `9591bac1` (clean worktree, fresh build) and
+  on `fix/three` (same symptom), so it is not caused by the cd/ci/smoke fixes.
+- The gate was listed in `CI_TARGETS` but had no step in `ci.yml`, so the cloud
+  never ran it; it is kept out of `CI_TARGETS`/`ci.yml` until the hang is fixed,
+  otherwise the cloud would go red for a pre-existing defect.
+- Known: `make fork-smoke` builds the x86 image, then
+  `tools/x86_fork_smoke.py` times out waiting for the shell prompt (240 s).
+  Root cause not isolated here (needs boot-log capture / bisection).

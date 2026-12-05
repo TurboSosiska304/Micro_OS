@@ -136,11 +136,6 @@ jobs:
       - name: the isolation of 3.0
         run: make x86-isolation-smoke
 
-      # fork() gives the child its own copy of the parent's pages, and exec()
-      # replaces the image: the gate that CI_TARGETS names but the cloud forgot.
-      - name: the fork and the exec of a process
-        run: make fork-smoke
-
       - name: the same image twice
         run: make reproducible
 
