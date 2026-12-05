@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_heap_caps.h"
 #include "kernel/types.h"
 
 /*
@@ -125,11 +126,12 @@ static void display_view(struct fb_view *view)
 
 /*
  * The SPI DMA of the ESP32 cannot read from the PSRAM, so the framebuffer is
- * copied into this internal buffer in pieces. The buffer is in the internal
- * RAM because it is a static array.
+ * copied into this internal DMA-capable buffer in pieces. The buffer is
+ * allocated from the heap (not static DRAM) so it does not consume the fixed
+ * window of a program (ADR 0018).
  */
 #define LCD_CHUNK_SIZE 4092
-static uint8_t s_chunk[LCD_CHUNK_SIZE];
+static uint8_t *s_chunk;
 
 static void lcd_write_command(uint8_t cmd)
 {
@@ -251,7 +253,7 @@ static void lcd_flush(void)
     const k_size_t total = (k_size_t)LCD_WIDTH * LCD_HEIGHT * 2;
     k_size_t offset = 0;
 
-    if (s_fb == NULL) {
+    if (s_fb == NULL || s_chunk == NULL) {
         return;
     }
 
@@ -443,6 +445,14 @@ static int drv_display_init(void)
     if (gpio_config(&outputs) != ESP_OK) {
         kerror("display: cannot configure the GPIOs");
         return -1;
+    }
+
+    if (s_chunk == NULL) {
+        s_chunk = (uint8_t *)heap_caps_malloc(LCD_CHUNK_SIZE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+        if (s_chunk == NULL) {
+            kerror("display: cannot allocate the DMA chunk");
+            return -1;
+        }
     }
 
     gpio_set_level(PIN_LCD_CS, 1);

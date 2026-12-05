@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "esp_partition.h"
+#include "esp_heap_caps.h"
 #include "kernel/blockdev.h"
 #include "kernel/log.h"
 #include "kernel/types.h"
@@ -42,15 +43,18 @@ static const esp_partition_t *s_partition;
 
 /*
  * The erase sector that is being changed, kept in the memory so that the
- * writes of one sector cost a single erase. The buffer is not on the stack:
- * four kilobytes do not fit into the stack of a task.
+ * writes of one sector cost a single erase. The buffer lives in PSRAM: four
+ * kilobytes of static DRAM would steal room from the fixed window of a
+ * program (ADR 0018), and the PSRAM is up before the filesystem mounts.
  */
-static struct {
+struct flash_cache {
     k_u8_t data[FLASH_ERASE_SIZE];
     k_u32_t index;
     bool valid;
     bool dirty;
-} s_cache;
+};
+
+static struct flash_cache *s_cache;
 
 static bool flash_in_range(k_u32_t sector, k_size_t count)
 {
@@ -68,23 +72,23 @@ static bool flash_in_range(k_u32_t sector, k_size_t count)
 /* Write the cached erase sector back, erasing it first. */
 static int flash_flush(void)
 {
-    if (!s_cache.valid || !s_cache.dirty) {
+    if (s_cache == NULL || !s_cache->valid || !s_cache->dirty) {
         return 0;
     }
 
-    if (esp_partition_erase_range(s_partition, (size_t)s_cache.index * FLASH_ERASE_SIZE,
+    if (esp_partition_erase_range(s_partition, (size_t)s_cache->index * FLASH_ERASE_SIZE,
                                   FLASH_ERASE_SIZE) != ESP_OK) {
-        kerror("flash0: cannot erase the sector %u", (unsigned)s_cache.index);
+        kerror("flash0: cannot erase the sector %u", (unsigned)s_cache->index);
         return -1;
     }
 
-    if (esp_partition_write(s_partition, (size_t)s_cache.index * FLASH_ERASE_SIZE, s_cache.data,
+    if (esp_partition_write(s_partition, (size_t)s_cache->index * FLASH_ERASE_SIZE, s_cache->data,
                             FLASH_ERASE_SIZE) != ESP_OK) {
-        kerror("flash0: cannot write the sector %u", (unsigned)s_cache.index);
+        kerror("flash0: cannot write the sector %u", (unsigned)s_cache->index);
         return -1;
     }
 
-    s_cache.dirty = false;
+    s_cache->dirty = false;
 
     return 0;
 }
@@ -94,9 +98,13 @@ static int flash_read_one(k_u32_t sector, void *buf)
     size_t offset = (size_t)sector * FLASH_BLOCK_SIZE;
     size_t index = offset / FLASH_ERASE_SIZE;
 
+    if (s_cache == NULL) {
+        return -1;
+    }
+
     /* The cache is newer than the flash. */
-    if (s_cache.valid && s_cache.index == index) {
-        memcpy(buf, s_cache.data + offset % FLASH_ERASE_SIZE, FLASH_BLOCK_SIZE);
+    if (s_cache->valid && s_cache->index == index) {
+        memcpy(buf, s_cache->data + offset % FLASH_ERASE_SIZE, FLASH_BLOCK_SIZE);
         return 0;
     }
 
@@ -133,24 +141,28 @@ static int flash_write_one(k_u32_t sector, const void *buf)
     size_t offset = (size_t)sector * FLASH_BLOCK_SIZE;
     size_t index = offset / FLASH_ERASE_SIZE;
 
-    if (!s_cache.valid || s_cache.index != index) {
+    if (s_cache == NULL) {
+        return -1;
+    }
+
+    if (!s_cache->valid || s_cache->index != index) {
         /* Another sector: what the cache holds has to reach the flash. */
         if (flash_flush() != 0) {
             return -1;
         }
 
-        if (esp_partition_read(s_partition, index * FLASH_ERASE_SIZE, s_cache.data,
+        if (esp_partition_read(s_partition, index * FLASH_ERASE_SIZE, s_cache->data,
                                FLASH_ERASE_SIZE) != ESP_OK) {
             kerror("flash0: cannot read the sector %u", (unsigned)index);
             return -1;
         }
 
-        s_cache.index = (k_u32_t)index;
-        s_cache.valid = true;
+        s_cache->index = (k_u32_t)index;
+        s_cache->valid = true;
     }
 
-    memcpy(s_cache.data + offset % FLASH_ERASE_SIZE, buf, FLASH_BLOCK_SIZE);
-    s_cache.dirty = true;
+    memcpy(s_cache->data + offset % FLASH_ERASE_SIZE, buf, FLASH_BLOCK_SIZE);
+    s_cache->dirty = true;
 
     return 0;
 }
@@ -207,10 +219,10 @@ static int flash_erase(void *ctx, k_u32_t sector, k_size_t count)
     }
 
     /* What the cache held is gone: the next read has to go to the flash. */
-    if (s_cache.valid && (size_t)s_cache.index * FLASH_ERASE_SIZE < offset + size &&
-        offset < ((size_t)s_cache.index + 1u) * FLASH_ERASE_SIZE) {
-        s_cache.valid = false;
-        s_cache.dirty = false;
+    if (s_cache->valid && (size_t)s_cache->index * FLASH_ERASE_SIZE < offset + size &&
+        offset < ((size_t)s_cache->index + 1u) * FLASH_ERASE_SIZE) {
+        s_cache->valid = false;
+        s_cache->dirty = false;
     }
 
     return 0;
@@ -239,6 +251,19 @@ void port_esp32_blockdev_init(void)
     if (s_partition == NULL) {
         kerror("flash0: the partition '%s' is not found", FLASH_PARTITION_LABEL);
         return;
+    }
+
+    if (s_cache == NULL) {
+        s_cache = (struct flash_cache *)heap_caps_calloc(1, sizeof(*s_cache),
+                                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_cache == NULL) {
+            s_cache = (struct flash_cache *)heap_caps_calloc(1, sizeof(*s_cache),
+                                                             MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        }
+        if (s_cache == NULL) {
+            kerror("flash0: cannot allocate the sector cache");
+            return;
+        }
     }
 
     if (s_partition->size % FLASH_BLOCK_SIZE != 0) {
