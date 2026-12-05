@@ -1353,6 +1353,17 @@ add_libc_program(procs
     DEFINES ULIBC_HEAP_SIZE=65536u
 )
 
+# The POSIX behaviour gate (3.1 #1): stat/fstat, utime/futimens, opendir/
+# readdir/closedir, glob, mmap/msync, printf formats, strerror. Not a user
+# command - a test program the smoke gate runs.
+add_libc_program(posixtest
+    MAIN "${PROGRAM_DIR}/posixtest.c"
+    SOURCES ${SBASE_LIBC_SOURCES}
+            "${LIBC_USER_DIR}/src/glob.c"
+            "${LIBC_USER_DIR}/src/unsupported.c"
+    DEFINES ULIBC_HEAP_SIZE=65536u
+)
+
 # The state of the floating point unit at a switch of a task (docs/debts.md,
 # K9): three tasks compute in `double` at once and each of them prints the
 # numbers of its own registers. FLOAT is the difference from `procs`: the
