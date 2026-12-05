@@ -397,16 +397,17 @@ int port_x86_64_acpi_off(void)
             pm1b_before = port_inw(pm1b);
         }
 
-        kinfo("acpi: PM1a_CNT port=0x%x value=0x%x (SCI_EN=%u) PM1b_CNT port=0x%x",
-              (unsigned)pm1a, (unsigned)pm1a_before,
-              (unsigned)(pm1a_before & PORT_X86_64_ACPI_PM1_SCI_EN), (unsigned)pm1b);
+        kinfo("acpi: PM1a_CNT port=0x%x value=0x%x (SCI_EN=%u) PM1b_CNT port=0x%x", (unsigned)pm1a,
+              (unsigned)pm1a_before, (unsigned)(pm1a_before & PORT_X86_64_ACPI_PM1_SCI_EN),
+              (unsigned)pm1b);
         if (pm1b != 0u) {
             kinfo("acpi: PM1b_CNT before=0x%x (SCI_EN=%u)", (unsigned)pm1b_before,
                   (unsigned)(pm1b_before & PORT_X86_64_ACPI_PM1_SCI_EN));
         }
         kinfo("acpi: SMI_CMD=0x%x ACPI_ENABLE=0x%x ACPI_DISABLE=0x%x", (unsigned)fadt_smi_cmd(),
               (unsigned)fadt_acpi_enable(), (unsigned)fadt_acpi_disable());
-        kinfo("acpi: SLP_TYP source=%s typ_a=%u typ_b=%u", source, (unsigned)typ_a, (unsigned)typ_b);
+        kinfo("acpi: SLP_TYP source=%s typ_a=%u typ_b=%u", source, (unsigned)typ_a,
+              (unsigned)typ_b);
 
         (void)acpi_try_enable(pm1a);
 
@@ -694,8 +695,9 @@ int port_x86_64_acpi_dump(void)
         kinfo("acpi: SMI_CMD=0x%x ACPI_ENABLE=0x%x ACPI_DISABLE=0x%x", (unsigned)smi_cmd,
               (unsigned)acpi_enable, (unsigned)acpi_disable);
         if (pm1a_cnt_port != 0u) {
-            kinfo("acpi: SCI_EN=%u (PM1a_CNT port=0x%x value=0x%x)", (unsigned)(pm1a_val & PORT_X86_64_ACPI_PM1_SCI_EN),
-                  (unsigned)pm1a_cnt_port, (unsigned)pm1a_val);
+            kinfo("acpi: SCI_EN=%u (PM1a_CNT port=0x%x value=0x%x)",
+                  (unsigned)(pm1a_val & PORT_X86_64_ACPI_PM1_SCI_EN), (unsigned)pm1a_cnt_port,
+                  (unsigned)pm1a_val);
         } else {
             kinfo("acpi: SCI_EN=unknown (PM1a_CNT port unavailable)");
         }
@@ -761,7 +763,8 @@ int port_x86_64_acpi_dump(void)
                 src = "DSDT \\_S5";
             }
             word = port_x86_64_acpi_pm1_s5_value_typ(0u, typ);
-            kinfo("acpi: S5 write: value=0x%x (typ=%u, en=1), %s", (unsigned)word, (unsigned)typ, src);
+            kinfo("acpi: S5 write: value=0x%x (typ=%u, en=1), %s", (unsigned)word, (unsigned)typ,
+                  src);
             kinfo("acpi: SLP_TYP source=%s typ_a=%u", src, (unsigned)typ);
         } else {
             kinfo("acpi: S5 port refused: st=%d addr=0x%x", st, (unsigned)address);
