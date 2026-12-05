@@ -208,6 +208,11 @@ def run(args) -> list:
         expect("the volume is consistent before the shutdown", "the volume is consistent" in block,
                block)
 
+        block = first.run("acpi")
+        expect("acpi prints SCI_EN", "SCI_EN=" in block, block[-600:])
+        expect("acpi prints SMI_CMD", "SMI_CMD=" in block and "ACPI_ENABLE=" in block, block[-600:])
+        expect("acpi prints SLP_TYP source", "SLP_TYP" in block and "source=" in block, block[-600:])
+
         first.process.stdin.write(b"shutdown\n")
         first.process.stdin.flush()
 
@@ -227,6 +232,10 @@ def run(args) -> list:
         expect("the shutdown takes the power down (ACPI S5)",
                "x86-64: the power goes off" in transcript and "acpi" in transcript.lower(),
                transcript[-600:])
+        expect("the poweroff prints the ACPI sequence",
+               "SCI_EN=" in transcript and "S5 write[1]" in transcript and
+               "SMI_CMD=" in transcript and "SLP_TYP source=" in transcript,
+               transcript[-1000:])
         expect("QEMU leaves with a success", code == 0, f"the exit code was {code}")
     finally:
         first.close()
