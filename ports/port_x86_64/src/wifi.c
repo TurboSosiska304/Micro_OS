@@ -19,6 +19,7 @@
 #include "kernel/kmm.h"
 #include "kernel/kmod.h"
 #include "kernel/log.h"
+#include "kernel/version.h"
 #include "kshell/kshell.h"
 #include "libc/stdlib.h"
 #include "wifi/iwl8265_fw.h"
@@ -296,6 +297,8 @@ const char *port_x86_64_wifi_format(char *buf, k_size_t size)
     }
 
     buf[0] = '\0';
+    n = wifi_append(buf, size, n, "wifi: build %s (phase %s)\n", kernel_version(),
+                    wifi_8265_phase_name(state->phase));
     n = wifi_append(buf, size, n, "wifi: ID 8086:24fd rev %02x at %02x:%02x.%x\n",
                     (unsigned)state->revision, (unsigned)state->bus, (unsigned)state->slot,
                     (unsigned)state->function);
