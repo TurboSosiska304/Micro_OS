@@ -10,6 +10,28 @@ the MicroFS volume change by adding only.
 A release is the commit a tag names (`vX.Y.Z`); a tag with a dash
 (`vX.Y.Z-pre`) is a pre-release and must match `kernel_version()`.
 
+## [3.0.0] - 2026-12-05
+
+The boundary. A program cannot read the memory of the kernel or of another
+program, and the gate that proves it fails before the fix: `x86-isolation-smoke`
+is 17 of 17 - `iso_b` reads a known address of `iso_a`, takes a page fault with
+`EFAULT` (`vector 14 at 0x0000000010100000`), never prints the word of `iso_a`,
+and `iso_a` stays alive. The gate is not vacuous: with the kernel's CR3 in
+place of the space it goes red, 3 of 17.
+
+`mmu-smoke` is 53 of 53: writing the text, executing the stack, reaching the
+kernel and touching a page that is not there each end with `EFAULT` and the
+machine stays. Every program runs in its own address space with the pages it
+touches mapped from its file, and the window outside its regions is not there.
+`mmu-smoke` and `uefi-stick-smoke` run in the cloud now; both gates had been
+red or absent there and hid defects nobody could see.
+
+The installer refuses to write to the disk it booted from, refuses a foreign
+volume without `--erase`, and prints the plan before anything is written.
+
+MOX v2 - the loader, the v2 image and the removal of MOX1 - is the work of 3.1,
+as the owner decided: the versions are not bent to fit a feature.
+
 ## [2.9.0] - 2026-12-05
 
 The machine at rest. It goes to sleep, wakes at the hour it was given and

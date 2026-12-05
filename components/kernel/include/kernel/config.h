@@ -13,17 +13,17 @@
 #define KERNEL_NAME "MicroOS"
 #endif
 
-#define KERNEL_VERSION_MAJOR 2
-#define KERNEL_VERSION_MINOR 9
+#define KERNEL_VERSION_MAJOR 3
+#define KERNEL_VERSION_MINOR 0
 #define KERNEL_VERSION_PATCH 0
 
 /* A pre-release carries a suffix ("-rc1", "-pre") until the release drops it:
  * the tag is vX.Y.Z or vX.Y.Z-suffix, and the integrity check of a release
  * compares the three numbers with the tag. 2.0.0 has dropped it. */
-/* 2.8 is released: the network comes up with the machine, every service of it
- * runs without a command after the prompt, the desk starts at the boot and the
- * shell of the person has the commands of a machine. The candidate was
- * v2.8.0-rc1; the metal run of 1-2 December found what the emulator hid. */
+/* 3.0 is released: a program cannot read the memory of the kernel or of
+ * another program, and the gate that proves it fails before the fix (ADR
+ * 0007, ADR 0052). The table of syscalls, MOX1 and the volume do not change:
+ * the isolation is a promise of the map, not a format. */
 #define KERNEL_VERSION_SUFFIX ""
 
 /* Size of the in-kernel log ring buffer (number of retained messages). */
