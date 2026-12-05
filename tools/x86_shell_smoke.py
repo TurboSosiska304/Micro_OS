@@ -61,7 +61,7 @@ def main(argv: list) -> int:
         checks.append((name, bool(condition), detail))
 
     temporary = tempfile.NamedTemporaryFile(
-        prefix="microos-shell-smoke-", suffix=".img", dir="/tmp/opencode", delete=False
+        prefix="microos-shell-smoke-", suffix=".img", delete=False
     )
     image = temporary.name
     temporary.close()

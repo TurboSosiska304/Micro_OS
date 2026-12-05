@@ -127,7 +127,7 @@ def main(argv: list[str]) -> int:
         print("qemu-system-x86_64 is not installed", file=sys.stderr)
         return 2
 
-    workdir = tempfile.mkdtemp(prefix="microos-pkg-smoke-", dir="/tmp/opencode")
+    workdir = tempfile.mkdtemp(prefix="microos-pkg-smoke-")
     image = os.path.join(workdir, "pkg.img")
     try:
         build_image(build, mkfs, image, mox, sig, args.verbose)

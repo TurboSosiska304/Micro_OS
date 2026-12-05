@@ -59,7 +59,7 @@ class Machine:
         self.monitor = None
         self.transcript = b""
         prefix = "ramfs-iso-" if iso else "ramfs-stick-"
-        self.work = tempfile.mkdtemp(prefix=prefix, dir="/tmp/opencode")
+        self.work = tempfile.mkdtemp(prefix=prefix)
         self.serial_path = os.path.join(self.work, "serial.sock")
         self.monitor_path = os.path.join(self.work, "monitor.sock")
 
@@ -261,7 +261,7 @@ def main(argv: list[str]) -> int:
     else:
         # The gate drives the shell prompt; build a session=sh stick when the
         # source is the person's wm-default stick.
-        tmp_stick = tempfile.mkdtemp(prefix="ramfs-stick-", dir="/tmp/opencode")
+        tmp_stick = tempfile.mkdtemp(prefix="ramfs-stick-")
         stick = os.path.join(tmp_stick, "stick.img")
         cmd = [sys.executable, os.path.join(ROOT, "tools", "uefi_stick.py"),
                "--image", stick, "--build", args.build, "--mkfs", args.mkfs,

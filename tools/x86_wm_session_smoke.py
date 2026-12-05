@@ -46,7 +46,7 @@ class Machine:
         self.text = ""
 
     def open(self, timeout: float) -> None:
-        self.work = tempfile.mkdtemp(prefix="wm-session-", dir="/tmp/opencode")
+        self.work = tempfile.mkdtemp(prefix="wm-session-")
         self.serial_path = os.path.join(self.work, "serial.sock")
         self.monitor_path = os.path.join(self.work, "monitor.sock")
         cmd = [
@@ -198,7 +198,7 @@ def main() -> int:
             log(tail(detail))
         return bool(cond)
 
-    work = tempfile.mkdtemp(prefix="wm-smoke-", dir="/tmp/opencode")
+    work = tempfile.mkdtemp(prefix="wm-smoke-")
     t0 = time.monotonic()
     try:
         # Positive: session=wm boots to desktop.

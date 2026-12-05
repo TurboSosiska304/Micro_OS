@@ -136,7 +136,7 @@ def main(argv: list[str]) -> int:
         if detail and not cond:
             print(detail[:400])
 
-    workdir = tempfile.mkdtemp(prefix="microos-foreign-", dir="/tmp/opencode")
+    workdir = tempfile.mkdtemp(prefix="microos-foreign-")
     image = os.path.join(workdir, "foreign.img")
     try:
         kernel_hash_before = sha256(kernel_bin)

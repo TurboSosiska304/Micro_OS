@@ -191,7 +191,7 @@ def build_image(build: str, mkfs: str, image: str, files: dict[str, bytes],
                 dirs: list[str], verbose: bool) -> None:
     # Stage files into a temp dir and use x86_image.py --file / --dir.
     staged: list[str] = []
-    work = tempfile.mkdtemp(prefix="pkg-sign-stage-", dir="/tmp/opencode")
+    work = tempfile.mkdtemp(prefix="pkg-sign-stage-")
     try:
         cmd = [sys.executable, os.path.join(ROOT, "tools", "x86_image.py"),
                "--image", image, "--build", build, "--mkfs", mkfs]
@@ -252,7 +252,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     checks: list[tuple[str, bool, str]] = []
-    workdir = tempfile.mkdtemp(prefix="microos-pkg-sign-", dir="/tmp/opencode")
+    workdir = tempfile.mkdtemp(prefix="microos-pkg-sign-")
     image = os.path.join(workdir, "pkg-sign.img")
     try:
         helper = compile_helper(workdir, args.verbose)

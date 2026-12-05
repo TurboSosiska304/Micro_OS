@@ -103,7 +103,7 @@ class Machine:
         self.process: subprocess.Popen | None = None
         self.transcript = b""
         self.pending = b""
-        self.work = tempfile.mkdtemp(prefix="stick-smoke-", dir="/tmp/opencode")
+        self.work = tempfile.mkdtemp(prefix="stick-smoke-")
 
     def open(self, timeout: float) -> str:
         variables = os.path.join(self.work, "vars.fd")
@@ -336,7 +336,7 @@ def main(argv: list) -> int:
               file=sys.stderr)
         return 2
 
-    work = tempfile.mkdtemp(prefix="stick-gate-", dir="/tmp/opencode")
+    work = tempfile.mkdtemp(prefix="stick-gate-")
     stick = os.path.join(work, "stick.img")
     # The gate drives the shell prompt; the person's stick boots to wm. Build a
     # session=sh stick so the persistence checks stay the same.

@@ -380,7 +380,7 @@ def main(argv: list) -> int:
             failures += 1
             print(f"  FAIL {name}" + (f"  {detail}" if detail else ""))
 
-    with tempfile.TemporaryDirectory(prefix="uefi-stick-file-", dir="/tmp/opencode") as workdir:
+    with tempfile.TemporaryDirectory(prefix="uefi-stick-file-") as workdir:
         # Negative / probe: a stick without the file must not show it. This also
         # proves the gate can go red, and gives us the screen size.
         stick_no = os.path.join(workdir, "no-file.img")
