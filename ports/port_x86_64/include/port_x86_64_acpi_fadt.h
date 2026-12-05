@@ -47,6 +47,15 @@
 /* The length of a GAS. */
 #define PORT_X86_64_ACPI_GAS_LEN 12u
 
+/* SMI command port and the values that switch the chipset mode (ACPI 6.x, 5.2.9). */
+#define PORT_X86_64_ACPI_FADT_SMI_CMD 0x30u
+#define PORT_X86_64_ACPI_FADT_ACPI_ENABLE 0x34u
+#define PORT_X86_64_ACPI_FADT_ACPI_DISABLE 0x35u
+#define PORT_X86_64_ACPI_FADT_PM1_CNT_LEN 0x59u
+
+/* SCI_EN: bit 0 of PM1a_CNT / PM1b_CNT. When 0 the chipset is in legacy mode. */
+#define PORT_X86_64_ACPI_PM1_SCI_EN 0x0001u
+
 /* The result of reading a control block. */
 enum port_x86_64_acpi_pm1 {
     PORT_X86_64_ACPI_PM1_OK = 0,  /* a 16-bit I/O port, in *port_out */
