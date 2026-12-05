@@ -741,6 +741,7 @@ target_compile_definitions(microos_tests PRIVATE
     KTEST_GFX3D_RASTER_DIR="${CMAKE_SOURCE_DIR}/tests/corpus/gfx3d"
     KTEST_VBT="${CMAKE_SOURCE_DIR}/tests/corpus/i915_vbt.bin"
     KTEST_OPREGION="${CMAKE_SOURCE_DIR}/tests/corpus/i915_opregion.bin"
+    WIFI_FW_8265_PATH="${CMAKE_SOURCE_DIR}/tools/firmware/iwlwifi-8265/iwlwifi-8265-36.ucode"
 )
 
     # --- the library of a program, the pure part --------------------------

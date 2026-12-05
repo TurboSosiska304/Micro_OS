@@ -20,7 +20,11 @@
 #define WIFI_IWL8265_API_MIN 22
 #define WIFI_IWL8265_API_MAX 36
 
-/* The ver word of the header is major/minor/API/serial, in that order. */
+/*
+ * The ver word carries the API number. Real 8265 ucode files store it as the
+ * plain value (low byte, e.g. 36 for iwlwifi-8265-36.ucode); some layouts put
+ * it in bits 15:8 with a serial in the low byte. The parser accepts both.
+ */
 #define WIFI_IWL8265_VER_API_SHIFT 8u
 #define WIFI_IWL8265_VER_API_MASK 0xffu
 
@@ -64,7 +68,9 @@ enum wifi_iwl8265_fw_result {
 };
 
 /* The output has room for this many sections; more is a NOSPACE failure. */
-#define WIFI_IWL8265_FW_MAX_SECTIONS 16
+/* The real 8265-36.ucode carries 12 SEC_RT + 13 SEC_INIT sections as
+ * separate TLVs (modern format). Keep headroom for paging and separators. */
+#define WIFI_IWL8265_FW_MAX_SECTIONS 64
 
 /* One piece of the image: a window into the caller's firmware buffer. */
 struct wifi_iwl8265_fw_section {

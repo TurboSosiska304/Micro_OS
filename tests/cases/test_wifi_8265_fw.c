@@ -8,6 +8,10 @@
 #include "ktest.h"
 #include "tests/tests.h"
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "wifi/iwl8265_fw.h"
 
 #define FW_CAPACITY 1024
@@ -256,14 +260,15 @@ static void test_the_paging(void)
     KT_CHECK(fw.sections[2].data == NULL);
     KT_CHECK_INT_EQ(fw.sections[3].kind, WIFI_IWL8265_SECTION_RUNTIME);
 
-    /* A paging record shorter than its offset word is invalid. */
+    /* A paging TLV that is not valid inline is accepted as a simple section
+     * (modern format: offset + raw bytes). */
     set_bytes(paging, 0, sizeof(paging));
     put32(paging, 0x1000);
     put32(paging + 4, 3);
     pos = image_header(g_fw, 36u, 5u, "iwlwifi-8265-36.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_PAGING, paging, 8);
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_INST, one, 4);
-    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_INVALID);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
 
     /* Paging bytes alone are not a CPU image. */
     pos = image_header(g_fw, 36u, 5u, "iwlwifi-8265-36.ucode");
@@ -294,12 +299,20 @@ static void test_the_api_bounds(void)
     KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
     KT_CHECK_INT_EQ(fw.api, 30);
 
-    /* The old version layout put a real api in the low byte; it is a serial now. */
+    /* The real 8265 ucode files carry the API as the plain low byte (ver==36).
+     * Accept that form when bits 15:8 are zero. */
     pos = make_header(g_fw, ver_word(0u, 22u), 1u, "iwlwifi-8265-22.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_INST, g_fw + 700, 4);
-    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_UNSUPPORTED);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
+    KT_CHECK_INT_EQ(fw.api, 22);
 
-    pos = make_header(g_fw, ver_word(9u, 30u), 1u, "iwlwifi-8265-30.ucode");
+    pos = make_header(g_fw, ver_word(0u, 36u), 1u, "iwlwifi-8265-36.ucode");
+    pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_INST, g_fw + 700, 4);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
+    KT_CHECK_INT_EQ(fw.api, 36);
+
+    /* An out-of-range value in the low byte with no hi API is still refused. */
+    pos = make_header(g_fw, ver_word(0u, 99u), 1u, "iwlwifi-8265-99.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_INST, g_fw + 700, 4);
     KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_UNSUPPORTED);
 }
@@ -343,25 +356,35 @@ static void test_the_refusals(void)
     KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos + 2, &fw), WIFI_IWL8265_FW_INVALID);
     KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos + 3, &fw), WIFI_IWL8265_FW_INVALID);
 
-    /* A section whose inline data leaves the TLV. */
+    /* A small SEC_RT TLV that is not a valid inline stream is accepted as a
+     * modern simple section (offset + raw data), which the real 8265 ucode uses. */
     put32(sec, 0x1000);
-    put32(sec + 4, 8); /* offset word plus four bytes of data */
+    put32(sec + 4, 8); /* not a valid inline record; bytes become data */
     sec[8] = 1;
     pos = image_header(g_fw, 36u, 1u, "iwlwifi-8265-36.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_SEC_RT, sec, 9);
-    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_INVALID);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
+    KT_CHECK_INT_EQ(fw.count, 1);
+    KT_CHECK_INT_EQ(fw.sections[0].offset, 0x1000u);
+    KT_CHECK_INT_EQ(fw.sections[0].length, 5u);
 
-    /* A record size smaller than the offset word, and a separator with data. */
+    /* Same: a payload that is not an inline record is a simple section. */
     put32(sec + 4, 3);
     pos = image_header(g_fw, 36u, 1u, "iwlwifi-8265-36.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_SEC_RT, sec, 8);
-    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_INVALID);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
+    KT_CHECK_INT_EQ(fw.sections[0].offset, 0x1000u);
+    KT_CHECK_INT_EQ(fw.sections[0].length, 4u);
 
+    /* A CPU2 separator TLV in modern (simple) format carries metadata bytes
+     * after the separator offset; the parser records the separator. */
     put32(sec, WIFI_IWL8265_CPU2_SEPARATOR);
     put32(sec + 4, 8);
     pos = image_header(g_fw, 36u, 1u, "iwlwifi-8265-36.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_SEC_RT, sec, 12);
-    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_INVALID);
+    pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_INST, code, 4);
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
+    KT_CHECK(fw.dual_cpu);
 
     /* An absurd TLV length and a truncated TLV header. */
     pos = image_header(g_fw, 36u, 1u, "iwlwifi-8265-36.ucode");
@@ -404,22 +427,23 @@ static void test_the_refusals(void)
 static void test_the_limits(void)
 {
     struct wifi_iwl8265_fw fw;
-    k_u8_t sec[256];
+    k_u8_t sec[WIFI_IWL8265_FW_MAX_SECTIONS * 9u + 32u];
     const k_u8_t one[1] = {0};
     k_size_t count;
     k_size_t pos;
     k_size_t n = 0u;
 
-    ktest_begin("wifi: the sixteen sections of the result are a hard bound");
+    ktest_begin("wifi: the section table of the result is a hard bound");
 
-    for (count = 0; count < 16; count++) {
+    for (count = 0; count < WIFI_IWL8265_FW_MAX_SECTIONS; count++) {
         n += put_record(sec + n, 0x1000u + (k_u32_t)count, one, 1);
     }
     pos = image_header(g_fw, 36u, 1u, "iwlwifi-8265-36.ucode");
     pos = add_tlv(g_fw, pos, WIFI_IWL8265_FW_TLV_SEC_RT, sec, (k_u32_t)n);
     KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(g_fw, pos, &fw), WIFI_IWL8265_FW_OK);
-    KT_CHECK_INT_EQ(fw.count, 16);
-    KT_CHECK_INT_EQ(fw.sections[15].offset, 0x100fu);
+    KT_CHECK_INT_EQ(fw.count, WIFI_IWL8265_FW_MAX_SECTIONS);
+    KT_CHECK_INT_EQ(fw.sections[WIFI_IWL8265_FW_MAX_SECTIONS - 1u].offset,
+                    0x1000u + (k_u32_t)WIFI_IWL8265_FW_MAX_SECTIONS - 1u);
 
     n += put_record(sec + n, 0x2000u, one, 1);
     pos = image_header(g_fw, 36u, 1u, "iwlwifi-8265-36.ucode");
@@ -428,7 +452,7 @@ static void test_the_limits(void)
 
     /* The empty separator entries take a slot just like the real sections. */
     n = 0u;
-    for (count = 0; count < 15; count++) {
+    for (count = 0; count < WIFI_IWL8265_FW_MAX_SECTIONS - 1u; count++) {
         n += put_record(sec + n, 0x1000u + (k_u32_t)count, one, 1);
     }
     n += put_separator(sec + n, WIFI_IWL8265_CPU2_SEPARATOR);
@@ -459,6 +483,128 @@ static void test_the_skips(void)
     KT_CHECK_INT_EQ(fw.sections[0].kind, WIFI_IWL8265_SECTION_RUNTIME);
 }
 
+#ifndef WIFI_FW_8265_PATH
+#define WIFI_FW_8265_PATH "tools/firmware/iwlwifi-8265/iwlwifi-8265-36.ucode"
+#endif
+
+/* The real redistributable ucode from the tree: the parser must accept it as
+ * a whole, and every section it reports must point inside the file buffer. */
+static void test_real_firmware_file(void)
+{
+    struct wifi_iwl8265_fw fw;
+    FILE *f;
+    long file_size;
+    k_u8_t *buf;
+    size_t got;
+    k_size_t i;
+    k_u32_t runtime = 0u;
+    k_u32_t init_sections = 0u;
+    k_u32_t paging = 0u;
+    k_u32_t runtime_bytes = 0u;
+    k_u32_t init_bytes = 0u;
+    k_u32_t paging_bytes = 0u;
+    k_u32_t separators = 0u;
+
+    ktest_begin("wifi: real iwlwifi-8265-36.ucode parses and sections are sane");
+
+    f = fopen(WIFI_FW_8265_PATH, "rb");
+    if (f == NULL) {
+        /* Source path fallback when running from build-host. */
+        f = fopen("../" WIFI_FW_8265_PATH, "rb");
+    }
+    if (f == NULL) {
+        f = fopen("../../" WIFI_FW_8265_PATH, "rb");
+    }
+    KT_CHECK(f != NULL);
+    if (f == NULL) {
+        return;
+    }
+
+    KT_CHECK_INT_EQ(fseek(f, 0, SEEK_END), 0);
+    file_size = ftell(f);
+    KT_CHECK(file_size == 2432528L);
+    if (file_size <= 0) {
+        fclose(f);
+        return;
+    }
+    KT_CHECK_INT_EQ(fseek(f, 0, SEEK_SET), 0);
+
+    buf = (k_u8_t *)malloc((size_t)file_size);
+    KT_CHECK(buf != NULL);
+    if (buf == NULL) {
+        fclose(f);
+        return;
+    }
+
+    got = fread(buf, 1, (size_t)file_size, f);
+    fclose(f);
+    KT_CHECK_INT_EQ((long)got, file_size);
+    if ((long)got != file_size) {
+        free(buf);
+        return;
+    }
+
+    KT_CHECK_INT_EQ(wifi_iwl8265_fw_parse(buf, (k_size_t)file_size, &fw), WIFI_IWL8265_FW_OK);
+    KT_CHECK_INT_EQ(fw.api, 36u);
+    KT_CHECK(fw.build != 0u);
+    KT_CHECK(fw.version[0] != '\0');
+    KT_CHECK(fw.count > 0u);
+    KT_CHECK(fw.count <= WIFI_IWL8265_FW_MAX_SECTIONS);
+
+    for (i = 0u; i < fw.count; i++) {
+        const struct wifi_iwl8265_fw_section *s = &fw.sections[i];
+
+        KT_CHECK(s->kind == WIFI_IWL8265_SECTION_RUNTIME || s->kind == WIFI_IWL8265_SECTION_INIT ||
+                 s->kind == WIFI_IWL8265_SECTION_PAGING);
+
+        if (s->length == 0u) {
+            /* Separator: CPU2 or paging boundary. */
+            KT_CHECK(s->data == NULL);
+            KT_CHECK(s->offset == WIFI_IWL8265_CPU2_SEPARATOR ||
+                     s->offset == WIFI_IWL8265_PAGING_SEPARATOR);
+            separators++;
+            continue;
+        }
+
+        KT_CHECK(s->data != NULL);
+        KT_CHECK(s->data >= buf);
+        KT_CHECK((k_size_t)(s->data - buf) + (k_size_t)s->length <= (k_size_t)file_size);
+
+        if (s->kind == WIFI_IWL8265_SECTION_RUNTIME) {
+            runtime++;
+            KT_CHECK(runtime_bytes <= 0xFFFFFFFFu - s->length);
+            runtime_bytes += s->length;
+        } else if (s->kind == WIFI_IWL8265_SECTION_INIT) {
+            init_sections++;
+            KT_CHECK(init_bytes <= 0xFFFFFFFFu - s->length);
+            init_bytes += s->length;
+        } else {
+            paging++;
+            KT_CHECK(paging_bytes <= 0xFFFFFFFFu - s->length);
+            paging_bytes += s->length;
+        }
+    }
+
+    /* Real 8265-36.ucode (modern per-TLV format, verified against the file):
+     * 10 runtime data sections + 2 separators = 12 runtime entries,
+     * 11 init data sections + 2 separators = 13 init entries. Type 21
+     * (WOWLAN/extra image) is unknown to this reader and is safely skipped. */
+    KT_CHECK_INT_EQ(fw.count, 25u);
+    KT_CHECK_INT_EQ(runtime, 10u);
+    KT_CHECK_INT_EQ(runtime_bytes, 796928u);
+    KT_CHECK_INT_EQ(init_sections, 11u);
+    KT_CHECK_INT_EQ(init_bytes, 837380u);
+    /* Paging is a 4-byte marker TLV in this file (no paging sections). */
+    KT_CHECK_INT_EQ(paging, 0u);
+    KT_CHECK_INT_EQ(fw.paging_size, 0u);
+    /* NUM_OF_CPU (TLV 27) reports two CPUs for this image. */
+    KT_CHECK(fw.dual_cpu);
+    /* Modern format carries separators as their own TLVs (4 total). */
+    KT_CHECK_INT_EQ(separators, 4u);
+
+    free(buf);
+}
+
 void test_wifi_8265_fw(void)
 {
     test_the_header();
@@ -469,4 +615,5 @@ void test_wifi_8265_fw(void)
     test_the_refusals();
     test_the_limits();
     test_the_skips();
+    test_real_firmware_file();
 }

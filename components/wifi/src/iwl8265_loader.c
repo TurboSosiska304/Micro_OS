@@ -73,7 +73,8 @@
 #define IWL_PRPH_RFH_RXF_RXQ_ACTIVE 0xA0980Cu
 
 #define IWL_DMA_CHUNK_MAX 0x20000u
-#define IWL_IMAGE_MAX_ENTRIES 16u
+/* Real 8265-36.ucode: 12 runtime + 13 init sections (modern per-TLV format). */
+#define IWL_IMAGE_MAX_ENTRIES 64u
 
 struct image_blocks {
     k_size_t count;
