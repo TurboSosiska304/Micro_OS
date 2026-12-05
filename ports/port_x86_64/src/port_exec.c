@@ -726,9 +726,9 @@ int k_port_fork_copy(struct task *child)
      * the second the tables of the child alone - the task of the child, its
      * stack and its frame are the rest.
      */
-    kdebug("x86-64: fork (pid %u) shares %u page(s) in %u us (tables %u us)", (unsigned)child->pid,
-           (unsigned)shared, (unsigned)fork_microseconds(port_rdtsc() - started),
-           (unsigned)fork_microseconds(cloned - started));
+    kinfo("x86-64: fork (pid %u) shares %u page(s) in %u us (tables %u us)", (unsigned)child->pid,
+          (unsigned)shared, (unsigned)fork_microseconds(port_rdtsc() - started),
+          (unsigned)fork_microseconds(cloned - started));
 
     return (int)child->pid;
 }
@@ -1044,7 +1044,7 @@ static int libc_cache_load(void)
                     return g_libc.load_rc;
                 }
                 g_libc.text_phys[i] = frame;
-                dst = (k_u8_t *)(uintptr_t)frame;
+                dst = (k_u8_t *)port_x86_64_phys_ptr(frame);
                 memset(dst, 0, PAGE_SIZE);
                 if (chunk > 0) {
                     if (chunk > PAGE_SIZE) {
@@ -1135,7 +1135,7 @@ static int libc_map_into_space(k_u64_t space)
             kwarn("exec: libc data map failed at 0x%lx", (unsigned long)vaddr);
             return -1;
         }
-        dst = (k_u8_t *)(uintptr_t)frame;
+        dst = (k_u8_t *)port_x86_64_phys_ptr(frame);
         memset(dst, 0, PAGE_SIZE);
         if (off < g_libc.data_size) {
             chunk = g_libc.data_size - off;

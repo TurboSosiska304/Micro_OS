@@ -474,7 +474,7 @@ static k_u64_t ata_phys(k_u64_t address)
             return 0;
         }
 
-        return (k_u64_t)(uintptr_t)frame | (address & (ATA_PAGE_SIZE - 1u));
+        return port_x86_64_arena_phys(frame) | (address & (ATA_PAGE_SIZE - 1u));
     }
 
     return port_x86_64_bus_phys((const void *)(uintptr_t)address);

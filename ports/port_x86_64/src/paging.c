@@ -507,6 +507,42 @@ static bool frame_scan_users(k_u64_t frame, k_u32_t *out_pid, k_u64_t *out_cr3)
 }
 #endif
 
+/*
+ * The frame arena in the higher half (see paging_init): the kernel reads and
+ * writes a frame through this address because the identity map of the physical
+ * range is not present in a user space. The offset is 256 MiB into the 1 GiB
+ * high PD (index 128), well above the kernel image.
+ */
+#define ARENA_DIRECT_PD_INDEX 128u
+#define ARENA_DIRECT_VIRT (PORT_X86_64_KERNEL_BASE + ((k_u64_t)ARENA_DIRECT_PD_INDEX << 21))
+
+static void *arena_direct(k_u64_t paddr)
+{
+    if (paddr < PORT_X86_64_USER_PHYS ||
+        paddr >= PORT_X86_64_USER_PHYS + (k_u64_t)USER_FRAME_COUNT * PAGE_SIZE) {
+        return (void *)(uintptr_t)paddr;
+    }
+
+    return (void *)(uintptr_t)(ARENA_DIRECT_VIRT + (paddr - PORT_X86_64_USER_PHYS));
+}
+
+k_u64_t port_x86_64_arena_phys(const void *ptr)
+{
+    k_u64_t vaddr = (k_u64_t)(uintptr_t)ptr;
+
+    if (vaddr >= ARENA_DIRECT_VIRT &&
+        vaddr < ARENA_DIRECT_VIRT + (k_u64_t)USER_FRAME_COUNT * PAGE_SIZE) {
+        return PORT_X86_64_USER_PHYS + (vaddr - ARENA_DIRECT_VIRT);
+    }
+
+    return vaddr;
+}
+
+void *port_x86_64_phys_ptr(k_u64_t paddr)
+{
+    return arena_direct(paddr);
+}
+
 k_u64_t port_x86_64_frame_alloc(void)
 {
     k_size_t index;
@@ -563,7 +599,7 @@ k_u64_t port_x86_64_frame_alloc(void)
     if (address != 0) {
         /* A new page of a program reads as zeros, not as the stack of the
          * program that had the frame before it. */
-        memset((void *)(uintptr_t)address, 0, PAGE_SIZE);
+        memset(arena_direct(address), 0, PAGE_SIZE);
     }
 
     return address;
@@ -607,7 +643,7 @@ k_u64_t port_x86_64_frame_alloc_contiguous(k_size_t count)
 
     if (base != 0) {
         for (index = 0; index < count; index++) {
-            memset((void *)(uintptr_t)(base + (k_u64_t)index * PAGE_SIZE), 0, PAGE_SIZE);
+            memset(arena_direct(base + (k_u64_t)index * PAGE_SIZE), 0, PAGE_SIZE);
         }
     }
 
@@ -1080,6 +1116,22 @@ void port_x86_64_paging_init(void)
     g_kernel_pd_low[0] = page_phys(g_kernel_low_pt) | PTE_PRESENT | PTE_WRITABLE;
 
     kernel_image_map();
+
+    /*
+     * The frame arena in the higher half: the kernel writes a frame through
+     * this address because the identity map of the low 1 GiB is copied into a
+     * user space and then the libc range (128-256 MiB) and the window
+     * (256-448 MiB) are cleared there, so a physical frame in either range
+     * has no identity-map entry in a user space. The arena is 64-256 MiB
+     * physical (PORT_X86_64_USER_PHYS) and the mapping lives in g_kernel_pd_high,
+     * which is shared by every space and never cleared.
+     */
+    for (index = 0; index < USER_FRAME_COUNT / (LARGE_PAGE_SIZE / PAGE_SIZE); index++) {
+        k_u64_t phys = PORT_X86_64_USER_PHYS + (k_u64_t)index * LARGE_PAGE_SIZE;
+        k_u32_t hi = ARENA_DIRECT_PD_INDEX + index;
+
+        g_kernel_pd_high[hi] = phys | PTE_PRESENT | PTE_WRITABLE | PTE_PAGE_SIZE | PTE_NX;
+    }
 
     g_kernel_pdpt_low[0] = page_phys(g_kernel_pd_low) | PTE_PRESENT | PTE_WRITABLE;
     g_kernel_pdpt_low[1] = page_phys(g_kernel_pd_low_hi[0]) | PTE_PRESENT | PTE_WRITABLE;
@@ -1699,7 +1751,7 @@ int port_x86_64_paging_allow_kernel_write(k_u64_t cr3, k_u64_t vaddr)
         goto out;
     }
 
-    memcpy((void *)(uintptr_t)new_frame, (const void *)(uintptr_t)old_frame, PAGE_SIZE);
+    memcpy(arena_direct(new_frame), arena_direct(old_frame), PAGE_SIZE);
 
     pt[pt_index] = new_frame | PTE_PRESENT | PTE_WRITABLE | PTE_USER | PTE_NX;
     invlpg(vaddr & ~(k_u64_t)(PAGE_SIZE - 1u));
@@ -1813,7 +1865,7 @@ bool port_x86_64_paging_page_private(k_u64_t cr3, k_u64_t vaddr)
         goto out;
     }
 
-    memcpy((void *)(uintptr_t)new_frame, (const void *)(uintptr_t)old_frame, PAGE_SIZE);
+    memcpy(arena_direct(new_frame), arena_direct(old_frame), PAGE_SIZE);
 
     pt[pt_index] = new_frame | (entry & PTE_NX) | PTE_PRESENT | PTE_WRITABLE | PTE_USER;
     invlpg(vaddr & ~(k_u64_t)(PAGE_SIZE - 1u));
@@ -1912,7 +1964,7 @@ void *port_x86_64_paging_phys(k_u64_t cr3, k_u64_t vaddr)
         return NULL;
     }
 
-    return (void *)(uintptr_t)((entry & PTE_ADDRESS) | (vaddr & (PAGE_SIZE - 1u)));
+    return arena_direct((entry & PTE_ADDRESS) | (vaddr & (PAGE_SIZE - 1u)));
 }
 
 /*
@@ -1935,7 +1987,7 @@ k_u64_t port_x86_64_dma_phys(const void *buffer)
             return 0;
         }
 
-        return (k_u64_t)(uintptr_t)frame | (address & (PAGE_SIZE - 1u));
+        return port_x86_64_arena_phys(frame) | (address & (PAGE_SIZE - 1u));
     }
 
     return port_x86_64_bus_phys(buffer);
@@ -1983,7 +2035,7 @@ int port_x86_64_paging_handle_cow(k_u64_t cr3, k_u64_t vaddr)
         goto out;
     }
 
-    memcpy((void *)(uintptr_t)new_frame, (const void *)(uintptr_t)old_frame, PAGE_SIZE);
+    memcpy(arena_direct(new_frame), arena_direct(old_frame), PAGE_SIZE);
 
     /*
      * The copy takes the protection of the page it replaces: a stack or a

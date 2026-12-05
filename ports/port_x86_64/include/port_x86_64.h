@@ -470,6 +470,8 @@ int port_x86_64_paging_map_user(k_u64_t cr3, k_u64_t vaddr, k_u64_t paddr, k_siz
 
 /* The physical address behind a virtual address of the window of programs. */
 void *port_x86_64_paging_phys(k_u64_t cr3, k_u64_t vaddr);
+k_u64_t port_x86_64_arena_phys(const void *ptr);
+void *port_x86_64_phys_ptr(k_u64_t paddr);
 
 /*
  * True when the address is in the kernel's half of the map and the table of
