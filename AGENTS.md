@@ -188,6 +188,25 @@ TAG=vX.Y.Z` asks GitHub for the `ci` run of the exact commit and refuses the
 tag unless it is green; the release workflow tests the tag once more before it
 publishes.
 
+## A lane runs its own gate before it reports
+
+The owner's rule of 5 December 2026: **a lane does not hand in work it has not
+put through the cloud.** Pushing is the start of the work, not its end.
+
+* after the local gates, the lane pushes its branch and the **same commit**
+  goes through `ci.yml` - the cloud is the gate of a release, and a branch that
+  never ran there is a guess;
+* the lane reads the failure of its own run and fixes it: the steps of the
+  container (clang, mtools, OVMF, the temporary directory) are part of the
+  work, not somebody else's problem;
+* a lane that cannot push (the harness sometimes refuses `git push`) says so in
+  one line and asks the pilot to push the exact commit, then watches that run;
+* "green locally" is not a report. The report names the run: its number, its
+  conclusion, and what the lane changed after it went red.
+
+The same holds for the pilot: a tag is placed only on a commit whose run is
+green, and a red run is fixed, not re-run.
+
 ## Commits
 
 Linux style, one logical change per commit, area prefix, first line <= 72 chars
