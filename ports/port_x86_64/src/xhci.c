@@ -1041,8 +1041,37 @@ static bool wait_transfer(k_u32_t slot, k_u32_t dci, k_u32_t timeout_ms, k_u8_t 
         }
 
         if (k_port_uptime_ms() > deadline || spins++ >= XHCI_POLL_SPINS) {
+            k_u32_t at;
+            k_u32_t erdp_hi = *(volatile k_u32_t *)(g_rt + XHCI_RT_ERDP + 4u);
+            k_u32_t erdp_lo = *(volatile k_u32_t *)(g_rt + XHCI_RT_ERDP);
+            k_u32_t iman = *(volatile k_u32_t *)(g_rt + XHCI_RT_IMAN);
+
             kwarn("xhci: slot %u endpoint %u transfer did not complete within %u ms",
                   (unsigned)slot, (unsigned)dci, (unsigned)timeout_ms);
+
+            /*
+             * The state of the controller when it does not answer, because a
+             * timeout is the one failure the port cannot recover from yet:
+             * the endpoint keeps a transfer nobody completed, and every call
+             * after it fails (docs/debts.md, "the transfer that did not
+             * complete"). The line names the dequeue of the event ring, the
+             * interrupt of the interrupter and every completion the pump has
+             * queued, so the next such run says where the answer went.
+             */
+            kwarn("xhci: evt %u/%u erdp 0x%08x%08x iman 0x%08x queue %u..%u", (unsigned)g_evt_index,
+                  (unsigned)g_evt_cycle, (unsigned)erdp_hi, (unsigned)erdp_lo, (unsigned)iman,
+                  (unsigned)g_xfer_head, (unsigned)g_xfer_tail);
+
+            for (at = g_xfer_head; at != g_xfer_tail; at = (at + 1u) % XHCI_XFER_QUEUE) {
+                const struct xhci_trb *queued = &g_xfer_queue[at];
+
+                kwarn("xhci: queued type %u slot %u dci %u code %u",
+                      (unsigned)XHCI_TRB_GET_TYPE(queued->control),
+                      (unsigned)XHCI_TRB_SLOT(queued->control),
+                      (unsigned)XHCI_TRB_ENDPOINT(queued->control),
+                      (unsigned)XHCI_TRB_CODE(queued->status));
+            }
+
             *code = 0xFFu;
             return false;
         }

@@ -24,6 +24,15 @@ READMEs, [ports/x86_64/iso.md](ports/x86_64/iso.md) and
 A debt is closed by code and a test, not by deleting its row: when it is done
 the row moves to the release notes of the phase that did it.
 
+## №1 - The transfer that did not complete (2026-12-05)
+
+The first of the register by the owner's decision of 5 December 2026: it is
+known, it is not fixed, and it did not hold the releases of 2.9, 3.0 and 3.1.
+
+| Debt | Where | Status | What it needs |
+|---|---|---|---|
+| **A bulk transfer of the USB sometimes never completes, and the port cannot recover from it.** The cloud run `47551692393` of `4bc586c7` failed `uefi-stick-smoke` with 4 of 21 checks: `xhci: slot 1 endpoint 4 transfer did not complete within 3000 ms` twice, then `blockdev: usb0: the device sync failed`, `mfs ... close failed (input/output error)`, and the file written before the power was not there. The same commit passes 21/21 here (twice, and once under eight busy cores), and three attempts of the same gate on a fresh runner passed (`debug/usb-stick`, run `47556028669`); the run that failed came after ninety minutes of building on the same runner. | `ports/port_x86_64/src/xhci.c` (`wait_transfer`, `endpoint_put`), `src/usb_storage.c` (`bot_command`), `tools/uefi_stick_smoke.py` | open | `Reset Endpoint` (command 14) and `Set TR Dequeue Pointer` (15) are not implemented: after a timeout the endpoint keeps a transfer nobody completed and every call after it fails, which is the death of a person's stick after one hiccup. Next, in this order: (1) reproduce with the state of the controller - a timeout now logs the event ring dequeue, `IMAN` and the queue of completions; (2) reset the endpoint and re-synchronise its ring; (3) a gate that makes a transfer time out on purpose. The budget of a transfer is 10 s since this row (`BOT_TIMEOUT_MS`), a liveness bound and not a guess at a speed. |
+
 ## K3 - Programs
 
 | Debt | Where | Status | What it needs |

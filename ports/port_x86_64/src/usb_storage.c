@@ -47,7 +47,16 @@
 
 #define BOT_CBW_SIZE 31u
 #define BOT_CSW_SIZE 13u
-#define BOT_TIMEOUT_MS 3000u
+/*
+ * The budget of one transfer of the Bulk-Only Transport. Three seconds was a
+ * guess at the speed of a machine and the cloud of 5 December proved it a low
+ * one: one run of `uefi-stick-smoke` on a runner that had built for an hour
+ * and a half took two timeouts in a row, and every transfer after them failed
+ * (docs/debts.md, "the transfer that did not complete"). A transfer that takes
+ * ten seconds is dead by any measure a person would use, and the port says
+ * the state of the controller when it gives up.
+ */
+#define BOT_TIMEOUT_MS 10000u
 
 #define BOT_CBW_SIGNATURE 0x43425355u /* "USBC" */
 #define BOT_CSW_SIGNATURE 0x53425355u /* "USBS" */
