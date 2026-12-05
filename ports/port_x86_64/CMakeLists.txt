@@ -2478,11 +2478,15 @@ if(MICROOS_UEFI_CC AND MICROOS_UEFI_LD)
     add_custom_target(uefi DEPENDS "${CMAKE_BINARY_DIR}/BOOTX64.EFI"
         COMMENT "the loader of a UEFI machine")
 else()
+    # VERBATIM matters: the message carries parentheses, and without it cmake
+    # hands the line to /bin/sh as it is - dash answers `Syntax error: "("
+    # unexpected` instead of the sentence a person needs.
     add_custom_target(uefi
         COMMAND ${CMAKE_COMMAND} -E echo
                 "uefi: clang and lld-link are needed for BOOTX64.EFI (Arch: pacman -S clang lld)"
         COMMAND ${CMAKE_COMMAND} -E false
-        COMMENT "the loader of a UEFI machine")
+        COMMENT "the loader of a UEFI machine"
+        VERBATIM)
 endif()
 
 add_custom_target(image
