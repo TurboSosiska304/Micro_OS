@@ -32,7 +32,7 @@ IDF_BUILD   ?= build
 IDF_PORT    ?=
 IDF_PORT_ARG = $(if $(IDF_PORT),-p $(IDF_PORT))
 
-.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress fork-smoke format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity mmu-smoke nvme-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-3d-smoke uefi-gpu-smoke uefi-photo-smoke uefi-run uefi-smoke uefi-stick uefi-stick-file-smoke uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-3d-smoke x86-arena-smoke x86-build x86-cut-smoke x86-desk-frame-smoke x86-disk x86-disk-smoke x86-fat-build x86-fb-parity-smoke x86-fb-smoke x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-init-tree-smoke x86-installer-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-mouse-smoke x86-net-build x86-net-run x86-net-sh-smoke x86-net-smoke x86-open-build x86-photo-smoke x86-pkg-sign-smoke x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-basics-smoke x86-sh-cmds2-smoke x86-sh-only-smoke x86-sh-power-smoke x86-sh-smoke x86-shell-smoke x86-sleep-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-stdio-smoke x86-usb-smoke x86-vga-smoke x86-unzip-smoke x86-less-smoke x86-volume-smoke x86-wm-damage-smoke x86-wm-idle-smoke x86-wm-proto-smoke x86-win-apps-smoke x86-mox2-smoke x86-libc-posix-smoke
+.PHONY: ahci-smoke all bench board-soak build bundle bundle-board bundle-x86 ci clean coverage cut-smoke disk-stress fork-smoke format fuzz-long help idf-build idf-check idf-flash idf-monitor idf-size integrity mmu-smoke nvme-smoke x86-isolation-smoke ports-smoke power-smoke reproducible sdk sim smoke soak soak-host soak-image soak-smp test test-asan test-minimal test-smp test-tsan tty-smoke uefi uefi-3d-smoke uefi-gpu-smoke uefi-photo-smoke uefi-run uefi-smoke uefi-stick uefi-stick-file-smoke uefi-stick-smoke usb-smoke usb-stick-smoke wiki-check x86-3d-smoke x86-arena-smoke x86-build x86-cut-smoke x86-desk-frame-smoke x86-disk x86-disk-smoke x86-fat-build x86-fb-parity-smoke x86-fb-smoke x86-foreign-smoke x86-fs-smoke x86-getty-smoke x86-init-tree-smoke x86-installer-smoke x86-iso x86-iso-run x86-iso-smoke x86-iso-uefi-smoke x86-iso-usb-smoke x86-mouse-smoke x86-net-build x86-net-run x86-net-sh-smoke x86-net-smoke x86-open-build x86-photo-smoke x86-pkg-sign-smoke x86-pkg-smoke x86-root-smoke x86-run x86-run-disk x86-run-disk-serial x86-run-serial x86-sh-basics-smoke x86-sh-cmds2-smoke x86-sh-only-smoke x86-sh-power-smoke x86-sh-smoke x86-shell-smoke x86-sleep-smoke x86-smoke x86-smp-build x86-smp-run x86-smp-smoke x86-stdio-smoke x86-usb-smoke x86-vga-smoke x86-unzip-smoke x86-less-smoke x86-volume-smoke x86-wm-damage-smoke x86-wm-idle-smoke x86-wm-proto-smoke x86-win-apps-smoke x86-mox2-smoke x86-libc-posix-smoke
 help:
 	@echo "Micro OS — available targets:"
 	@echo "  make build      configure and build the host build"
@@ -70,6 +70,7 @@ help:
 	@echo "  make x86-pkg-smoke  install a signed GPL package and run it (ADR 0025 gate)"
 	@echo "  make x86-pkg-sign-smoke  signed install + 4 refusals (tamper/unsigned/wrong-key/bad sig)"
 	@echo "  make mmu-smoke  the policy of a page: the attacks of ADR 0052"
+	@echo "  make x86-isolation-smoke  a program cannot read another program (3.0)"
 	@echo "  make fork-smoke  the fork of a program of 64 MiB: a copy of the pages"
 	@echo "  make ports-smoke  the console set of sbase built by the SDK and run on"
 	@echo "                  the machine: the gate of a program nobody rewrote"
@@ -257,7 +258,7 @@ wiki-check:
 CI_QEMU := $(shell command -v qemu-system-x86_64 2>/dev/null)
 CI_TARGETS := build test test-asan test-tsan test-minimal test-valgrind test-smp smoke coverage
 ifneq ($(CI_QEMU),)
-CI_TARGETS += x86-smoke mmu-smoke fork-smoke x86-root-smoke usb-smoke ports-smoke
+CI_TARGETS += x86-smoke mmu-smoke x86-isolation-smoke fork-smoke x86-root-smoke usb-smoke ports-smoke
 endif
 # The boot of the firmware needs QEMU and the firmware: a machine with one and
 # not the other is a machine of the BIOS gate alone.
@@ -268,7 +269,7 @@ CI_TARGETS += reproducible integrity
 
 ci: $(CI_TARGETS)
 ifeq ($(CI_QEMU),)
-	@echo "ci: qemu-system-x86_64 not found, x86-smoke, mmu-smoke, fork-smoke, x86-root-smoke, usb-smoke and ports-smoke are skipped"
+	@echo "ci: qemu-system-x86_64 not found, x86-smoke, mmu-smoke, x86-isolation-smoke, fork-smoke, x86-root-smoke, usb-smoke and ports-smoke are skipped"
 endif
 
 sim: build
@@ -545,6 +546,14 @@ MMU_CPU ?= qemu64,+smep,+smap
 mmu-smoke: x86-disk
 	python3 tools/x86_mmu_smoke.py --image $(X86_PROGRAMS_IMAGE) --build $(X86_BUILD) \
 		--cpu $(MMU_CPU) --timeout 240
+
+# The isolation of 3.0 (ADR 0007): one program writes a word at a fixed
+# address in its own space and stays alive, another reads the same address and
+# must take a page fault with EFAULT - not the word. The kernel is not readable
+# either, and the machine stays alive. The gate fails on broken isolation.
+x86-isolation-smoke: x86-disk
+	python3 tools/x86_isolation_smoke.py --image $(X86_PROGRAMS_IMAGE) --build $(X86_BUILD) \
+		--timeout 240
 
 # The fork of a real process (ADR 0057, lane M2 of 2.0): a program of 64 MiB
 # maps and touches its memory, forks, writes four pages in the child and reads
