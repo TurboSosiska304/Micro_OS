@@ -77,8 +77,13 @@ criterion above does not move.
 |---|---|
 | The isolation of ADR 0007/0052, with the test the criterion asks for | `x86-isolation-smoke`: program B reads a known address of program A -> `EFAULT`, A stays alive |
 | `mmu-smoke` in the cloud | 53 checks, `ci.yml` |
-| MOX v2, the loader (P2) | `x86-dyn-smoke`, `x86-nolib-smoke` |
 | The installer of a person: the plan before the write, a wrong `--yes`, the disk it booted from, a foreign volume | `x86-installer-smoke`, `x86_install_smoke`, `x86_install_boot_smoke` |
+
+**MOX v2 does not ship in 3.0.** The owner's decision of 5 December: the
+versions are not broken to squeeze a feature in - the loader (P2), the v2
+image and the removal of the MOX1 reader are the work of 3.1, where
+`docs/roadmap-to-3.5.md` names them. The criterion of 3.0 is the isolation,
+and that is the only thing it promises.
 
 **Named, not hidden:** the promise of ten debts by 3.0 is not kept - D1 and D2
 are closed, the other eight move to 3.1 together with the promise itself. Auto

@@ -45,8 +45,11 @@ The release of a system that can be trusted to change itself.
 * **The strong libc, part one**: the POSIX-conformance gate
   (`x86-libc-posix-smoke`) - `stat` fields, `utime` round trip, `opendir`,
   `glob`, file `mmap` + `msync`, `printf` widths, `errno` names.
-* **MOX v2 everywhere**: every program of the image built as v2, the last MOX1
-  reader removed in its own commit with the gate "the image carries no v1".
+* **MOX v2 everywhere**: the loader of P2 lands here (`x86-dyn-smoke`,
+  `x86-nolib-smoke`), every program of the image is built as v2, and the last
+  MOX1 reader is removed in its own commit with the gate "the image carries no
+  v1". The owner's decision: 3.0 does not carry it, the versions are not
+  broken to fit it in.
 
 ## 3.2 — the radio
 
