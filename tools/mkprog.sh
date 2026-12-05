@@ -469,9 +469,16 @@ elif [ -n "$base" ]; then
     # for it. The linker, however, aligns the .bss section to the widest
     # object in it - a compiler may align a large array to 32 bytes - and a
     # gap of a few bytes then stands between the end of the data and the
-    # first byte of the bss. The format carries that gap as padding of the
-    # data segment: without it the port clears the bss a few bytes early and
-    # the arguments of the program (copied after the image) land in it.
+    # first byte of the bss. The format carries that gap as padding: without
+    # it the port clears the bss a few bytes early and the arguments of the
+    # program (copied after the image) land in it.
+    #
+    # When there is no initialised data at all (.data and .rodata are both
+    # empty), the gap sits inside the text segment (note sections, .text.pad
+    # to the page boundary) and must be absorbed into the text, not the data.
+    # Absorbing it into the data would make the text/data boundary fall in the
+    # middle of a page and the loader refuses such an image (a small program
+    # like true/false has exactly this layout).
     if [ "$bss_size" -gt 0 ]; then
         bss_address=$(section_address .bss)
         expected_bss=$((base + K_EXEC_HEADER_SIZE + text_aligned + data_aligned))
@@ -488,7 +495,11 @@ elif [ -n "$base" ]; then
                 "$object" "$bss_gap" >&2
             exit 1
         fi
-        data_aligned=$((data_aligned + bss_gap))
+        if [ "$data_size" -eq 0 ]; then
+            text_aligned=$((text_aligned + bss_gap))
+        else
+            data_aligned=$((data_aligned + bss_gap))
+        fi
     fi
 fi
 
