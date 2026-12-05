@@ -69,3 +69,140 @@ keeps *Ninth Wave* even if the ladder of 2.x is shorter or longer).
 * the notes of a release open with the name and the sentence of what the number
   promises; the site shows the name under the version;
 * a candidate carries no name until it is the release.
+
+## Details (2.9 and 3.0)
+
+The two named releases of the current ladder, with the same detail as the
+candidates below (author, year, public-domain source):
+
+- **2.9.0 Moonlit Night** — Arkhip Kuindzhi, *Moonlit Night on the Dnieper*,
+  1880. Oil on canvas, 105 × 146 cm, Russian Museum. Public domain.
+  Source: <https://commons.wikimedia.org/wiki/File:Kuindzhi_Moonlit_night_on_the_Dnieper_1880_grm_x2.jpg>
+- **3.0.0 Ninth Wave** — Ivan Aivazovsky, *The Ninth Wave*, 1850. Oil on
+  canvas, 221 × 332 cm, Russian Museum. Public domain.
+  Source: <https://commons.wikimedia.org/wiki/File:Hovhannes_Aivazovsky_-_The_Ninth_Wave_-_Google_Art_Project.jpg>
+
+## Candidates for 3.1–3.6
+
+Three candidates per release. The **primary** is the recommended name; the
+others stay as alternates. Every painting is by a painter who died more than 70
+years ago (public domain). The manifest with file sizes is in
+`docs/release-art/README.md`.
+
+### 3.1 — the update (strong libc, signed `pkg`, the debts)
+
+Theme (from `docs/roadmap-to-3.5.md`): a system that can be trusted to change
+itself.
+
+1. **Nikolai Ge, *What Is Truth?*** (1890), oil on canvas, Tretyakov Gallery.
+   Public domain. <https://commons.wikimedia.org/wiki/File:What_is_truth.jpg>
+   — Why it fits: the release answers "what is true?" with a checked signature
+   and a proof; trust is verified, not declared.
+2. **Ilya Repin, *Barge Haulers on the Volga*** (1870–1873), oil on canvas,
+   Russian Museum. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Ilya_Repin_-_Barge_Haulers_on_the_Volga_-_Google_Art_Project.jpg>
+   — Why it fits: the debts of the plan are paid by steady work, each pull
+   counted, until the load moves.
+3. **Ivan Kramskoi, *Christ in the Desert*** (1872), oil on canvas, Tretyakov
+   Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Christ_in_the_Wilderness_-_Ivan_Kramskoy_-_Google_Cultural_Institute.jpg>
+   — Why it fits: proof before the work goes public; a system tested in
+   solitude before it is trusted.
+
+### 3.2 — the radio
+
+Theme: the machine on a network a person can use (association, server, clock).
+
+1. **Isaac Levitan, *Fresh Wind. The Volga*** (1895), oil on canvas, Tretyakov
+   Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:FreshWindOfLevitan.jpg>
+   — Why it fits: the wind carries what the wire cannot; the machine speaks
+   over the air and the hour comes with it.
+2. **Ivan Aivazovsky, *The Rainbow*** (1873), oil on canvas, Tretyakov
+   Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:%D0%90%D0%B9%D0%B2%D0%B0%D0%B7%D0%BE%D0%B2%D1%81%D0%BA%D0%B8%D0%B9_%28%D0%93%D0%B0%D0%B9%D0%B2%D0%B0%D0%B7%D0%BE%D0%B2%D1%81%D0%BA%D0%B8%D0%B9%29_%D0%98%D0%B2%D0%B0%D0%BD_%28%D0%9E%D0%B3%D0%B0%D0%BD%D0%B5%D1%81%29_%D0%9A%D0%BE%D0%BD%D1%81%D1%82%D0%B0%D0%BD%D1%82%D0%B8%D0%BD%D0%BE%D0%B2%D0%B8%D1%87_%D0%A0%D0%B0%D0%B4%D1%83%D0%B3%D0%B0.jpg>
+   — Why it fits: a bridge in the air, seen from far away; a network is a link
+   nobody touches.
+3. **Arkhip Kuindzhi, *After a Rain*** (1879), oil on canvas, Tretyakov
+   Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Kuindzhi_After_a_rain_1879.jpg>
+   — Why it fits: the air clears and the distance answers; a connection that
+   finally comes alive.
+
+### 3.3 — the device (GPU / video)
+
+Theme: graphics that are not a promise (blitter, plane, 100000 ops, video).
+
+1. **Arkhip Kuindzhi, *Birch Grove*** (1879), oil on canvas, Tretyakov Gallery.
+   Public domain.
+   <https://commons.wikimedia.org/wiki/File:Archip_Iwanowitsch_Kuindshi_005.jpg>
+   — Why it fits: light built from separate spots into one scene, the way a
+   frame is built from pixels into one picture.
+2. **Mikhail Vrubel, *Demon Seated*** (1890), oil on canvas, Tretyakov Gallery.
+   Public domain. <https://commons.wikimedia.org/wiki/File:Vrubel_Demon.jpg>
+   — Why it fits: a figure assembled from crystalline colour; the compositor
+   assembles a scene from parts.
+3. **Arkhip Kuindzhi, *Dnieper in the Morning*** (1881), oil on canvas,
+   Tretyakov Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Kuindzhi_Dnieper_in_the_morning_1881.jpg>
+   — Why it fits: the image comes into view, calm and whole; the frame appears
+   on the panel as it should.
+
+### 3.4 — the programs
+
+Theme: software other people wrote (`git`, packages, strong libc part two).
+
+1. **Ilya Repin, *Reply of the Zaporozhian Cossacks*** (1880–1891), oil on
+   canvas, Russian Museum. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Ilja_Jefimowitsch_Repin_-_Reply_of_the_Zaporozhian_Cossacks_-_Yorck.jpg>
+   — Why it fits: many authors, one letter; a system that runs programs written
+   by other people.
+2. **Nikolay Bogdanov-Belsky, *Mental Arithmetic*** (1895), oil on canvas,
+   Tretyakov Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:BogdanovBelsky_UstnySchet.jpg>
+   — Why it fits: a hard calculation done by living minds; the machine earns the
+   right to run other people's work.
+3. **Viktor Vasnetsov, *The Flying Carpet*** (1880), oil on canvas, Nizhny
+   Novgorod Art Museum. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Vasnetsov_samolet.jpg>
+   — Why it fits: a vehicle that carries what was made elsewhere; a package
+   delivers a program to the machine.
+
+### 3.5 — the many cores
+
+Theme: the second processor, SMP (many workers, one task).
+
+1. **Vasily Surikov, *Suvorov Crossing the Alps*** (1899), oil on canvas,
+   Russian Museum. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Vasily_Surikov_-_Suvorov_Crossing_the_Alps_in_1799_-_Google_Art_Project.jpg>
+   — Why it fits: one task, many hands, nobody dropped; many cores carrying one
+   system over the pass.
+2. **Konstantin Savitsky, *Repair Work on the Railway*** (1874), oil on canvas,
+   Tretyakov Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Konstantin_Apollonowitsch_Sawizkij_001.jpg>
+   — Why it fits: parallel workers on one line, the track kept whole; work
+   divided without breaking the whole.
+3. **Alexey Venetsianov, *On the Harvest. Summer*** (mid-1820s), oil on canvas,
+   Tretyakov Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Venetsianov_Reaping,_Summer.jpg>
+   — Why it fits: many hands in one field, the work shared and the field one.
+
+### 3.6 — the voice of the machine
+
+Theme: sound, HDA, PCM, Bach BWV 846 (a counted order of notes).
+
+1. **Fyodor Bronnikov, *Hymn of the Pythagoreans to the Rising Sun*** (1869),
+   oil on canvas, Tretyakov Gallery. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Bronnikov_gimnpifagoreizev.jpg>
+   — Why it fits: music as a counted order; the gate demands ten seconds that
+   match the score, not a single tone.
+2. **Ilya Repin, *Slavic Composers*** (1872), oil on canvas, Moscow
+   Conservatory. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Repin_Slavic_Composers.jpg>
+   — Why it fits: many voices gathered in one room; the machine finds its own
+   voice.
+3. **Viktor Vasnetsov, *Gamayun, the Prophetic Bird*** (1897), oil on canvas,
+   Dagestan Museum of Fine Arts. Public domain.
+   <https://commons.wikimedia.org/wiki/File:Gamaun.jpg>
+   — Why it fits: a bird that sings what it knows; a machine that plays a score
+   note for note.
