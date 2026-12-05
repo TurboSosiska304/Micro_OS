@@ -166,6 +166,7 @@ if(NOT ESP_PLATFORM)
         framework/ktest.c
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/bt_hci.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel.c"
+        "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_ddi.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_dpll.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_fb.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_ggtt.c"
