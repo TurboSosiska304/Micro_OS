@@ -12,6 +12,7 @@
 #include "gpu_intel.h"
 #include "gpu_intel_ggtt.h"
 #include "gpu_intel_regs.h"
+#include "gpu_intel_panel.h"
 #include "kernel/errno.h"
 #include "kernel/fb_ops.h"
 #include "port_x86_64.h"
@@ -679,6 +680,28 @@ static void test_blt_color_fill_descriptor(void)
                     0u); /* bad depth */
 }
 
+static void test_panel_reference(void)
+{
+    struct gpu_intel_panel_snapshot p;
+    char line[160];
+
+    ktest_begin("gpu-intel: panel power reference (hw/gpu-regs.txt)");
+
+    memset(&p, 0, sizeof(p));
+    gpu_intel_panel_reference(&p);
+    KT_CHECK_INT_EQ(p.pp_status, 0x80000008u);
+    KT_CHECK_INT_EQ(p.pp_control, 0x00000007u);
+    KT_CHECK_INT_EQ(p.pp_on_delays, 0x07D00001u);
+    KT_CHECK_INT_EQ(p.pp_off_delays, 0x01F40001u);
+    KT_CHECK_INT_EQ(p.pp_divisor, 0x0004AF06u);
+    KT_CHECK_INT_EQ(p.blc_pwm_ctl2, 0x04240012u);
+    KT_CHECK(gpu_intel_panel_on_ready(p.pp_status));
+    KT_CHECK(!gpu_intel_panel_on_ready(0u));
+
+    line[0] = '\0';
+    gpu_intel_panel_format(&p, line, sizeof(line));
+    KT_CHECK(line[0] != '\0');
+}
 static void test_metal_reference_regs(void)
 {
     ktest_begin("gpu-intel: metal reference register values (hw/gpu-regs.txt)");
@@ -815,6 +838,7 @@ void test_gpu_intel(void)
     test_engine_table();
     test_blt_color_fill_descriptor();
     test_metal_reference_regs();
+    test_panel_reference();
     test_blt_src_copy_descriptor();
     test_forcewake_silent_device_times_out();
 }

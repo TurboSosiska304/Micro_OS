@@ -162,6 +162,7 @@ if(NOT ESP_PLATFORM)
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/bt_hci.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel.c"
         "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_ggtt.c"
+        "${CMAKE_SOURCE_DIR}/ports/port_x86_64/src/gpu_intel_panel.c"
         ${MICRO_OS_TEST_CASES}
     )
 
