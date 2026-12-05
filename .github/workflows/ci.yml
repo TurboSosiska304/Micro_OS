@@ -205,7 +205,11 @@ jobs:
           IDF_PATH: ""
         run: make x86-all
 
+      # The bundle carries the firmware of the board, and the board is a
+      # compatibility port (ADR 0018): its build is a note, so the bundle that
+      # needs its binary is a note too, not a stop.
       - name: the bundle of dist/
+        continue-on-error: true
         shell: bash
         run: |
           . /opt/esp/idf/export.sh >/dev/null
