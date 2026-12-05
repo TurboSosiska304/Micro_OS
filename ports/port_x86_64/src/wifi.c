@@ -430,10 +430,14 @@ static int wifi_start(bool confirmed)
     }
 
     wifi_state_set(WIFI_8265_PHASE_ALIVE, "alive notification received");
-    kshell_printf("wifi: alive Alive ucode status 0x%04x, LMAC %u.%u, UMAC %u.%u\n",
-                  (unsigned)g_alive.status, (unsigned)g_alive.lmac_major,
-                  (unsigned)g_alive.lmac_minor, (unsigned)g_alive.umac_major,
-                  (unsigned)g_alive.umac_minor);
+    /* The line the metal gate asks for: the card answered with ALIVE. */
+    kshell_printf("wifi: ALIVE status 0x%04x, LMAC %u.%u, UMAC %u.%u\n", (unsigned)g_alive.status,
+                  (unsigned)g_alive.lmac_major, (unsigned)g_alive.lmac_minor,
+                  (unsigned)g_alive.umac_major, (unsigned)g_alive.umac_minor);
+    /* MAC comes from NVM; reading it needs CSR_EEPROM_REG CMD (a write we do
+     * not issue). Report the NVM/OTP status words we already read safely. */
+    kshell_printf("wifi: NVM EEPROM 0x%08x EEPROM_GP 0x%08x OTP_GP 0x%08x (no NVM read cmd)\n",
+                  (unsigned)state->eeprom, (unsigned)state->eeprom_gp, (unsigned)state->otp_gp);
 
     /*
      * Linux sequence after ALIVE (dmesg-watch.txt 1759.472294..1759.516766):
