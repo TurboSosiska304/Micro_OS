@@ -143,6 +143,18 @@ int kshell_unregister(const char *name);
 /* Execute one command line. Returns the result of the handler. */
 int kshell_execute(const char *line);
 
+/*
+ * Capture mode: while active, all shell output (fd 1 and fd 2) is appended
+ * to buf instead of going to the console or the current task's descriptors.
+ * Used by /proc/cmd so a user program can run a kernel command and read the
+ * text result back through its own stdout.
+ */
+void kshell_capture_begin(char *buf, k_size_t size);
+k_size_t kshell_capture_end(void);
+
+/* Execute one command line and capture its output into buf. */
+int kshell_execute_captured(const char *line, char *buf, k_size_t size);
+
 /* The command loop: reads lines from the console and executes them. */
 void kshell_run(void);
 

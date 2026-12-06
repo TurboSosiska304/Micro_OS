@@ -50,7 +50,7 @@ extern const char *port_x86_64_acpi_format(char *buf, k_size_t size) __attribute
 extern const char *port_x86_64_wifi_format(char *buf, k_size_t size) __attribute__((weak));
 extern const char *port_x86_64_wifi_trace_format(char *buf, k_size_t size) __attribute__((weak));
 
-#define PROCFS_TEXT_MAX 2048
+#define PROCFS_TEXT_MAX 4096
 #define PROC_NAME_MAX 32
 
 struct proc_file {
@@ -66,9 +66,9 @@ struct proc_file {
  * uses this so that any kernel command is callable from /bin/sh without
  * duplicating the command logic. The runner is registered by kshell at init.
  */
-static int (*g_cmd_runner)(const char *line);
+static int (*g_cmd_runner)(const char *line, char *out, k_size_t out_size);
 
-void procfs_set_command_runner(int (*fn)(const char *line))
+void procfs_set_command_runner(int (*fn)(const char *line, char *out, k_size_t out_size))
 {
     g_cmd_runner = fn;
 }
@@ -445,7 +445,9 @@ static int read_net(char *buf, k_size_t size, k_u32_t pid)
     return n;
 }
 
-static char g_cmd_last[128] = "ready\n";
+#define PROC_CMD_MAX 2048
+
+static char g_cmd_last[PROC_CMD_MAX] = "rc=0\n";
 
 static int read_cmd(char *buf, k_size_t size, k_u32_t pid)
 {
@@ -456,11 +458,12 @@ static int read_cmd(char *buf, k_size_t size, k_u32_t pid)
 static int write_cmd(const char *buf, k_size_t size)
 {
     char line[256];
+    char out[PROC_CMD_MAX - 32];
     k_size_t n = size;
     int rc;
 
     if (g_cmd_runner == NULL) {
-        snprintf(g_cmd_last, sizeof(g_cmd_last), "rc=-1 no runner\n");
+        snprintf(g_cmd_last, sizeof(g_cmd_last), "rc=-1\nno runner\n");
         return -2;
     }
     if (n >= sizeof(line)) {
@@ -475,8 +478,9 @@ static int write_cmd(const char *buf, k_size_t size)
         return (int)size;
     }
 
-    rc = g_cmd_runner(line);
-    snprintf(g_cmd_last, sizeof(g_cmd_last), "rc=%d\n", rc);
+    out[0] = '\0';
+    rc = g_cmd_runner(line, out, sizeof(out));
+    snprintf(g_cmd_last, sizeof(g_cmd_last), "rc=%d\n%s", rc, out);
     return (int)size;
 }
 
