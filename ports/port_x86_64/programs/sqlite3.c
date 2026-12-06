@@ -175,10 +175,18 @@ static char **with_journal_command(int argc, char **argv)
 int main(int argc, char **argv)
 {
     size_t length = 0;
-    char *script;
+    char *script = NULL;
     char **args;
+    int input_is_tty = isatty(0);
 
-    script = read_script(&length);
+    /*
+     * A script arrives on stdin as a pipe or a file; the console is not a
+     * script. Reading the console to its end would wait for a person who is
+     * not typing a script, so only a non-tty stdin is consumed as input.
+     */
+    if (!input_is_tty) {
+        script = read_script(&length);
+    }
 
     /*
      * The input of the shell is the script and not a person: the descriptor
@@ -201,10 +209,20 @@ int main(int argc, char **argv)
 
     reserve_console();
 
-    if (script == NULL) {
+    if (!input_is_tty && script == NULL) {
         printf("sqlite3: the input does not fit the arena of the program (%u bytes)\n",
                (unsigned)SCRIPT_MAX);
         return 1;
+    }
+
+    if (script == NULL) {
+        script = (char *)malloc(1);
+        if (script == NULL) {
+            printf("sqlite3: no memory for the input stream\n");
+            return 1;
+        }
+        script[0] = '\0';
+        length = 0;
     }
 
     stdin = fmemopen(script, length, "r");

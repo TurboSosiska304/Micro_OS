@@ -305,6 +305,13 @@ int main(int argc, char *const argv[], char *const envp[])
 
     (void)envp;
 
+    if (argc >= 2 && argv[1] != NULL &&
+        (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        (void)write(1, "usage: photo FILE\n", 18);
+        (void)write(1, "Show a JPEG image in a window.\n", 32);
+        return 0;
+    }
+
     if (argc < 2 || argv[1] == NULL) {
         (void)write(1, "photo: usage: photo FILE\n", 25);
         return 1;

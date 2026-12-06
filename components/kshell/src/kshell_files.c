@@ -1313,16 +1313,15 @@ static int cmd_mkdir(int argc, char **argv)
         rc = vfs_mkdir(path);
         if (rc != 0) {
             /*
-             * A directory that is already there is not a file that is in the
-             * way: the sentence of POSIX "file exists" would send a person
-             * looking for a file. The name is asked what it is, and a
-             * directory says so.
+             * A name that is already there cannot be made again. The kind of
+             * the thing is named in the message so the person knows what to
+             * remove or to use.
              */
             if (rc == KERR_EXIST) {
                 struct vfs_stat info;
 
                 if (vfs_stat(path, &info) == 0 && info.type == 2) {
-                    kshell_printf("mkdir: %s: is a directory\n", path);
+                    kshell_printf("mkdir: %s: already exists\n", path);
                     status = KSHELL_ERROR;
                     continue;
                 }

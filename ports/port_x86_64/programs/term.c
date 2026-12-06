@@ -775,9 +775,18 @@ int main(int argc, char *const argv[], char *const envp[])
     struct ui_rect window;
     int index;
 
+    (void)envp;
+
+    if (argc >= 2 && argv[1] != NULL &&
+        (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        static const char help[] = "usage: term\nOpen a terminal window.\n";
+
+        (void)write(ULIBC_STDOUT, help, sizeof(help) - 1);
+        return ULIBC_EXIT_SUCCESS;
+    }
+
     (void)argc;
     (void)argv;
-    (void)envp;
 
     if (uiprog_open(&g_screen, "term") != 0) {
         return ULIBC_EXIT_FAILURE;

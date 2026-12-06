@@ -174,16 +174,20 @@ int main(int argc, char *const argv[], char *const envp[])
     }
 
     if (all) {
-        /* system name, release, machine, platform */
+        /* system name, release, arch, machine, platform */
         if (platform[0] != '\0') {
-            printf("%s %s %s %s\n", name[0] != '\0' ? name : "MicroOS",
-                   release[0] != '\0' ? release : "unknown", machine, platform);
+            printf("%s %s %s %s %s\n", name[0] != '\0' ? name : "MicroOS",
+                   release[0] != '\0' ? release : "unknown", arch[0] != '\0' ? arch : "unknown",
+                   machine, platform);
         } else {
-            printf("%s %s %s\n", name[0] != '\0' ? name : "MicroOS",
-                   release[0] != '\0' ? release : "unknown", machine);
+            printf("%s %s %s %s\n", name[0] != '\0' ? name : "MicroOS",
+                   release[0] != '\0' ? release : "unknown", arch[0] != '\0' ? arch : "unknown",
+                   machine);
         }
     } else {
-        printf("%s\n", name[0] != '\0' ? name : "MicroOS");
+        /* Match the kernel shell: name version arch. */
+        printf("%s %s %s\n", name[0] != '\0' ? name : "MicroOS",
+               release[0] != '\0' ? release : "unknown", arch[0] != '\0' ? arch : "unknown");
     }
 
     return ULIBC_EXIT_SUCCESS;

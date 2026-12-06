@@ -707,6 +707,14 @@ int main(int argc, char *const argv[], char *const envp[])
 
     (void)envp;
 
+    if (argc >= 2 && argv[1] != NULL &&
+        (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0)) {
+        static const char help[] = "usage: edit <file>\nEdit a file in the window.\n";
+
+        (void)write(ULIBC_STDOUT, help, sizeof(help) - 1);
+        return ULIBC_EXIT_SUCCESS;
+    }
+
     if (argc < 2) {
         static const char usage[] = "usage: edit <file>\n";
 

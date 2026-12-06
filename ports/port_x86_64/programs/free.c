@@ -66,9 +66,29 @@ int main(int argc, char *const argv[], char *const envp[])
         return ULIBC_EXIT_FAILURE;
     }
 
-    printf("%s", buf);
-    if (buf[0] != '\0' && buf[strlen(buf) - 1] != '\n') {
-        printf("\n");
+    /* Match the kernel shell: show heap line(s) in the same short form. */
+    {
+        const char *p = buf;
+        int printed = 0;
+        while (*p != '\0') {
+            const char *line = p;
+            const char *end = strchr(p, '\n');
+            size_t len = end != NULL ? (size_t)(end - p) : strlen(p);
+            if (len >= 12 && strncmp(line, "kernel heap:", 12) == 0) {
+                printf("heap:%.*s\n", (int)(len - 12), line + 12);
+                printed = 1;
+            } else if (len >= 6 && strncmp(line, "psram:", 6) == 0) {
+                printf("%.*s\n", (int)len, line);
+                printed = 1;
+            }
+            p = (end != NULL) ? end + 1 : p + len;
+        }
+        if (!printed) {
+            printf("%s", buf);
+            if (buf[0] != '\0' && buf[strlen(buf) - 1] != '\n') {
+                printf("\n");
+            }
+        }
     }
     return ULIBC_EXIT_SUCCESS;
 }

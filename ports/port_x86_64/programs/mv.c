@@ -8,6 +8,7 @@
  */
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "ulibc.h"
 
@@ -23,7 +24,7 @@ int main(int argc, char *const argv[], char *const envp[])
     }
 
     if (rename(argv[1], argv[2]) != 0) {
-        printf("mv: %s: error %d\n", argv[1], errno);
+        printf("mv: %s: %s\n", argv[1], strerror(errno));
         return ULIBC_EXIT_FAILURE;
     }
 

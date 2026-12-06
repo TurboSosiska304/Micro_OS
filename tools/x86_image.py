@@ -88,6 +88,8 @@ PROGRAMS = [
     "cat",
     "tcc",
     "echo",
+    "id",
+    "whoami",
     "streams",
     "truncate",
     "stdio",
@@ -1149,6 +1151,21 @@ def sdk_entries(worktree: str, build_dir: str) -> list:
     ]
     subprocess.check_call(cmd, stdout=subprocess.DEVNULL)
 
+    # tcc expects crt1.o/crti.o/crtn.o (Linux names). On MOS the startup is
+    # crt0.o; crt1.o is the same entry. crti.o/crtn.o are empty objects (no
+    # .init/.fini stubs needed) so the compiler finds the files it asks for.
+    crt1_o = os.path.join(sdk_build, "crt1.o")
+    crti_o = os.path.join(sdk_build, "crti.o")
+    crtn_o = os.path.join(sdk_build, "crtn.o")
+    shutil.copy2(crt0_o, crt1_o)
+    empty_c = os.path.join(sdk_build, "empty.c")
+    with open(empty_c, "w") as f:
+        f.write("")
+    subprocess.check_call(["gcc", "-c", "-O2", "-fno-stack-protector", "-o", crti_o, empty_c],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.check_call(["gcc", "-c", "-O2", "-fno-stack-protector", "-o", crtn_o, empty_c],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     entries = [
         tree_dir("/usr"),
         tree_dir("/usr/include"),
@@ -1166,6 +1183,9 @@ def sdk_entries(worktree: str, build_dir: str) -> list:
 
     entries.append(tree_file("/usr/lib/libc.a", libc_a))
     entries.append(tree_file("/usr/lib/crt0.o", crt0_o))
+    entries.append(tree_file("/usr/lib/crt1.o", crt1_o))
+    entries.append(tree_file("/usr/lib/crti.o", crti_o))
+    entries.append(tree_file("/usr/lib/crtn.o", crtn_o))
     entries.append(tree_file("/usr/lib/program.ld",
                              os.path.join(wt, "ports/port_x86_64/programs/program.ld")))
 
