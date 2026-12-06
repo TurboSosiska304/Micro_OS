@@ -207,6 +207,17 @@ put through the cloud.** Pushing is the start of the work, not its end.
 The same holds for the pilot: a tag is placed only on a commit whose run is
 green, and a red run is fixed, not re-run.
 
+## A handover image is tested as it is
+
+**A handover image is tested as it is.** Intermediate and side gates may run
+without graphics (`-nographic`, console) — that is faster. But the final gate
+before handing an image to a person is **exactly the file** that is handed over
+(`build-uefi/stick.img`, verified by `sha256`), booted into the **desktop**,
+with commands typed in **`term`**; the proof is a `screendump`, not `exit 0`. A
+gate that checks a different artifact or a different session (the serial
+console) is not a final gate — that is how the `term-commands` mechanism was
+"green" in December 2026 while breaking `term` on the owner's laptop.
+
 ## Commits
 
 Linux style, one logical change per commit, area prefix, first line <= 72 chars
