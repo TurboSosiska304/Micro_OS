@@ -975,9 +975,9 @@ static void test_ls(void)
     KT_CHECK(strstr(buf, "3 bytes written to /-dash") != NULL);
     KT_CHECK(strstr(buf, "byte(s)") == NULL);
 
-    /* A directory says that it is one; a file in the way says "file
-     * exists", and neither one claims a file. */
-    KT_CHECK(strstr(buf, "mkdir: /tree/a: is a directory") != NULL);
+    /* A name that is already there is refused by name; a file in the way
+     * says "file exists", and neither one claims a file. */
+    KT_CHECK(strstr(buf, "mkdir: /tree/a: already exists") != NULL);
     KT_CHECK(strstr(buf, "mkdir: /etc/hello: file exists") != NULL);
 
     /* df -h: the sizes in KB or MB, then the fields of the volume. */
