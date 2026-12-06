@@ -445,96 +445,55 @@ static int sh_builtin_exec(int argc, char **argv, const char *in_path, const cha
     return rc;
 }
 
-static int sh_run_external(char **argv, const char *in_path, const char *out_path)
+/* Close every inherited descriptor above stderr so a child does not keep a
+ * pipe end or a file the shell (or another stage) still needs. This is the
+ * userland version of the "close 3..N" the kernel shell does in a stage. */
+static void sh_close_from(int first)
 {
-    static char path[SH_PATH_MAX];
-    pid_t pid;
-    int status = 0;
-    int rc;
-    static char *kav[SH_ARGS_MAX + 2];
-    static char **run_argv;
+    int fd;
 
-    run_argv = argv;
-    rc = sh_resolve(argv[0], path, sizeof(path));
-
-    if (rc == -2) {
-        fprintf(stderr, "sh: %s: Permission denied\n", argv[0]);
-        fprintf(stderr, "sh: exit 126\n");
-        return 126;
+    for (fd = first; fd < 64; fd++) {
+        close(fd);
     }
-    if (rc != 0) {
-        /* Generic fallback: any kernel command via /proc/cmd. */
-        int i;
-        int n = 0;
-        while (argv[n] != NULL && n < SH_ARGS_MAX) {
-            n++;
-        }
-        kav[0] = (char *)"kcmd";
-        for (i = 0; i < n; i++) {
-            kav[i + 1] = argv[i];
-        }
-        kav[n + 1] = NULL;
-        if (sh_resolve("kcmd", path, sizeof(path)) == 0) {
-            run_argv = kav;
-        } else {
-            fprintf(stderr, "sh: %s: not found\n", argv[0]);
-            fprintf(stderr, "sh: exit 127\n");
-            return 127;
-        }
-    }
-
-    pid = fork();
-    if (pid < 0) {
-        fprintf(stderr, "sh: fork: %s\n", strerror(errno));
-        return 1;
-    }
-
-    if (pid == 0) {
-        if (sh_apply_redir(in_path, out_path) != 0) {
-            _exit(1);
-        }
-        execve(path, run_argv, environ);
-        if (errno == ENOENT) {
-            fprintf(stderr, "sh: %s: not found\n", run_argv[0]);
-            _exit(127);
-        }
-        fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
-        _exit(126);
-    }
-
-    if (waitpid(pid, &status, 0) < 0) {
-        if (errno == ECHILD) {
-            return 0;
-        }
-        fprintf(stderr, "sh: waitpid: %s\n", strerror(errno));
-        return 1;
-    }
-
-    if (WIFEXITED(status)) {
-        int code = WEXITSTATUS(status);
-        if (code != 0) {
-            fprintf(stderr, "sh: exit %d\n", code);
-        }
-        return code;
-    }
-    if (WIFSIGNALED(status)) {
-        fprintf(stderr, "sh: signal %d\n", WTERMSIG(status));
-        return 128 + WTERMSIG(status);
-    }
-
-    return status;
 }
 
-static void sh_run_segment(char *seg)
+static int sh_run_builtin(char **av, int ac, const char *in_path, const char *out_path)
+{
+    if (strcmp(av[0], "cd") == 0) {
+        return sh_builtin_cd(ac, av);
+    }
+    if (strcmp(av[0], "export") == 0) {
+        return sh_builtin_export(ac, av);
+    }
+    if (strcmp(av[0], "help") == 0) {
+        sh_builtin_help();
+        return 0;
+    }
+    if (strcmp(av[0], "exec") == 0) {
+        return sh_builtin_exec(ac, av, in_path, out_path);
+    }
+    return -1;
+}
+
+static int sh_is_builtin(const char *name)
+{
+    return strcmp(name, "cd") == 0 || strcmp(name, "exit") == 0 || strcmp(name, "export") == 0 ||
+           strcmp(name, "help") == 0 || strcmp(name, "exec") == 0;
+}
+
+/* Run one simple command (no '|'). Builtins run in the parent unless
+ * in_child is set (a pipeline stage). Returns the exit status. */
+static int sh_run_one(char *seg, int in_child)
 {
     char *av[SH_ARGS_MAX];
     char *in_path = NULL;
     char *out_path = NULL;
     int ac;
+    int status;
 
     ac = sh_parse(seg, av, SH_ARGS_MAX, &in_path, &out_path);
     if (ac == 0) {
-        return;
+        return 0;
     }
 
     if (strcmp(av[0], "exit") == 0) {
@@ -542,26 +501,313 @@ static void sh_run_segment(char *seg)
         if (ac > 1) {
             code = atoi(av[1]);
         }
+        if (in_child) {
+            _exit(code);
+        }
         exit(code);
     }
-    if (strcmp(av[0], "cd") == 0) {
-        (void)sh_builtin_cd(ac, av);
-        return;
-    }
-    if (strcmp(av[0], "export") == 0) {
-        (void)sh_builtin_export(ac, av);
-        return;
-    }
-    if (strcmp(av[0], "help") == 0) {
-        sh_builtin_help();
-        return;
-    }
-    if (strcmp(av[0], "exec") == 0) {
-        (void)sh_builtin_exec(ac, av, in_path, out_path);
-        return;
+
+    if (!in_child && sh_is_builtin(av[0])) {
+        if (strcmp(av[0], "exec") == 0) {
+            return sh_builtin_exec(ac, av, in_path, out_path);
+        }
+        /* cd/export/help: apply no redirections in parent; keep it simple and
+         * compatible with the previous behaviour. */
+        return sh_run_builtin(av, ac, in_path, out_path);
     }
 
-    (void)sh_run_external(av, in_path, out_path);
+    if (in_child) {
+        /* In a pipeline child the pipe ends are already on 0/1 and all other
+         * inherited fds are closed; apply only explicit redirections. */
+        if (sh_apply_redir(in_path, out_path) != 0) {
+            _exit(1);
+        }
+        if (sh_is_builtin(av[0])) {
+            _exit(sh_run_builtin(av, ac, in_path, out_path));
+        }
+        /* External command. */
+        {
+            static char path[SH_PATH_MAX];
+            static char *kav[SH_ARGS_MAX + 2];
+            static char **run_argv;
+            int rc = sh_resolve(av[0], path, sizeof(path));
+
+            run_argv = av;
+            if (rc == -2) {
+                fprintf(stderr, "sh: %s: Permission denied\n", av[0]);
+                _exit(126);
+            }
+            if (rc != 0) {
+                int i;
+                int n = 0;
+                while (av[n] != NULL && n < SH_ARGS_MAX) {
+                    n++;
+                }
+                kav[0] = (char *)"kcmd";
+                for (i = 0; i < n; i++) {
+                    kav[i + 1] = av[i];
+                }
+                kav[n + 1] = NULL;
+                if (sh_resolve("kcmd", path, sizeof(path)) == 0) {
+                    run_argv = kav;
+                } else {
+                    fprintf(stderr, "sh: %s: not found\n", av[0]);
+                    _exit(127);
+                }
+            }
+            execve(path, run_argv, environ);
+            if (errno == ENOENT) {
+                fprintf(stderr, "sh: %s: not found\n", run_argv[0]);
+                _exit(127);
+            }
+            fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
+            _exit(126);
+        }
+    }
+
+    /* Single external command in the parent: fork, apply redirs, exec. */
+    {
+        static char path[SH_PATH_MAX];
+        static char *kav[SH_ARGS_MAX + 2];
+        static char **run_argv;
+        pid_t pid;
+        int rc;
+
+        run_argv = av;
+        rc = sh_resolve(av[0], path, sizeof(path));
+
+        if (rc == -2) {
+            fprintf(stderr, "sh: %s: Permission denied\n", av[0]);
+            fprintf(stderr, "sh: exit 126\n");
+            return 126;
+        }
+        if (rc != 0) {
+            int i;
+            int n = 0;
+            while (av[n] != NULL && n < SH_ARGS_MAX) {
+                n++;
+            }
+            kav[0] = (char *)"kcmd";
+            for (i = 0; i < n; i++) {
+                kav[i + 1] = av[i];
+            }
+            kav[n + 1] = NULL;
+            if (sh_resolve("kcmd", path, sizeof(path)) == 0) {
+                run_argv = kav;
+            } else {
+                fprintf(stderr, "sh: %s: not found\n", av[0]);
+                fprintf(stderr, "sh: exit 127\n");
+                return 127;
+            }
+        }
+
+        pid = fork();
+        if (pid < 0) {
+            fprintf(stderr, "sh: fork: %s\n", strerror(errno));
+            return 1;
+        }
+
+        if (pid == 0) {
+            if (sh_apply_redir(in_path, out_path) != 0) {
+                _exit(1);
+            }
+            execve(path, run_argv, environ);
+            if (errno == ENOENT) {
+                fprintf(stderr, "sh: %s: not found\n", run_argv[0]);
+                _exit(127);
+            }
+            fprintf(stderr, "sh: %s: %s\n", path, strerror(errno));
+            _exit(126);
+        }
+
+        status = 0;
+        if (waitpid(pid, &status, 0) < 0) {
+            if (errno == ECHILD) {
+                return 0;
+            }
+            fprintf(stderr, "sh: waitpid: %s\n", strerror(errno));
+            return 1;
+        }
+
+        if (WIFEXITED(status)) {
+            int code = WEXITSTATUS(status);
+            if (code != 0) {
+                fprintf(stderr, "sh: exit %d\n", code);
+            }
+            return code;
+        }
+        if (WIFSIGNALED(status)) {
+            fprintf(stderr, "sh: signal %d\n", WTERMSIG(status));
+            return 128 + WTERMSIG(status);
+        }
+
+        return status;
+    }
+}
+
+static int sh_split_pipes(char *seg, char **stages, int max_stages)
+{
+    int count = 0;
+    char *p = seg;
+    char *start = seg;
+    char quote = 0;
+
+    while (*p != '\0') {
+        if (quote != 0) {
+            if (*p == quote) {
+                quote = 0;
+            }
+            p++;
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p++;
+            continue;
+        }
+        if (*p == '|') {
+            if (p[1] == '|') {
+                p += 2;
+                continue;
+            }
+            if (count >= max_stages - 1) {
+                return -1;
+            }
+            *p = '\0';
+            stages[count++] = start;
+            start = p + 1;
+            p++;
+            continue;
+        }
+        p++;
+    }
+
+    if (count >= max_stages) {
+        return -1;
+    }
+
+    stages[count++] = start;
+    return count;
+}
+
+static int sh_run_pipeline(char *seg)
+{
+    char *stages[SH_ARGS_MAX];
+    pid_t pids[SH_ARGS_MAX];
+    volatile int n;
+    int i;
+    volatile int in_fd = -1;
+    volatile int started = 0;
+    int last_status = 0;
+
+    n = sh_split_pipes(seg, stages, SH_ARGS_MAX);
+    if (n < 0) {
+        fprintf(stderr, "sh: too many pipeline stages\n");
+        return 1;
+    }
+    if (n == 1) {
+        return sh_run_one(stages[0], 0);
+    }
+
+    for (i = 0; i < n; i++) {
+        int pipefd[2] = {-1, -1};
+        pid_t pid;
+
+        if (i + 1 < n) {
+            if (pipe(pipefd) != 0) {
+                fprintf(stderr, "sh: pipe: %s\n", strerror(errno));
+                if (in_fd >= 0) {
+                    close(in_fd);
+                    in_fd = -1;
+                }
+                break;
+            }
+        }
+
+        pid = fork();
+        if (pid < 0) {
+            fprintf(stderr, "sh: fork: %s\n", strerror(errno));
+            if (in_fd >= 0) {
+                close(in_fd);
+                in_fd = -1;
+            }
+            if (pipefd[0] >= 0) {
+                close(pipefd[0]);
+            }
+            if (pipefd[1] >= 0) {
+                close(pipefd[1]);
+            }
+            break;
+        }
+
+        if (pid == 0) {
+            if (in_fd >= 0 && in_fd != STDIN_FILENO) {
+                if (dup2(in_fd, STDIN_FILENO) < 0) {
+                    _exit(1);
+                }
+                close(in_fd);
+                in_fd = -1;
+            }
+            if (pipefd[1] >= 0 && pipefd[1] != STDOUT_FILENO) {
+                if (dup2(pipefd[1], STDOUT_FILENO) < 0) {
+                    _exit(1);
+                }
+                close(pipefd[1]);
+                pipefd[1] = -1;
+            }
+
+            /* Close every other inherited fd (including the other pipe ends)
+             * so no write end stays open in a reader and hangs it. */
+            if (pipefd[0] > STDERR_FILENO) {
+                close(pipefd[0]);
+            }
+            sh_close_from(3);
+
+            _exit(sh_run_one(stages[i], 1));
+        }
+
+        pids[started++] = pid;
+
+        /* The parent keeps no copy of the pipe ends it handed to the child. */
+        if (in_fd >= 0) {
+            close(in_fd);
+            in_fd = -1;
+        }
+        if (pipefd[1] >= 0) {
+            close(pipefd[1]);
+        }
+        in_fd = pipefd[0]; /* read end for the next stage, or -1 */
+    }
+
+    if (in_fd >= 0) {
+        close(in_fd);
+    }
+
+    for (i = 0; i < started; i++) {
+        int st = 0;
+        if (waitpid(pids[i], &st, 0) < 0) {
+            if (errno == ECHILD) {
+                st = 0;
+            } else {
+                st = 1;
+            }
+        }
+        if (i == started - 1) {
+            if (WIFEXITED(st)) {
+                last_status = WEXITSTATUS(st);
+            } else if (WIFSIGNALED(st)) {
+                last_status = 128 + WTERMSIG(st);
+            } else {
+                last_status = st;
+            }
+        }
+    }
+
+    return last_status;
+}
+
+static void sh_run_segment(char *seg)
+{
+    (void)sh_run_pipeline(seg);
 }
 
 static void sh_run_line(char *line)
