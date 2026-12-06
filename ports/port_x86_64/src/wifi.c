@@ -19,6 +19,7 @@
 #include "kernel/kmm.h"
 #include "kernel/kmod.h"
 #include "kernel/log.h"
+#include "kernel/version.h"
 #include "kshell/kshell.h"
 #include "libc/stdlib.h"
 #include "wifi/iwl8265_fw.h"
@@ -34,6 +35,47 @@ static bool g_firmware_parsed;
 static k_u32_t g_firmware_crc;
 static struct wifi_iwl8265_alive g_alive;
 static const char *g_firmware_error = "firmware file cannot be read";
+static char g_wifi_last_result[512];
+static k_size_t g_wifi_last_len;
+
+static void wifi_note_reset(void)
+{
+    g_wifi_last_result[0] = '\0';
+    g_wifi_last_len = 0u;
+}
+
+static void wifi_note(const char *fmt, ...)
+{
+    char msg[256];
+    va_list args;
+    int n;
+    k_size_t add;
+    k_size_t space;
+
+    va_start(args, fmt);
+    n = vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+    if (n < 0) {
+        return;
+    }
+    kshell_printf("%s", msg);
+
+    add = (k_size_t)n;
+    if (add >= sizeof(msg)) {
+        add = sizeof(msg) - 1u;
+    }
+    space = (g_wifi_last_len < sizeof(g_wifi_last_result) - 1u)
+                ? (sizeof(g_wifi_last_result) - 1u - g_wifi_last_len)
+                : 0u;
+    if (add > space) {
+        add = space;
+    }
+    if (add > 0u) {
+        memcpy(g_wifi_last_result + g_wifi_last_len, msg, add);
+        g_wifi_last_len += add;
+        g_wifi_last_result[g_wifi_last_len] = '\0';
+    }
+}
 
 static void wifi_set_kmod(kmod_state_t state, const char *info)
 {
@@ -115,12 +157,8 @@ static int wifi_mod_init(void)
         return 0;
     }
 
-    rc = wifi_8265_power_up();
-    if (rc != 0) {
-        wifi_set_kmod(KMOD_FAIL, state->reason);
-        return rc;
-    }
-
+    /* attach() already did the bring-up and left the card in POWER_UP.
+     * Do not run the legacy power_sequence() again. */
     wifi_set_kmod(KMOD_SKIP, "card powered; firmware not loaded");
     return 0;
 }
@@ -197,6 +235,8 @@ static int wifi_read_firmware(void)
     klog(K_LOG_LEVEL_INFO, "wifi: firmware: %s api %u, %u bytes ok (crc32 0x%08x)",
          g_firmware_file.path, (unsigned)g_firmware.api, (unsigned)g_firmware_file.size,
          (unsigned)g_firmware_crc);
+    wifi_note("wifi: firmware: %s api %u, %u bytes\n", g_firmware_file.path,
+              (unsigned)g_firmware.api, (unsigned)g_firmware_file.size);
     return 0;
 }
 
@@ -296,6 +336,8 @@ const char *port_x86_64_wifi_format(char *buf, k_size_t size)
     }
 
     buf[0] = '\0';
+    n = wifi_append(buf, size, n, "wifi: build %s (phase %s)\n", kernel_version(),
+                    wifi_8265_phase_name(state->phase));
     n = wifi_append(buf, size, n, "wifi: ID 8086:24fd rev %02x at %02x:%02x.%x\n",
                     (unsigned)state->revision, (unsigned)state->bus, (unsigned)state->slot,
                     (unsigned)state->function);
@@ -326,8 +368,7 @@ const char *port_x86_64_wifi_format(char *buf, k_size_t size)
                         (unsigned)g_firmware.api, (unsigned)g_firmware.build, g_firmware.version,
                         (unsigned)g_firmware_file.size, (unsigned)g_firmware_crc);
     } else {
-        n = wifi_append(buf, size, n,
-                        "wifi: firmware not read; no validated card to load it into\n");
+        n = wifi_append(buf, size, n, "wifi: firmware not loaded\n");
     }
 
     wifi_append(buf, size, n, "wifi: state %s, module %s, %s\n", wifi_8265_phase_name(state->phase),
@@ -359,12 +400,12 @@ static int wifi_print_trace(int argc, char **argv)
         unsigned long value = microos_strtoul(argv[2], &end, 10);
 
         if (end == argv[2] || *end != '\0' || value == 0ul) {
-            kshell_printf("usage: wifi trace [count]\n");
+            wifi_note("usage: wifi trace [count]\n");
             return KSHELL_ERROR;
         }
         want = value > count ? count : (k_u32_t)value;
     } else if (argc != 2) {
-        kshell_printf("usage: wifi trace [count]\n");
+        wifi_note("usage: wifi trace [count]\n");
         return KSHELL_ERROR;
     }
 
@@ -380,29 +421,33 @@ static int wifi_start(bool confirmed)
     const struct wifi_8265_state *state = wifi_8265_state();
     int rc;
 
+    wifi_note_reset();
+    wifi_note("wifi: start%s: phase %s\n", confirmed ? " --yes" : "",
+              wifi_8265_phase_name(state->phase));
+
     if (!state->present) {
-        kshell_printf("wifi: no Intel 8265, nothing to start\n");
+        wifi_note("wifi: no Intel 8265, nothing to start\n");
         return KSHELL_OK;
     }
     if (!confirmed) {
-        kshell_printf("wifi: dry run: would power the card and load iwlwifi-8265 firmware; "
-                      "use wifi start --yes\n");
+        wifi_note("wifi: dry run: would power the card and load iwlwifi-8265 firmware; "
+                  "use wifi start --yes\n");
         return KSHELL_OK;
     }
     if (state->phase == WIFI_8265_PHASE_ALIVE || state->phase == WIFI_8265_PHASE_READY) {
-        kshell_printf("wifi: firmware is already alive\n");
+        wifi_note("wifi: firmware is already alive\n");
         return KSHELL_OK;
     }
     if (state->phase == WIFI_8265_PHASE_FAILED) {
-        kshell_printf("wifi: the card is in a failed state: %s\n", state->reason);
+        wifi_note("wifi: the card is in a failed state: %s\n", state->reason);
         return KSHELL_ERROR;
     }
 
     /* Validate the card before touching the file: a card that did not answer
      * bring-up must not be fed a firmware, even when the file is present. */
     if (state->phase != WIFI_8265_PHASE_POWER_UP) {
-        kshell_printf("wifi: card phase is %s, cannot load firmware\n",
-                      wifi_8265_phase_name(state->phase));
+        wifi_note("wifi: card phase is %s, cannot load firmware\n",
+                  wifi_8265_phase_name(state->phase));
         return KSHELL_ERROR;
     }
 
@@ -410,30 +455,39 @@ static int wifi_start(bool confirmed)
     if (rc == 2) {
         wifi_state_set(WIFI_8265_PHASE_SKIP, "firmware missing or unsupported");
         wifi_set_kmod(KMOD_SKIP, "no iwlwifi-8265-22..36.ucode file");
-        kshell_printf("wifi: skipped: install iwlwifi-8265-36.ucode (API 22..36) in "
-                      "/etc/firmware\n");
+        wifi_note("wifi: skipped: install iwlwifi-8265-36.ucode (API 22..36) in "
+                  "/etc/firmware\n");
         return KSHELL_OK;
     }
     if (rc != 0) {
         wifi_state_set(WIFI_8265_PHASE_FAILED, g_firmware_error);
-        kshell_printf("wifi: %s\n", g_firmware_error);
+        wifi_note("wifi: %s\n", g_firmware_error);
         return KSHELL_ERROR;
     }
 
     wifi_state_set(WIFI_8265_PHASE_FW_LOADING, "loading ucode");
     rc = wifi_iwl8265_load(&g_firmware, &g_load_ops, &g_alive);
     if (rc != 0) {
+        const char *lerr = wifi_iwl8265_loader_last_error();
         wifi_state_set(WIFI_8265_PHASE_FAILED, "firmware load or ALIVE failed");
         wifi_set_kmod(KMOD_FAIL, "firmware load or ALIVE failed");
-        kshell_printf("wifi: firmware load failed; see the timeout/error line above\n");
+        if (lerr != NULL && lerr[0] != '\0') {
+            wifi_note("wifi: firmware load failed: %s\n", lerr);
+        } else {
+            wifi_note("wifi: firmware load failed; see the timeout/error line above\n");
+        }
         return KSHELL_ERROR;
     }
 
     wifi_state_set(WIFI_8265_PHASE_ALIVE, "alive notification received");
-    kshell_printf("wifi: alive Alive ucode status 0x%04x, LMAC %u.%u, UMAC %u.%u\n",
-                  (unsigned)g_alive.status, (unsigned)g_alive.lmac_major,
-                  (unsigned)g_alive.lmac_minor, (unsigned)g_alive.umac_major,
-                  (unsigned)g_alive.umac_minor);
+    /* The line the metal gate asks for: the card answered with ALIVE. */
+    wifi_note("wifi: ALIVE status 0x%04x, LMAC %u.%u, UMAC %u.%u\n", (unsigned)g_alive.status,
+              (unsigned)g_alive.lmac_major, (unsigned)g_alive.lmac_minor,
+              (unsigned)g_alive.umac_major, (unsigned)g_alive.umac_minor);
+    /* MAC comes from NVM; reading it needs CSR_EEPROM_REG CMD (a write we do
+     * not issue). Report the NVM/OTP status words we already read safely. */
+    wifi_note("wifi: NVM EEPROM 0x%08x EEPROM_GP 0x%08x OTP_GP 0x%08x (no NVM read cmd)\n",
+              (unsigned)state->eeprom, (unsigned)state->eeprom_gp, (unsigned)state->otp_gp);
 
     /*
      * Linux sequence after ALIVE (dmesg-watch.txt 1759.472294..1759.516766):
@@ -448,13 +502,13 @@ static int wifi_start(bool confirmed)
     if (rc != 0) {
         wifi_state_set(WIFI_8265_PHASE_FAILED, "apm_restart after ALIVE failed");
         wifi_set_kmod(KMOD_FAIL, "apm restart after ALIVE failed");
-        kshell_printf("wifi: apm_stop/apm_init restart after ALIVE failed\n");
+        wifi_note("wifi: apm_stop/apm_init restart after ALIVE failed\n");
         return KSHELL_ERROR;
     }
     wifi_state_set(WIFI_8265_PHASE_POWER_UP, "apm restart after ALIVE (stop->init->config)");
     wifi_set_kmod(KMOD_DEGRADED, "alive seen; restarted after ALIVE (no 2nd-stage load)");
-    kshell_printf("wifi: apm_stop -> apm_init/apm_config after ALIVE (restart), SCD 0x%08x\n",
-                  (unsigned)g_alive.scd_base);
+    wifi_note("wifi: apm_stop -> apm_init/apm_config after ALIVE (restart), SCD 0x%08x\n",
+              (unsigned)g_alive.scd_base);
     return KSHELL_OK;
 }
 
@@ -463,11 +517,11 @@ static int wifi_scan_cmd(int argc, char **argv)
     const struct wifi_8265_state *state = wifi_8265_state();
 
     if (argc == 3 && strcmp(argv[2], "--virtual") != 0) {
-        kshell_printf("usage: wifi scan [--virtual]\n");
+        wifi_note("usage: wifi scan [--virtual]\n");
         return KSHELL_ERROR;
     }
     if (argc != 2 && argc != 3) {
-        kshell_printf("usage: wifi scan [--virtual]\n");
+        wifi_note("usage: wifi scan [--virtual]\n");
         return KSHELL_ERROR;
     }
 
@@ -477,7 +531,7 @@ static int wifi_scan_cmd(int argc, char **argv)
      * On metal there is still no associated radio/scan backend, so report the
      * honest state instead of pretending to have found networks.
      */
-    kshell_printf("wifi: scan: SKIP (not associated)\n");
+    wifi_note("wifi: scan: SKIP (not associated)\n");
     return KSHELL_OK;
 }
 
@@ -487,19 +541,24 @@ static int cmd_wifi(int argc, char **argv)
         wifi_print_info();
         return g_wifi_status == KMOD_FAIL ? KSHELL_ERROR : KSHELL_OK;
     }
-    if (argc == 2 && strcmp(argv[1], "start") == 0) {
-        return wifi_start(false);
+    if (argc >= 2 && strcmp(argv[1], "start") == 0) {
+        bool yes = false;
+        int i;
+
+        for (i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--yes") == 0) {
+                yes = true;
+            }
+        }
+        return wifi_start(yes);
     }
-    if (argc == 3 && strcmp(argv[1], "start") == 0 && strcmp(argv[2], "--yes") == 0) {
-        return wifi_start(true);
-    }
-    if (strcmp(argv[1], "trace") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "trace") == 0) {
         return wifi_print_trace(argc, argv);
     }
-    if (strcmp(argv[1], "scan") == 0) {
+    if (argc >= 2 && strcmp(argv[1], "scan") == 0) {
         return wifi_scan_cmd(argc, argv);
     }
-    kshell_printf("usage: wifi [info|start [--yes]|trace [count]|scan [--virtual]]\n");
+    wifi_note("usage: wifi [info|start [--yes]|trace [count]|scan [--virtual]]\n");
     return KSHELL_ERROR;
 }
 
@@ -514,6 +573,94 @@ void port_x86_64_wifi_init(void)
         kshell_register("wifi", "Intel 8265 radio status", cmd_wifi) == 0) {
         g_command_registered = true;
     }
+}
+
+static int wifi_split(char *line, char *argv[], int max)
+{
+    int argc = 0;
+    char *p = line;
+
+    while (*p != '\0' && argc < max) {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        argv[argc++] = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        *p++ = '\0';
+    }
+    return argc;
+}
+
+const char *port_x86_64_wifi_ctl(const char *cmd, char *buf, k_size_t size)
+{
+    char line[128];
+    char *argv[8];
+    int argc;
+    k_size_t i = 0u;
+
+    if (buf == NULL || size == 0u) {
+        return "";
+    }
+    buf[0] = '\0';
+    wifi_note_reset();
+
+    if (cmd == NULL) {
+        cmd = "info";
+    }
+    while (cmd[i] != '\0' && i + 1u < sizeof(line)) {
+        line[i] = cmd[i];
+        i++;
+    }
+    line[i] = '\0';
+
+    argc = wifi_split(line, argv, 8);
+    if (argc == 0 || strcmp(argv[0], "info") == 0) {
+        port_x86_64_wifi_format(buf, size);
+        return buf;
+    }
+    if (strcmp(argv[0], "start") == 0) {
+        bool yes = false;
+        int j;
+
+        for (j = 1; j < argc; j++) {
+            if (strcmp(argv[j], "--yes") == 0) {
+                yes = true;
+            }
+        }
+        (void)wifi_start(yes);
+        /* Return the action result; if it was empty, return status. */
+        if (g_wifi_last_result[0] != '\0') {
+            snprintf(buf, size, "%s", g_wifi_last_result);
+        } else {
+            port_x86_64_wifi_format(buf, size);
+        }
+        return buf;
+    }
+    if (strcmp(argv[0], "scan") == 0) {
+        (void)wifi_scan_cmd(argc, argv);
+        if (g_wifi_last_result[0] != '\0') {
+            snprintf(buf, size, "%s", g_wifi_last_result);
+        } else {
+            snprintf(buf, size, "wifi: scan: no result\n");
+        }
+        return buf;
+    }
+    if (strcmp(argv[0], "trace") == 0) {
+        /* Return the trace text. */
+        port_x86_64_wifi_trace_format(buf, size);
+        return buf;
+    }
+
+    snprintf(buf, size, "wifi: unknown command: %s\n", argv[0]);
+    return buf;
 }
 
 const char *port_x86_64_wifi_kmod_state_name(void)

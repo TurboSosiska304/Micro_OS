@@ -8,11 +8,34 @@
  */
 #include "wifi/iwl8265_loader.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "kernel/errno.h"
 #include "kernel/log.h"
 #include "kernel/port.h"
+
+static char g_loader_error[160];
+
+static void loader_set_error(const char *msg)
+{
+    k_size_t i = 0u;
+
+    if (msg == NULL) {
+        g_loader_error[0] = '\0';
+        return;
+    }
+    while (msg[i] != '\0' && i + 1u < sizeof(g_loader_error)) {
+        g_loader_error[i] = msg[i];
+        i++;
+    }
+    g_loader_error[i] = '\0';
+}
+
+const char *wifi_iwl8265_loader_last_error(void)
+{
+    return g_loader_error;
+}
 
 /* CSR/HBUS offsets in BAR0. */
 #define IWL_CSR_INT 0x008u
@@ -73,7 +96,8 @@
 #define IWL_PRPH_RFH_RXF_RXQ_ACTIVE 0xA0980Cu
 
 #define IWL_DMA_CHUNK_MAX 0x20000u
-#define IWL_IMAGE_MAX_ENTRIES 16u
+/* Real 8265-36.ucode: 12 runtime + 13 init sections (modern per-TLV format). */
+#define IWL_IMAGE_MAX_ENTRIES 64u
 
 struct image_blocks {
     k_size_t count;
@@ -149,8 +173,11 @@ static int wait_register(const struct wifi_iwl8265_load_ops *ops, bool prph, k_u
             return 0;
         }
         if ((k_u32_t)(ops->now_ms(ops->context) - start) >= timeout_ms) {
-            kerror("wifi: timeout waiting for %s at 0x%x (value 0x%08x, %u ms)", what,
-                   (unsigned)offset, (unsigned)value, (unsigned)timeout_ms);
+            char msg[160];
+            snprintf(msg, sizeof(msg), "timeout waiting for %s at 0x%x (value 0x%08x, %u ms)", what,
+                     (unsigned)offset, (unsigned)value, (unsigned)timeout_ms);
+            kerror("wifi: %s", msg);
+            loader_set_error(msg);
             return -1;
         }
     }
@@ -201,10 +228,14 @@ static int wait_dma_done(const struct wifi_iwl8265_load_ops *ops, const char *wh
         k_u32_t intr;
 
         if (read32(ops, IWL_CSR_INT, &intr) != 0) {
+            loader_set_error("CSR_INT read failed (0xFFFFFFFF) during DMA wait");
             return -1;
         }
         if ((intr & IWL_CSR_INT_HW_ERR) != 0u || (intr & IWL_CSR_INT_SW_ERR) != 0u) {
-            kerror("wifi: device error 0x%08x while %s", (unsigned)intr, what);
+            char msg[160];
+            snprintf(msg, sizeof(msg), "device error 0x%08x while %s", (unsigned)intr, what);
+            kerror("wifi: %s", msg);
+            loader_set_error(msg);
             return -1;
         }
         if ((intr & IWL_CSR_INT_FH_TX) != 0u) {
@@ -213,7 +244,11 @@ static int wait_dma_done(const struct wifi_iwl8265_load_ops *ops, const char *wh
             return 0;
         }
         if ((k_u32_t)(ops->now_ms(ops->context) - start) >= WIFI_IWL8265_LOAD_WAIT_MS) {
-            kerror("wifi: timeout waiting for DMA completion of %s", what);
+            char msg[160];
+            snprintf(msg, sizeof(msg), "timeout waiting for DMA completion of %s (INT 0x%08x)",
+                     what, (unsigned)intr);
+            kerror("wifi: %s", msg);
+            loader_set_error(msg);
             return -1;
         }
     }
@@ -502,7 +537,24 @@ static int wait_alive(const struct wifi_iwl8265_load_ops *ops, const k_u8_t *rbd
         }
     }
 
-    kerror("wifi: timeout waiting for ALIVE notification");
+    {
+        char msg[160];
+        snprintf(msg, sizeof(msg), "timeout waiting for ALIVE notification (INT 0x%08x FH 0x%08x)",
+                 0u, 0u);
+        /* best-effort: read current values */
+        {
+            k_u32_t intr = 0u, fh = 0u;
+            if (read32(ops, IWL_CSR_INT, &intr) == 0) {
+            }
+            if (read32(ops, IWL_CSR_FH_INT_STATUS, &fh) == 0) {
+            }
+            snprintf(msg, sizeof(msg),
+                     "timeout waiting for ALIVE notification (INT 0x%08x FH 0x%08x)",
+                     (unsigned)intr, (unsigned)fh);
+        }
+        kerror("wifi: %s", msg);
+        loader_set_error(msg);
+    }
     return -1;
 }
 
@@ -533,10 +585,13 @@ int wifi_iwl8265_load(const struct wifi_iwl8265_fw *firmware,
         return -1;
     }
     memset(alive, 0, sizeof(*alive));
+    loader_set_error("load failed (no detail)");
     if (split_image(firmware, &image) != 0) {
         kerror("wifi: firmware image has no usable runtime sections");
+        loader_set_error("firmware image has no usable runtime sections");
         return -1;
     }
+    loader_set_error("load failed (no detail)");
 
     if (allocate_dma(ops, 256u * 8u, 256u, (void **)&rbd, &rbd_phys) != 0 ||
         allocate_dma(ops, 256u * 8u, 256u, (void **)&used, &used_phys) != 0 ||

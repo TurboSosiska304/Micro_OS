@@ -64,16 +64,24 @@ static fw_result_t add_section(struct wifi_iwl8265_fw *out, k_u32_t offset, k_u3
 }
 
 /*
- * The version word is major/minor/API/serial from its most significant byte
- * down. Only bits 15:8 name the API: the low byte is a serial number and may
- * hold any value, including one that looks like a supported API.
+ * The version word carries the API number. The real 8265 ucode files in the
+ * tree (iwlwifi-8265-34.ucode, -36.ucode) store the API as the plain low byte
+ * (ver == 36 for API 36, bits 15:8 zero). Some synthetic tests encode the API
+ * in bits 15:8 with a serial in the low byte; accept that form too, preferring
+ * bits 15:8 when it names a supported API so a serial in the low byte is not
+ * mistaken for the API.
  */
 static fw_result_t choose_api(k_u32_t ver, k_u32_t *api)
 {
-    k_u32_t candidate = (ver >> WIFI_IWL8265_VER_API_SHIFT) & WIFI_IWL8265_VER_API_MASK;
+    k_u32_t hi = (ver >> WIFI_IWL8265_VER_API_SHIFT) & WIFI_IWL8265_VER_API_MASK;
+    k_u32_t lo = ver & 0xFFu;
 
-    if (candidate >= WIFI_IWL8265_API_MIN && candidate <= WIFI_IWL8265_API_MAX) {
-        *api = candidate;
+    if (hi >= WIFI_IWL8265_API_MIN && hi <= WIFI_IWL8265_API_MAX) {
+        *api = hi;
+        return WIFI_IWL8265_FW_OK;
+    }
+    if (hi == 0u && lo >= WIFI_IWL8265_API_MIN && lo <= WIFI_IWL8265_API_MAX) {
+        *api = lo;
         return WIFI_IWL8265_FW_OK;
     }
 
@@ -167,6 +175,82 @@ static fw_result_t expand_inline(struct wifi_iwl8265_fw *out, const k_u8_t *payl
     return WIFI_IWL8265_FW_OK;
 }
 
+/* True when the payload is a well-formed inline record stream that consumes
+ * the whole TLV (the format used by older ucode layouts and by our synthetic
+ * tests). It does not modify out. */
+static bool inline_looks_valid(const k_u8_t *payload, k_size_t length)
+{
+    k_size_t pos = 0u;
+
+    if (length < WIFI_IWL8265_RECORD_HEADER_SIZE) {
+        return false;
+    }
+    while (pos < length) {
+        k_u32_t offset;
+        k_u32_t size;
+        k_u32_t data_length;
+
+        if (length - pos < WIFI_IWL8265_RECORD_HEADER_SIZE) {
+            return false;
+        }
+        offset = read_le32(payload + pos);
+        size = read_le32(payload + pos + 4u);
+        pos += WIFI_IWL8265_RECORD_HEADER_SIZE;
+        if (size < 4u) {
+            return false;
+        }
+        data_length = size - 4u;
+        if (data_length > length - pos) {
+            return false;
+        }
+        if ((offset == WIFI_IWL8265_CPU2_SEPARATOR || offset == WIFI_IWL8265_PAGING_SEPARATOR) &&
+            data_length != 0u) {
+            return false;
+        }
+        if (offset == WIFI_IWL8265_PAGING_SEPARATOR) {
+            /* Bytes after the paging separator are ignored by expand_inline(). */
+            return true;
+        }
+        pos += data_length;
+    }
+    return pos == length;
+}
+
+/*
+ * A modern SEC_RT/SEC_INIT/PAGING TLV is a single section: offset(u32) followed
+ * by the raw bytes. The real iwlwifi-8265-36.ucode uses this form (one TLV per
+ * section). Older layouts pack inline records; accept both.
+ */
+static fw_result_t add_simple_section(struct wifi_iwl8265_fw *out, const k_u8_t *payload,
+                                      k_size_t length, k_u8_t kind, bool paging)
+{
+    k_u32_t offset;
+    k_u32_t data_length;
+
+    if (length < 4u) {
+        return WIFI_IWL8265_FW_INVALID;
+    }
+    offset = read_le32(payload);
+    data_length = (k_u32_t)(length - 4u);
+    if (offset == WIFI_IWL8265_CPU2_SEPARATOR) {
+        out->dual_cpu = true;
+        return add_section(out, offset, 0u, NULL, kind);
+    }
+    if (offset == WIFI_IWL8265_PAGING_SEPARATOR) {
+        return add_section(out, offset, 0u, NULL, kind);
+    }
+    if (data_length == 0u) {
+        return WIFI_IWL8265_FW_INVALID;
+    }
+    if (paging) {
+        if (data_length > 0xffffffffu - out->paging_size) {
+            return WIFI_IWL8265_FW_INVALID;
+        }
+        out->paging_size += data_length;
+    }
+    return add_section(out, offset, data_length, payload + 4u, kind);
+}
+
 enum wifi_iwl8265_fw_result wifi_iwl8265_fw_parse(const k_u8_t *data, k_size_t size,
                                                   struct wifi_iwl8265_fw *out)
 {
@@ -220,8 +304,10 @@ enum wifi_iwl8265_fw_result wifi_iwl8265_fw_parse(const k_u8_t *data, k_size_t s
         if (type == WIFI_IWL8265_FW_TLV_BOOT) {
             return WIFI_IWL8265_FW_INVALID;
         }
-        if ((type >= WIFI_IWL8265_FW_TLV_INST && type <= WIFI_IWL8265_FW_TLV_BOOT) ||
-            type == WIFI_IWL8265_FW_TLV_SEC_RT || type == WIFI_IWL8265_FW_TLV_SEC_INIT) {
+        /* Old-style image basics (INST/DATA/INIT/INIT_DATA) appear once. The
+         * SEC_RT/SEC_INIT/PAGING TLVs may repeat in modern ucode files (one
+         * TLV per section), which is what the real 8265-36.ucode uses. */
+        if (type >= WIFI_IWL8265_FW_TLV_INST && type <= WIFI_IWL8265_FW_TLV_INIT_DATA) {
             if (seen[type]) {
                 return WIFI_IWL8265_FW_INVALID;
             }
@@ -262,29 +348,53 @@ enum wifi_iwl8265_fw_result wifi_iwl8265_fw_parse(const k_u8_t *data, k_size_t s
             have_image = true;
             break;
         case WIFI_IWL8265_FW_TLV_SEC_RT:
-            result = expand_inline(out, payload, length, WIFI_IWL8265_SECTION_RUNTIME, &have_image,
-                                   false);
+            if (inline_looks_valid(payload, (k_size_t)length)) {
+                result = expand_inline(out, payload, length, WIFI_IWL8265_SECTION_RUNTIME,
+                                       &have_image, false);
+            } else {
+                result = add_simple_section(out, payload, (k_size_t)length,
+                                            WIFI_IWL8265_SECTION_RUNTIME, false);
+                if (result == WIFI_IWL8265_FW_OK) {
+                    have_image = true;
+                }
+            }
             if (result != WIFI_IWL8265_FW_OK) {
                 return result;
             }
             break;
         case WIFI_IWL8265_FW_TLV_SEC_INIT:
-            result =
-                expand_inline(out, payload, length, WIFI_IWL8265_SECTION_INIT, &have_image, false);
+            if (inline_looks_valid(payload, (k_size_t)length)) {
+                result = expand_inline(out, payload, length, WIFI_IWL8265_SECTION_INIT, &have_image,
+                                       false);
+            } else {
+                result = add_simple_section(out, payload, (k_size_t)length,
+                                            WIFI_IWL8265_SECTION_INIT, false);
+                if (result == WIFI_IWL8265_FW_OK) {
+                    have_image = true;
+                }
+            }
             if (result != WIFI_IWL8265_FW_OK) {
                 return result;
             }
             break;
-        case WIFI_IWL8265_FW_TLV_PAGING: {
-            bool paging_added = false;
-
-            result = expand_inline(out, payload, length, WIFI_IWL8265_SECTION_PAGING, &paging_added,
-                                   true);
+        case WIFI_IWL8265_FW_TLV_PAGING:
+            if (inline_looks_valid(payload, (k_size_t)length)) {
+                result = expand_inline(out, payload, length, WIFI_IWL8265_SECTION_PAGING,
+                                       &have_image, true);
+            } else if (length > 4u) {
+                result = add_simple_section(out, payload, (k_size_t)length,
+                                            WIFI_IWL8265_SECTION_PAGING, true);
+                if (result == WIFI_IWL8265_FW_OK) {
+                    have_image = true;
+                }
+            } else {
+                /* Small paging TLV (e.g. a paging size word): not a section. */
+                result = WIFI_IWL8265_FW_OK;
+            }
             if (result != WIFI_IWL8265_FW_OK) {
                 return result;
             }
             break;
-        }
         case 27: /* NUM_OF_CPU: two CPUs share the image. */
             if (length != 4u) {
                 return WIFI_IWL8265_FW_INVALID;

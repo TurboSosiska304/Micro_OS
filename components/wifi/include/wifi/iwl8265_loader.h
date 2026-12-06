@@ -113,6 +113,8 @@ struct wifi_iwl8265_load_ops {
 int wifi_iwl8265_load(const struct wifi_iwl8265_fw *firmware,
                       const struct wifi_iwl8265_load_ops *ops, struct wifi_iwl8265_alive *alive);
 
+const char *wifi_iwl8265_loader_last_error(void);
+
 /*
  * Send one passive SCAN_REQ and collect SCAN_COMPLETE + SCAN_RESULT packets.
  * Returns 0 and fills out on success, -KERR_TIMEOUT when the device did not

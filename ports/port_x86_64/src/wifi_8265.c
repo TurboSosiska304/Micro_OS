@@ -888,6 +888,21 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
          "written, bit31 may not read back)",
          (unsigned)value);
 
+    /* Linux calls prepare_card_hw before NIC access; restore NIC_READY after
+     * the SW reset so HW_IF_CONFIG does not stay 0. */
+    {
+        k_u32_t nic = 0u;
+
+        if (!wifi_8265_hw_ready(io, &nic)) {
+            wifi_8265_bringup_reasonf(
+                out, "4b/5 NIC_READY after reset: HW_IF_CONFIG 0x000 read 0x%08x", (unsigned)nic);
+            wifi_8265_bringup_release(io);
+            return KERR_IO;
+        }
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up NIC_READY restored after reset: HW_IF_CONFIG 0x%08x",
+             (unsigned)nic);
+    }
+
     out->steps |= WIFI_8265_STEP_READY;
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up ready: CSR_GP_CNTRL 0x%08x", (unsigned)value);
 
@@ -900,25 +915,32 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
     out->otp_gp = io->read(IWL8265_CSR_OTP_GP_REG, io->opaque);
     out->gp_cntrl = value;
 
-    if (iwl8265_garbage_word(out->hw_rev) || iwl8265_garbage_word(out->hw_if_config) ||
-        iwl8265_garbage_word(out->eeprom) || iwl8265_garbage_word(out->eeprom_gp) ||
-        iwl8265_garbage_word(out->otp_gp)) {
-        kerror("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x, EEPROM 0x%08x, EEPROM_GP 0x%08x, "
-               "OTP_GP 0x%08x after MAC access",
-               (unsigned)out->hw_rev, (unsigned)out->hw_if_config, (unsigned)out->eeprom,
-               (unsigned)out->eeprom_gp, (unsigned)out->otp_gp);
+    /* HW_REV/HW_IF_CONFIG identify the card. EEPROM/OTP status words are a
+     * fact only: on 8265 they can float (0x555555d5) before firmware ALIVE and
+     * the real NVM/MAC comes from firmware, so they must not block loading. */
+    if (iwl8265_garbage_word(out->hw_rev) || iwl8265_garbage_word(out->hw_if_config)) {
+        kerror("wifi: CSR_HW_REV 0x%08x, HW_IF_CONFIG 0x%08x after MAC access (floating bus)",
+               (unsigned)out->hw_rev, (unsigned)out->hw_if_config);
         wifi_8265_bringup_reasonf(out,
-                                  "5/5 identity: HW_REV 0x%08x HW_IF 0x%08x EEPROM 0x%08x, "
+                                  "5/5 identity: HW_REV 0x%08x HW_IF 0x%08x, "
                                   "expected live words (not 0/ff/55)",
-                                  (unsigned)out->hw_rev, (unsigned)out->hw_if_config,
-                                  (unsigned)out->eeprom);
+                                  (unsigned)out->hw_rev, (unsigned)out->hw_if_config);
         wifi_8265_bringup_release(io);
         return KERR_IO;
     }
 
     out->steps |= WIFI_8265_STEP_EEPROM;
-    klog(K_LOG_LEVEL_INFO, "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x, OTP_GP 0x%08x",
-         (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->otp_gp);
+    if (iwl8265_garbage_word(out->eeprom) || iwl8265_garbage_word(out->eeprom_gp) ||
+        iwl8265_garbage_word(out->otp_gp)) {
+        klog(K_LOG_LEVEL_INFO,
+             "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x/0x%08x OTP_GP 0x%08x "
+             "(floating status, NVM after ALIVE)",
+             (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->eeprom_gp,
+             (unsigned)out->otp_gp);
+    } else {
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up EEPROM: HW_REV 0x%08x, EEPROM 0x%08x, OTP_GP 0x%08x",
+             (unsigned)out->hw_rev, (unsigned)out->eeprom, (unsigned)out->otp_gp);
+    }
 
     /* Clear the wake bit only once every register the card had to answer has
      * been read; iwl-csr.h warns that the NVM words need the device awake. */
@@ -1069,6 +1091,11 @@ int wifi_8265_attach(void)
     k_u16_t command;
     k_u16_t pmcsr;
 
+    if (g_state.present && g_state.phase == WIFI_8265_PHASE_POWER_UP && g_regs != NULL) {
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up already done (POWER_UP), not touching registers");
+        return 0;
+    }
+
     g_regs = NULL;
     g_window_size = 0u;
     g_state = (struct wifi_8265_state){0};
@@ -1190,7 +1217,7 @@ int wifi_8265_attach(void)
     iwl8265_csr_write(IWL8265_CSR_FH_INT_STATUS, 0xFFFFFFFFu);
 
     g_state.error = KERR_NONE;
-    wifi_8265_set_phase(WIFI_8265_PHASE_ATTACHED, "bring-up complete, card answers");
+    wifi_8265_set_phase(WIFI_8265_PHASE_POWER_UP, "bring-up complete, MAC clock ready");
     kinfo("wifi: Intel 8265 (%04x:%04x rev %02x) at %02x:%02x.%x, CSR_HW_REV 0x%08x",
           (unsigned)g_state.vendor, (unsigned)g_state.device, (unsigned)g_state.revision,
           (unsigned)g_state.bus, (unsigned)g_state.slot, (unsigned)g_state.function,
@@ -1265,6 +1292,9 @@ int wifi_8265_power_up(void)
     int error;
 
     if (!g_state.present) {
+        return 0;
+    }
+    if (g_state.phase == WIFI_8265_PHASE_POWER_UP) {
         return 0;
     }
     if (g_state.phase != WIFI_8265_PHASE_ATTACHED) {

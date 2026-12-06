@@ -313,4 +313,8 @@ int wifi_8265_apm_restart(void);
  */
 const char *port_x86_64_wifi_format(char *buf, k_size_t size);
 
+/* Execute a wifi control command ("start --yes", "scan", "trace", "info")
+ * and return a human-readable result in buf. Used by /proc/wifi_ctl. */
+const char *port_x86_64_wifi_ctl(const char *cmd, char *buf, k_size_t size);
+
 #endif /* MICRO_OS_PORT_X86_64_WIFI_H */
