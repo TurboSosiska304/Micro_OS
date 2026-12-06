@@ -113,7 +113,14 @@ def main(argv: list) -> int:
             banner = machine.open(args.timeout)
             report.expect("the machine boots to a shell", "the kernel is up" in banner, banner)
 
+            # The fork/COW measurement lines are DEBUG (to keep dmesg clean in
+            # normal use); raise the level for the measured run only and read
+            # the log ring, because DEBUG records are not echoed to the console.
+            machine.run("loglevel debug", args.timeout)
             block = machine.run("exec /bin/forksmoke", args.timeout)
+            dmesg = machine.run("dmesg", args.timeout)
+            machine.run("loglevel info", args.timeout)
+            block = block + "\n" + dmesg
             if args.verbose:
                 print(block)
 
