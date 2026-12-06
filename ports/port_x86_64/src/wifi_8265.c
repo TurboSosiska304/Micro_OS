@@ -888,6 +888,21 @@ static int wifi_8265_bringup_run(const struct iwl8265_wait_io *io, struct wifi_8
          "written, bit31 may not read back)",
          (unsigned)value);
 
+    /* Linux calls prepare_card_hw before NIC access; restore NIC_READY after
+     * the SW reset so HW_IF_CONFIG does not stay 0. */
+    {
+        k_u32_t nic = 0u;
+
+        if (!wifi_8265_hw_ready(io, &nic)) {
+            wifi_8265_bringup_reasonf(
+                out, "4b/5 NIC_READY after reset: HW_IF_CONFIG 0x000 read 0x%08x", (unsigned)nic);
+            wifi_8265_bringup_release(io);
+            return KERR_IO;
+        }
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up NIC_READY restored after reset: HW_IF_CONFIG 0x%08x",
+             (unsigned)nic);
+    }
+
     out->steps |= WIFI_8265_STEP_READY;
     klog(K_LOG_LEVEL_INFO, "wifi: bring-up ready: CSR_GP_CNTRL 0x%08x", (unsigned)value);
 
