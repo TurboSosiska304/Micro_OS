@@ -468,9 +468,14 @@ static int wifi_start(bool confirmed)
     wifi_state_set(WIFI_8265_PHASE_FW_LOADING, "loading ucode");
     rc = wifi_iwl8265_load(&g_firmware, &g_load_ops, &g_alive);
     if (rc != 0) {
+        const char *lerr = wifi_iwl8265_loader_last_error();
         wifi_state_set(WIFI_8265_PHASE_FAILED, "firmware load or ALIVE failed");
         wifi_set_kmod(KMOD_FAIL, "firmware load or ALIVE failed");
-        wifi_note("wifi: firmware load failed; see the timeout/error line above\n");
+        if (lerr != NULL && lerr[0] != '\0') {
+            wifi_note("wifi: firmware load failed: %s\n", lerr);
+        } else {
+            wifi_note("wifi: firmware load failed; see the timeout/error line above\n");
+        }
         return KSHELL_ERROR;
     }
 
