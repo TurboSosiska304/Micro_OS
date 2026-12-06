@@ -1076,6 +1076,11 @@ int wifi_8265_attach(void)
     k_u16_t command;
     k_u16_t pmcsr;
 
+    if (g_state.present && g_state.phase == WIFI_8265_PHASE_POWER_UP && g_regs != NULL) {
+        klog(K_LOG_LEVEL_INFO, "wifi: bring-up already done (POWER_UP), not touching registers");
+        return 0;
+    }
+
     g_regs = NULL;
     g_window_size = 0u;
     g_state = (struct wifi_8265_state){0};
