@@ -681,6 +681,32 @@ static int cmd_ps(int argc, char **argv)
     return KSHELL_OK;
 }
 
+static int cmd_loglevel(int argc, char **argv)
+{
+    if (argc < 2) {
+        kshell_printf("%s\n", klog_level_name(klog_get_level()));
+        return 0;
+    }
+    if (strcmp(argv[1], "debug") == 0) {
+        klog_set_level(K_LOG_LEVEL_DEBUG);
+        return 0;
+    }
+    if (strcmp(argv[1], "info") == 0) {
+        klog_set_level(K_LOG_LEVEL_INFO);
+        return 0;
+    }
+    if (strcmp(argv[1], "warn") == 0) {
+        klog_set_level(K_LOG_LEVEL_WARN);
+        return 0;
+    }
+    if (strcmp(argv[1], "error") == 0) {
+        klog_set_level(K_LOG_LEVEL_ERROR);
+        return 0;
+    }
+    kshell_printf("loglevel: debug|info|warn|error\n");
+    return -1;
+}
+
 static int cmd_echo(int argc, char **argv)
 {
     int i;
@@ -1278,6 +1304,9 @@ static const struct builtin_command {
      cmd_uptime},
     {"ps", {.summary = "list the tasks", .usage = "ps"}, cmd_ps},
     {"echo", {.summary = "print the arguments", .usage = "echo [text...]"}, cmd_echo},
+    {"loglevel",
+     {.summary = "show or set the kernel log level", .usage = "loglevel [debug|info|warn|error]"},
+     cmd_loglevel},
     {"sleep",
      {.summary = "wait for a number of milliseconds",
       .usage = "sleep <milliseconds>",

@@ -726,9 +726,9 @@ int k_port_fork_copy(struct task *child)
      * the second the tables of the child alone - the task of the child, its
      * stack and its frame are the rest.
      */
-    kinfo("x86-64: fork (pid %u) shares %u page(s) in %u us (tables %u us)", (unsigned)child->pid,
-          (unsigned)shared, (unsigned)fork_microseconds(port_rdtsc() - started),
-          (unsigned)fork_microseconds(cloned - started));
+    kdebug("x86-64: fork (pid %u) shares %u page(s) in %u us (tables %u us)", (unsigned)child->pid,
+           (unsigned)shared, (unsigned)fork_microseconds(port_rdtsc() - started),
+           (unsigned)fork_microseconds(cloned - started));
 
     return (int)child->pid;
 }
