@@ -582,11 +582,20 @@ int main(int argc, char **argv, char **envp)
 {
     char line[SH_LINE_MAX];
 
-    (void)argc;
-    (void)argv;
     if (envp != NULL) {
         environ = envp;
     }
+
+    if (argc >= 3 && argv != NULL && argv[1] != NULL && strcmp(argv[1], "-c") == 0 &&
+        argv[2] != NULL) {
+        strncpy(line, argv[2], sizeof(line) - 1);
+        line[sizeof(line) - 1] = '\0';
+        sh_run_line(line);
+        return 0;
+    }
+
+    (void)argc;
+    (void)argv;
 
     printf("SH: cpl %lu\n", sh_cpl());
     fflush(stdout);
