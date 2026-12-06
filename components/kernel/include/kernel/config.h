@@ -25,7 +25,7 @@
  * only when its signature checks, and the POSIX gate of the library is 108
  * checks. The table of syscalls grew by adding utime (62) and futimens (63),
  * the rule of ADR 0011. */
-#define KERNEL_VERSION_SUFFIX ""
+#define KERNEL_VERSION_SUFFIX "last_dev_build"
 
 /* Size of the in-kernel log ring buffer (number of retained messages). */
 #ifndef KERNEL_LOG_LINES
