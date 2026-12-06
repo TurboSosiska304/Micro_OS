@@ -10,6 +10,7 @@
  */
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "ulibc.h"
 
@@ -31,7 +32,7 @@ int main(int argc, char *const argv[], char *const envp[])
 
     for (i = 1; i < argc; i++) {
         if (rmdir(argv[i]) != 0) {
-            printf("rmdir: %s: error %d\n", argv[i], errno);
+            printf("rmdir: %s: %s\n", argv[i], strerror(errno));
             status = ULIBC_EXIT_FAILURE;
         }
     }
