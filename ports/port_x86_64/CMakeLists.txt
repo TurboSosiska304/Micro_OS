@@ -695,9 +695,11 @@ microos_userland_library(microos_user_gfx3d
 )
 
 add_libc_program(echo)
+add_libc_program(id SOURCES "${LIBC_USER_DIR}/src/pwd.c")
 add_libc_program(mkdir)
 add_libc_program(mv)
 add_libc_program(pwd)
+add_libc_program(whoami SOURCES "${LIBC_USER_DIR}/src/pwd.c")
 add_libc_program(tree SOURCES "${LIBC_USER_DIR}/src/dirent.c"
                              "${LIBC_USER_DIR}/src/stat.c"
                              "${LIBC_USER_DIR}/src/malloc.c")
