@@ -11,8 +11,9 @@ int procfs_register(const char *point);
 
 /*
  * Register the kernel command runner used by /proc/cmd. The runner takes a
- * command line (as typed in the console) and returns the command status.
+ * command line (as typed in the console), captures its output into out and
+ * returns the command status.
  */
-void procfs_set_command_runner(int (*fn)(const char *line));
+void procfs_set_command_runner(int (*fn)(const char *line, char *out, k_size_t out_size));
 
 #endif /* MICRO_OS_PROCFS_PROCFS_H */

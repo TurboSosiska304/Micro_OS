@@ -138,6 +138,35 @@ k_size_t kshell_command_count(void)
 }
 
 /*
+ * Output capture for /proc/cmd. When active, shell output is appended to the
+ * buffer instead of going to the console or to the current task's descriptors.
+ * This keeps command output out of the kernel console when a user program runs
+ * a kernel command through /proc/cmd.
+ */
+static char *g_capture_buf;
+static k_size_t g_capture_cap;
+static k_size_t g_capture_len;
+
+void kshell_capture_begin(char *buf, k_size_t size)
+{
+    g_capture_buf = buf;
+    g_capture_cap = size;
+    g_capture_len = 0;
+    if (buf != NULL && size > 0) {
+        buf[0] = '\0';
+    }
+}
+
+k_size_t kshell_capture_end(void)
+{
+    k_size_t len = g_capture_len;
+    g_capture_buf = NULL;
+    g_capture_cap = 0;
+    g_capture_len = 0;
+    return len;
+}
+
+/*
  * Every byte of the shell goes through descriptor 1 and every diagnostic
  * through descriptor 2. When nothing is open at those numbers the kernel
  * falls back to the console (kfile is not there and ksys_write answers the
@@ -150,6 +179,23 @@ k_size_t kshell_command_count(void)
  */
 static void shell_write_fd(int fd, const char *data, k_size_t len)
 {
+    if (g_capture_buf != NULL) {
+        k_size_t space;
+
+        if (g_capture_cap > g_capture_len + 1u) {
+            space = g_capture_cap - g_capture_len - 1u;
+        } else {
+            space = 0;
+        }
+        if (space > 0) {
+            k_size_t take = (len < space) ? len : space;
+            memcpy(g_capture_buf + g_capture_len, data, take);
+            g_capture_len += take;
+            g_capture_buf[g_capture_len] = '\0';
+        }
+        return;
+    }
+
     while (len > 0) {
         long wrote = microos_write(fd, data, len);
 
@@ -565,6 +611,17 @@ int kshell_execute(const char *line)
     }
 
     return kshell_line_run(buffer);
+}
+
+int kshell_execute_captured(const char *line, char *buf, k_size_t size)
+{
+    int rc;
+
+    kshell_capture_begin(buf, size);
+    rc = kshell_execute(line);
+    kshell_capture_end();
+
+    return rc;
 }
 
 /* --- the built in commands --- */
@@ -1393,8 +1450,9 @@ static const struct builtin_command {
      cmd_acpi},
 };
 
-void procfs_set_command_runner(int (*fn)(const char *line)) __attribute__((weak));
-void procfs_set_command_runner(int (*fn)(const char *line))
+void procfs_set_command_runner(int (*fn)(const char *line, char *out, k_size_t out_size))
+    __attribute__((weak));
+void procfs_set_command_runner(int (*fn)(const char *line, char *out, k_size_t out_size))
 {
     (void)fn;
 }
@@ -1419,7 +1477,7 @@ int kshell_init(void)
     /* Expose the kernel command dispatcher to /proc/cmd so /bin/sh can
      * run any kernel command through one generic node. The weak default is
      * a no-op when procfs is not linked. */
-    procfs_set_command_runner(kshell_execute);
+    procfs_set_command_runner(kshell_execute_captured);
 
     return rc;
 }

@@ -3,8 +3,9 @@
  *
  * Any kernel console command can be run from term by writing its line to
  * /proc/cmd. The kernel executes it through the same dispatcher as the
- * console (kshell_execute), so no command logic is duplicated. Output goes
- * to this process's stdout/stderr because the command runs in this syscall.
+ * console (kshell_execute), captures its output and returns it as the text
+ * of /proc/cmd. This program reads that text back and writes it to its own
+ * stdout, so the output appears in the pty of the terminal window.
  *
  * Usage:
  *   kcmd <command> [args...]
@@ -65,10 +66,38 @@ static const char *base_name(const char *path)
     return base[0] != '\0' ? base : path;
 }
 
+static int parse_rc(const char *buf, int *rc_out, const char **rest)
+{
+    const char *p = buf;
+    int sign = 1;
+    int v = 0;
+
+    if (!(p[0] == 'r' && p[1] == 'c' && p[2] == '=')) {
+        return 0;
+    }
+    p += 3;
+    if (*p == '-') {
+        sign = -1;
+        p++;
+    }
+    if (*p < '0' || *p > '9') {
+        return 0;
+    }
+    while (*p >= '0' && *p <= '9') {
+        v = v * 10 + (*p - '0');
+        p++;
+    }
+    if (*p == '\n') {
+        p++;
+    }
+    *rc_out = sign * v;
+    *rest = p;
+    return 1;
+}
+
 int main(int argc, char *const argv[], char *const envp[])
 {
     char line[KCMD_MAX];
-    char status[64];
     unsigned long pos = 0;
     int fd;
     int i;
@@ -116,37 +145,43 @@ int main(int argc, char *const argv[], char *const envp[])
     }
     (void)close(fd);
 
-    /* Read back status. */
+    /* Read back "rc=N\n<output...>" and print the output to our stdout. */
     fd = open("/proc/cmd", ULIBC_O_RDONLY);
     if (fd >= 0) {
-        long got = read(fd, status, sizeof(status) - 1);
-        if (got > 0) {
-            status[got] = '\0';
-            /* "rc=0\n" */
-            if (status[0] == 'r' && status[1] == 'c' && status[2] == '=') {
-                int rc = (int)(status[3] - '0');
-                if (status[3] == '-' && status[4] == '1') {
-                    rc = -1;
-                } else {
-                    /* parse small int */
-                    const char *p = status + 3;
-                    int sign = 1;
-                    int v = 0;
-                    if (*p == '-') {
-                        sign = -1;
-                        p++;
-                    }
-                    while (*p >= '0' && *p <= '9') {
-                        v = v * 10 + (*p - '0');
-                        p++;
-                    }
-                    rc = sign * v;
+        char buf[512];
+        long got;
+        int rc = 0;
+        int rc_parsed = 0;
+        int first = 1;
+
+        while ((got = read(fd, buf, sizeof(buf))) > 0) {
+            const char *out = buf;
+            unsigned long out_len = (unsigned long)got;
+
+            if (first) {
+                char tmp[512];
+                first = 0;
+                if (out_len >= sizeof(tmp)) {
+                    out_len = sizeof(tmp) - 1u;
                 }
-                (void)close(fd);
-                return rc == 0 ? ULIBC_EXIT_SUCCESS : ULIBC_EXIT_FAILURE;
+                memcpy(tmp, buf, out_len);
+                tmp[out_len] = '\0';
+                if (parse_rc(tmp, &rc, &out)) {
+                    rc_parsed = 1;
+                    /* out points inside tmp; write it */
+                    (void)write_all(1, out, strlen(out));
+                    continue;
+                }
+                out = buf;
+                out_len = (unsigned long)got;
             }
+
+            (void)write_all(1, out, out_len);
         }
         (void)close(fd);
+        if (rc_parsed) {
+            return rc == 0 ? ULIBC_EXIT_SUCCESS : ULIBC_EXIT_FAILURE;
+        }
     }
 
     return ULIBC_EXIT_SUCCESS;
